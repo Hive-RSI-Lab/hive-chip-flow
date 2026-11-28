@@ -188,3 +188,21 @@ def _librelane_through_subprocess_run(monkeypatch):
                               text=True, encoding="utf-8", errors="replace",
                               timeout=timeout_s)
     monkeypatch.setattr(check_harden, "LIBRELANE_RUN", via_run)
+
+
+@pytest.fixture(autouse=True)
+def _stub_layers_rc(request, monkeypatch):
+    """The unit tests build harden configs against a fake PDK_ROOT with no
+    PDK in it, so ttlib.layers_rc (which reads the PDK's LibreLane
+    config.tcl, #398) is stubbed for them. Real-tool `slow` tests read the
+    real PDK, and the layers_rc tests read a config.tcl of their own."""
+    if request.node.get_closest_marker("slow") or \
+            "layers_rc" in request.node.name:
+        return
+    import sys
+    from pathlib import Path
+    lib = Path(__file__).resolve().parents[1] / "engine" / "lib"
+    if str(lib) not in sys.path:
+        sys.path.insert(0, str(lib))
+    import ttlib
+    monkeypatch.setattr(ttlib, "layers_rc", lambda pdk_dir: {"*": {}})

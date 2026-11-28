@@ -853,15 +853,6 @@ dict set ::env(VIAS_R) "*" Via1 res 4.23
 """
 
 
-@pytest.fixture(autouse=True)
-def _stub_layers_rc(request, monkeypatch):
-    """harden_config's callers here pass a bare tmp_path as PDK_ROOT: the
-    PDK's LAYERS_RC is stubbed except in the layers_rc tests, which read
-    a file of their own."""
-    if "layers_rc" not in request.node.name:
-        monkeypatch.setattr(ttlib, "layers_rc", lambda pdk_dir: {"*": {}})
-
-
 def _layers_rc_pdk(root: Path, text: str) -> Path:
     cfg = root / ttlib.PDK_NAME / "libs.tech" / "librelane" / "config.tcl"
     cfg.parent.mkdir(parents=True)
