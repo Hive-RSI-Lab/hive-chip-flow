@@ -21,7 +21,7 @@
  "violations": [],
  "facts": {
   "attestation": "reports/checks.json",
-  "attestation_sha256": "9edf30496d6fa50ef20ef2bdaeec40b6057e284eb633b2e1abeb0a410fc33d4e",
+  "attestation_sha256": "782b712046093b318b92298c580d0d9f2816e5c6a697b7d76a46ae02d2a591ad",
   "disposition": "gates-green",
   "waived": [],
   "tt_submission": {
@@ -50,13 +50,13 @@
     "librelane_pdk": "f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7",
     "tt_support_tools": "0922544e6c7f6126047c3fba720b0437fa32a1b8",
     "gds": "harden/runs/run/final/gds/tt_um_r2r_dac_digital.gds",
-    "gds_sha256": "db7307ad337b55d43b1b51e7f320cdb9e3c3dd6d7bc82345721048bab7160302",
+    "gds_sha256": "bf48685800f83431957d5d686a1bda07b4e712d65e204c7ae6d348d5aa8faebd",
     "lef": "harden/runs/run/final/lef/tt_um_r2r_dac_digital.lef",
-    "lef_sha256": "6182f566d93304f88698ec2c46832da1d2fbd8e3c2350cf541950bee17ba3a03",
+    "lef_sha256": "ec4e5e026c8ff6132373df036f3712da8493d987f620b0355c6d9df4aa1db5d6",
     "gl": "harden/runs/run/final/pnl/tt_um_r2r_dac_digital.pnl.v",
-    "gl_sha256": "0d9c2b9302933aabfd6e4ac05f1ae7a2ee39bb8ee09e6e94c26b0e7ecbe6a4c5",
+    "gl_sha256": "8342e963d67ded11674f668377692e6e9bf960340ed80ae2ba0b55ee4541991a",
     "gl_is_shipped": true,
-    "glsim_gl_sha256": "0d9c2b9302933aabfd6e4ac05f1ae7a2ee39bb8ee09e6e94c26b0e7ecbe6a4c5"
+    "glsim_gl_sha256": "8342e963d67ded11674f668377692e6e9bf960340ed80ae2ba0b55ee4541991a"
    },
    "shipped": [
     {
@@ -66,12 +66,12 @@
      "top_module": "tt_um_r2r_dac_digital",
      "pdk": "gf180mcuD",
      "gds_path": "gds/tt_um_r2r_dac_digital.gds",
-     "gds_sha256": "db7307ad337b55d43b1b51e7f320cdb9e3c3dd6d7bc82345721048bab7160302",
+     "gds_sha256": "bf48685800f83431957d5d686a1bda07b4e712d65e204c7ae6d348d5aa8faebd",
      "lef_path": "lef/tt_um_r2r_dac_digital.lef",
-     "lef_sha256": "6182f566d93304f88698ec2c46832da1d2fbd8e3c2350cf541950bee17ba3a03",
+     "lef_sha256": "ec4e5e026c8ff6132373df036f3712da8493d987f620b0355c6d9df4aa1db5d6",
      "verilog_path": "gl/tt_um_r2r_dac_digital.v",
-     "verilog_sha256": "0d9c2b9302933aabfd6e4ac05f1ae7a2ee39bb8ee09e6e94c26b0e7ecbe6a4c5",
-     "glsim_sha256": "0d9c2b9302933aabfd6e4ac05f1ae7a2ee39bb8ee09e6e94c26b0e7ecbe6a4c5"
+     "verilog_sha256": "8342e963d67ded11674f668377692e6e9bf960340ed80ae2ba0b55ee4541991a",
+     "glsim_sha256": "8342e963d67ded11674f668377692e6e9bf960340ed80ae2ba0b55ee4541991a"
     }
    ]
   },
@@ -80,10 +80,10 @@
  },
  "inputs_at_start": {
   "rtl": "dir_text:5b5e3748612f45afdfaedc1d7e6daa228ca0e64c09072bc4ac8b8b6275a6d995",
-  "harden": "harden_signoff:857853e12358b7137b1d3595ab578ac6079a9d2e0161f7469c877da78139ad68",
+  "harden": "harden_signoff:33d4ff45543c334f0b2fa0592cb58f8bfe225e27cf5b9a5da965508076077009",
   "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2"
  },
  "strength_at_start": 0,
- "recorded_ts": "2026-11-28T15:12:00",
- "attempts": 24
+ "recorded_ts": "2026-11-28T17:38:33",
+ "attempts": 26
 }

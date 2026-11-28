@@ -839,3 +839,53 @@ def test_pad_true_signal_keeps_its_tt_pin_in_the_macro_top_spec():
     dspec = {"tt_pins": {"b": "uo_out[3]", "c": "uo_out[4]", "d": "ui_in[0]"}}
     tspec = ttlib.macro_top_spec(dspec, {"cell": "m"}, {"b", "c", "d"} - pads)
     assert tspec["tt_pins"] == {"b": "uo_out[3]"}
+
+
+_REAL_LAYERS_RC = ttlib.layers_rc
+_PDK_LAYERS_RC = """\
+set ::env(LAYERS_RC) [dict create]
+dict set ::env(LAYERS_RC) "*" Metal2 res 3.85861E-04
+dict set ::env(LAYERS_RC) "*" Metal2 cap 1.35357E-04
+dict set ::env(LAYERS_RC) "*" Metal5 res 7.92778E-05
+dict set ::env(LAYERS_RC) "*" Metal5 cap 1.55595E-04
+set ::env(VIAS_R) [dict create]
+dict set ::env(VIAS_R) "*" Via1 res 4.23
+"""
+
+
+def _layers_rc_pdk(root: Path, text: str) -> Path:
+    cfg = root / ttlib.PDK_NAME / "libs.tech" / "librelane" / "config.tcl"
+    cfg.parent.mkdir(parents=True)
+    cfg.write_text(text, encoding="utf-8")
+    return root / ttlib.PDK_NAME
+
+
+def test_layers_rc_puts_the_pdks_kohm_wire_r_in_the_liberty_ohm(tmp_path):
+    """Issue #398: gf180's config.tcl carries ORFS's res in kohm/um, but
+    set_layer_rc reads the liberty's unit (1 ohm) - so x1000; cap stays."""
+    rc = ttlib.layers_rc(_layers_rc_pdk(tmp_path, _PDK_LAYERS_RC))
+    assert rc == {"*": {"Metal2": {"res": 0.385861, "cap": 1.35357e-04},
+                        "Metal5": {"res": 0.0792778, "cap": 1.55595e-04}}}
+
+
+def test_layers_rc_keeps_ohm_and_refuses_a_unit_it_cannot_place(tmp_path):
+    ohm = _PDK_LAYERS_RC.replace("3.85861E-04", "0.385861").replace(
+        "7.92778E-05", "0.0792778")
+    rc = ttlib.layers_rc(_layers_rc_pdk(tmp_path / "a", ohm))
+    assert rc["*"]["Metal2"]["res"] == 0.385861  # never scaled twice
+    mixed = _PDK_LAYERS_RC.replace("7.92778E-05", "0.0792778")
+    with pytest.raises(ttlib.TTError, match="neither as ohm nor as kohm"):
+        ttlib.layers_rc(_layers_rc_pdk(tmp_path / "b", mixed))
+    with pytest.raises(ttlib.TTError, match="no LAYERS_RC res"):
+        ttlib.layers_rc(_layers_rc_pdk(tmp_path / "c", "set ::env(X) 1\n"))
+    with pytest.raises(ttlib.TTError, match="no PDK LibreLane config"):
+        ttlib.layers_rc(tmp_path / "missing")
+
+
+def test_harden_config_sets_the_pdks_layers_rc_and_owns_it(tmp_path):
+    _layers_rc_pdk(tmp_path, _PDK_LAYERS_RC)
+    config = ttlib.harden_config({**COUNTER8_SPEC, "clock": {"period_ns": 20}},
+                                 [tmp_path / "counter8.v"],
+                                 tmp_path / "tt_um_counter8.v", tmp_path)
+    assert config["LAYERS_RC"]["*"]["Metal2"]["res"] == 0.385861
+    assert "LAYERS_RC" in ttlib.forbidden_override_keys()

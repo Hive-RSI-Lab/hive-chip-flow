@@ -3,7 +3,7 @@
  "gate": "glsim",
  "phase": "P6",
  "tool": "glsim",
- "input_digest": "harden_signoff:bba0c728de80ed1d73908601fbb85b1eaa19ec3b3c5955b037d72a1d738e5e77",
+ "input_digest": "harden_signoff:ce12b9aaecd39a5b13c10aaf3428f905ca3d19e57359e53a19a4a74cf381cbcb",
  "status": "pass",
  "criteria": {
   "fail_severities": [
@@ -106,17 +106,17 @@
    }
   },
   "netlists": {
-   "nl_sha256": "b2dec901f28a11149e2b6651597c7ddc08b60a9886fb2ca1f772018985293fa3",
-   "pnl_sha256": "b98df4d5aaa3279c796e32d800dff71d9e755c14ca769b46cfd4771a87b66356"
+   "nl_sha256": "2759ec2e7300ef981ea1b7a76f4298f26d2c18069d226ddd5e2490c006586f8f",
+   "pnl_sha256": "54ede5d807e50352255217cc78d17bcc85ff1ed5c7f0753c92d7c8c1546afbdb"
   }
  },
  "inputs_at_start": {
-  "harden": "harden_signoff:bba0c728de80ed1d73908601fbb85b1eaa19ec3b3c5955b037d72a1d738e5e77",
+  "harden": "harden_signoff:ce12b9aaecd39a5b13c10aaf3428f905ca3d19e57359e53a19a4a74cf381cbcb",
   "tb": "dir_text:1a9e6faab6600130823e4ed8154e094fed3d16ebb98f4d6a474351cd134dddff",
   "spec_yaml_sans_formal": "json_canonical_sans_formal:ec426c58dd9f2334b09759284010f4068e5638e331ac28be8742ab3fee1e7b69",
   "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2"
  },
  "strength_at_start": 0,
- "recorded_ts": "2026-11-28T14:42:44",
- "attempts": 16
+ "recorded_ts": "2026-11-28T17:20:48",
+ "attempts": 17
 }

@@ -3,7 +3,7 @@
  "gate": "glsim",
  "phase": "P6",
  "tool": "glsim",
- "input_digest": "harden_signoff:857853e12358b7137b1d3595ab578ac6079a9d2e0161f7469c877da78139ad68",
+ "input_digest": "harden_signoff:33d4ff45543c334f0b2fa0592cb58f8bfe225e27cf5b9a5da965508076077009",
  "status": "pass",
  "criteria": {
   "fail_severities": [
@@ -66,7 +66,7 @@
   "seed": 1143272811,
   "replay": "bin/eda python engine/scripts/check_glsim.py --workspace <ws> --seed 1143272811",
   "sdf": {
-   "zero_interconnects_dropped": 574,
+   "zero_interconnects_dropped": 551,
    "sdf_unannotated": [
     "_403_ (gf180mcu_fd_sc_mcu7t5v0__xor2_1)",
     "_410_ (gf180mcu_fd_sc_mcu7t5v0__xnor2_2)",
@@ -85,7 +85,7 @@
     "sdf": {
      "corner": "nom_tt_025C_3v30",
      "delay_selection": "typ",
-     "zero_interconnects_dropped": 574,
+     "zero_interconnects_dropped": 551,
      "sdf_unannotated": [
       "_403_ (gf180mcu_fd_sc_mcu7t5v0__xor2_1)",
       "_410_ (gf180mcu_fd_sc_mcu7t5v0__xnor2_2)",
@@ -104,7 +104,7 @@
     "sdf_ff": {
      "corner": "min_ff_n40C_3v60",
      "delay_selection": "min",
-     "zero_interconnects_dropped": 590,
+     "zero_interconnects_dropped": 572,
      "sdf_unannotated": [
       "_403_ (gf180mcu_fd_sc_mcu7t5v0__xor2_1)",
       "_410_ (gf180mcu_fd_sc_mcu7t5v0__xnor2_2)",
@@ -123,7 +123,7 @@
     "sdf_ss": {
      "corner": "max_ss_125C_3v00",
      "delay_selection": "max",
-     "zero_interconnects_dropped": 554,
+     "zero_interconnects_dropped": 530,
      "sdf_unannotated": [
       "_403_ (gf180mcu_fd_sc_mcu7t5v0__xor2_1)",
       "_410_ (gf180mcu_fd_sc_mcu7t5v0__xnor2_2)",
@@ -142,17 +142,17 @@
    }
   },
   "netlists": {
-   "nl_sha256": "3b6088332492a67a4efe4f97a4e22e76e6a7a1126531d037ba02daba9e5a0437",
-   "pnl_sha256": "0d9c2b9302933aabfd6e4ac05f1ae7a2ee39bb8ee09e6e94c26b0e7ecbe6a4c5"
+   "nl_sha256": "8884e69e409fd0624c1bba1528a996b5d2b09e2775abdc849768baa2a8fbfdec",
+   "pnl_sha256": "8342e963d67ded11674f668377692e6e9bf960340ed80ae2ba0b55ee4541991a"
   }
  },
  "inputs_at_start": {
-  "harden": "harden_signoff:857853e12358b7137b1d3595ab578ac6079a9d2e0161f7469c877da78139ad68",
+  "harden": "harden_signoff:33d4ff45543c334f0b2fa0592cb58f8bfe225e27cf5b9a5da965508076077009",
   "tb": "dir_text:04af66bc6eb7fca3a2248c8ba77586ee3233d41be6fc978dfde7a7fb936be615",
   "spec_yaml_sans_formal": "json_canonical_sans_formal:ed8f31d7b49d1395e51d6ee5b8f5bdd0ed70710413c640dc29961fe29e015119",
   "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2"
  },
  "strength_at_start": 0,
- "recorded_ts": "2026-11-28T14:44:48",
- "attempts": 21
+ "recorded_ts": "2026-11-28T17:36:23",
+ "attempts": 23
 }
