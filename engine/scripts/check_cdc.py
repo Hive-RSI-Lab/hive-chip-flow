@@ -275,11 +275,22 @@ def not_applicable_at_release(ws: Path, spec: dict) -> str | None:
     """attest's question: does this block declare that it owes no cdc? Only
     a mapped netlist with no flop in it does; doubt means owed."""
     top = spec.get("top")
+    module = None
+    # the generic recipe writes synth/<top>.json; a TT block's LibreLane
+    # synthesis (check_synth.py run_librelane) writes only the wrapper's
+    # synth/<wrapper>.nl.json, and a stale generic netlist from before the
+    # recipe changed must not answer for it
+    if isinstance(top, str) and spec.get("tt_pins"):
+        name = ttlib.wrapper_name(spec)
+        path = ws / "synth" / f"{name}.nl.json"
+    else:
+        name, path = top, ws / "synth" / f"{top}.json"
     try:
-        nl = json.loads((ws / "synth" / f"{top}.json")
-                        .read_text(encoding="utf-8"))
-        module = nl["modules"][top]
-    except (OSError, ValueError, KeyError):
+        module = json.loads(path.read_text(encoding="utf-8"))[
+            "modules"][name]
+    except (OSError, ValueError, KeyError, TypeError):
+        module = None
+    if module is None:
         return None
     if not module.get("cells") or has_sequential_cells(module):
         return None

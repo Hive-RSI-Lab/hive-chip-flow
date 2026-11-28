@@ -79,7 +79,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -128,6 +130,14 @@ CELLS_HEADER_RE = re.compile(r"^\s*\d+\s+\S+\s+cells\s*$")
 CELL_ROW_RE = re.compile(r"^\s*(\d+)\s+[0-9.eE+-]+\s+(\S+)\s*$")
 AREA_RE = re.compile(r"Chip area for module '\\?(\S+?)':\s*([0-9.]+)")
 LATCH_RE = re.compile(r"__lat[a-z]*_\d+$")
+# pre-PnR STA's per-corner worst slack, as LibreLane names it
+SETUP_WS_RE = re.compile(r"^timing__setup__ws__corner:(.+)$")
+HOLD_WS = "timing__hold__ws__corner:{}"
+# OpenSTA's "no constrained path" slack is a huge or non-finite number
+UNCONSTRAINED = 1e29
+SYNTH_STEP = "*-yosys-synthesis"
+STA_STEP = "*-openroad-staprepnr"
+STA_STEP_ID = "OpenROAD.STAPrePNR"
 
 
 def tt_std_cell() -> dict:
@@ -308,6 +318,56 @@ def must_keep_missing(netlist_json: dict, top: str, names: list[str]) -> list[st
     return missing
 
 
+def cell_violations(cells: dict[str, int], lib_name: str,
+                    known: set[str]) -> list[dict]:
+    """The mapped netlist's histogram judged: unmapped `$` cells, cells the
+    liberty does not define, latch cells."""
+    out = []
+    for name in sorted(n for n in cells if n.startswith("$")):
+        out.append(checklib.violation(
+            "synth", "error", None, None, "unmapped_cell", [],
+            f"{cells[name]} instance(s) of {name} were never mapped to "
+            f"{lib_name}", "yosys"))
+    for name in sorted(n for n in cells
+                       if not n.startswith("$") and n not in known):
+        out.append(checklib.violation(
+            "synth", "error", None, None, "cell_not_in_liberty", [],
+            f"{cells[name]} instance(s) of {name} survive in the netlist but "
+            f"{lib_name} does not define that cell (a blackbox stub in "
+            "rtl/ hides it from yosys) - pick the library that has it "
+            "(spec.yaml std_cell) or use a cell this one has", "yosys"))
+    for name in sorted(n for n in cells if LATCH_RE.search(n)):
+        out.append(checklib.violation(
+            "synth", "error", None, None, "latch", [],
+            f"{cells[name]} instance(s) of latch cell {name} in the "
+            "synthesized netlist", "yosys"))
+    return out
+
+
+def log_violations(log: str) -> list[dict]:
+    """Combinational loops and undriven nets from yosys's own warnings."""
+    out = []
+    for mod in sorted(set(LOOP_RE.findall(log))):
+        out.append(checklib.violation(
+            "synth", "error", None, mod, "combinational_loop", [],
+            f"yosys found a combinational logic loop in module {mod}",
+            "yosys"))
+    for wire in sorted(set(NO_DRIVER_RE.findall(log))):
+        out.append(checklib.violation(
+            "synth", "error", None, None, "no_driver", [],
+            f"yosys found {wire} used but never driven", "yosys"))
+    return out
+
+
+def must_keep_violations(nl: dict, top: str, keep: list[str]) -> list[dict]:
+    return [checklib.violation(
+        "synth", "error", None, top, "must_keep_removed", [],
+        f"spec.yaml must_keep names {name}, but no cell or net of the "
+        "flattened netlist carries it - mark the instance and its nets "
+        "(* keep *) so synthesis cannot remove it", "yosys")
+        for name in must_keep_missing(nl, top, keep)]
+
+
 def spec_must_keep(spec: dict) -> list[str]:
     keep = spec.get("must_keep") or []
     if not isinstance(keep, list) or not all(
@@ -315,6 +375,216 @@ def spec_must_keep(spec: dict) -> list[str]:
         raise CheckError("spec.yaml 'must_keep' must be a list of instance "
                          "or net names")
     return keep
+
+
+def recipe(spec: dict) -> str:
+    """`librelane` for a spec harden builds (it has `tt_pins`): the gate runs
+    LibreLane's own synthesis and pre-PnR STA, so synth judges the netlist
+    and timing harden will build from. `generic` for anything else."""
+    return "librelane" if spec.get("tt_pins") else "generic"
+
+
+def _one(run_dir: Path, pattern: str) -> Path | None:
+    hits = sorted(run_dir.glob(pattern))
+    return hits[-1] if hits else None
+
+
+def _finite_slack(value) -> float | None:
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return None
+    return v if math.isfinite(v) and abs(v) < UNCONSTRAINED else None
+
+
+def sta_corners(metrics: dict) -> dict[str, dict]:
+    """{corner: {setup_ws, hold_ws}} from a STAPrePNR state_out.json's
+    metrics; a slack with no constrained path behind it reads None."""
+    out = {}
+    for key in sorted(metrics):
+        m = SETUP_WS_RE.match(key)
+        if not m:
+            continue
+        corner = m.group(1)
+        out[corner] = {"setup_ws": _finite_slack(metrics[key]),
+                       "hold_ws": _finite_slack(
+                           metrics.get(HOLD_WS.format(corner)))}
+    return out
+
+
+def setup_violations(corners: dict[str, dict], top: str, domain: str | None,
+                     period, nominal: str) -> list[dict]:
+    """Negative pre-PnR setup slack. An error at `nominal`, the synthesis
+    liberty's own corner: logic too deep for the clock at typical. A warning
+    at ss/ff: the netlist is not yet buffered or sized, and harden's resizer
+    repairs those paths (riscv misses ss by 53 ns on a 150 ns clock here and
+    closes at +5 ns after routing); the timing gate judges every corner."""
+    if nominal not in corners:
+        raise CheckError(
+            f"pre-PnR STA reported no corner {nominal} (the synthesis "
+            f"liberty's), only {sorted(corners)} - the gate's timing rule "
+            "could not be applied, which is a refusal")
+    if corners[nominal]["setup_ws"] is None:
+        # every TT wrapper has clk and I/O delays on it: no constrained path
+        # at typical means the clock never reached STA, not that it is met
+        raise CheckError(
+            f"pre-PnR STA found no constrained setup path at {nominal} - "
+            "the clock was not applied (check harden/constraints.sdc and "
+            "spec.yaml clock), so timing was not checked, which is a refusal")
+    clock = f"clock {domain or '(unnamed)'} at {period} ns"
+    out = []
+    for corner, c in sorted(corners.items()):
+        if c["setup_ws"] is None or c["setup_ws"] >= 0:
+            continue
+        hard = corner == nominal
+        out.append(checklib.violation(
+            "synth", "error" if hard else "warning", None, top,
+            "synth_setup_unmet", [corner],
+            f"pre-PnR STA of the synthesized netlist misses setup by "
+            f"{-c['setup_ws']:.3f} ns at corner {corner} on spec.yaml's "
+            f"{clock}" + (
+                " - at the typical corner, before any wire is drawn; "
+                "shorten the worst path or relax clock.period_ns" if hard
+                else " - harden's resizer may still repair it; the timing "
+                "gate decides after routing"),
+            "opensta", corner=corner, setup_ws=c["setup_ws"]))
+    return out
+
+
+def run_librelane(ws: Path, spec: dict, top: str, keep: list[str],
+                  liberty_arg: str | None):
+    """LibreLane's flow up to and including pre-PnR STA, in synth/ (never
+    harden/, whose config.json is harden's own output)."""
+    import check_harden
+    import ttlib
+    std_cell = {**tt_std_cell(), "source": "tt_template"}
+    want = spec.get("std_cell")
+    if want is not None and (not isinstance(want, dict)
+                             or want.get("library") != std_cell["library"]
+                             or want.get("corner") not in (
+                                 None, std_cell["corner"])):
+        raise CheckError(
+            f"spec.yaml std_cell {want!r} is not the library LibreLane "
+            f"synthesizes a TT block with ({std_cell['library']} "
+            f"{std_cell['corner']}, the template's LIB_SYNTH) - drop "
+            "std_cell from a spec with tt_pins")
+    liberty = liberty_path(toolchain_root(), std_cell)
+    if liberty_arg and Path(liberty_arg).resolve() != liberty.resolve():
+        raise CheckError(
+            f"--liberty {liberty_arg} is not the liberty LibreLane "
+            f"synthesizes a TT block with ({liberty.name}); a spec with "
+            "tt_pins is synthesized with the template's own")
+    std_cell["liberty"] = liberty.name
+    wrapper = ttlib.wrapper_name(spec)
+    synth_dir = ws / "synth"
+    synth_dir.mkdir(parents=True, exist_ok=True)
+
+    flow, _ = check_harden.run([
+        "--workspace", str(ws), "--to", STA_STEP_ID, "--run-tag", "synth",
+        "--dir", str(synth_dir)])
+    run_dir = Path(flow["run_dir"])
+    flow_failed = [v for v in flow.get("violations", [])
+                   if v.get("kind") == "flow_step_failed"]
+
+    violations = []
+    step = _one(run_dir, SYNTH_STEP)
+    log_path = step / "yosys-synthesis.log" if step else None
+    log_read = bool(log_path and log_path.is_file())
+    log = (log_path.read_text(encoding="utf-8", errors="replace")
+           if log_read else "")
+    for cell, mod in sorted(set(MISSING_MODULE_RE.findall(log))):
+        violations.append(checklib.violation(
+            "synth", "error", None, mod, "cell_not_in_liberty", [],
+            f"module {mod} instantiates {cell}, which {liberty.name} does "
+            "not define - use a cell this library has", "yosys"))
+    violations += log_violations(log)
+
+    cells, area, nl, netlist = {}, None, None, None
+    stat_path = step / "reports" / "stat.json" if step else None
+    if stat_path and stat_path.is_file():
+        try:
+            design = json.loads(stat_path.read_text(
+                encoding="utf-8"))["design"]
+            cells = {str(k): int(v) for k, v in
+                     (design.get("num_cells_by_type") or {}).items()}
+            area = design.get("area")
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            cells = {}
+    known = liberty_cells(liberty)
+    violations += cell_violations(cells, liberty.name, known)
+
+    nl_v = step / f"{wrapper}.nl.v" if step else None
+    nl_json = step / f"{wrapper}.nl.v.json" if step else None
+    if nl_v and nl_v.is_file() and nl_json.is_file():
+        # not synth/<wrapper>.v: that is the wrapper RTL synth/config.json
+        # names as a source
+        out_v = synth_dir / f"{wrapper}.nl.v"
+        shutil.copyfile(nl_v, out_v)
+        netlist = str(out_v.relative_to(ws))
+        try:
+            text = nl_json.read_text(encoding="utf-8")
+            # Yosys writes absolute src paths; keep them workspace-relative
+            # so the committed netlist names no host path
+            for root in {str(ws.resolve()), str(ws.absolute())}:
+                text = text.replace(root + "/", "")
+            (synth_dir / f"{wrapper}.nl.json").write_text(
+                text, encoding="utf-8")
+            nl = json.loads(text)
+        except (OSError, ValueError):
+            nl = None
+    if nl is not None:
+        violations += must_keep_violations(nl, wrapper, keep)
+
+    corners = {}
+    sta = _one(run_dir, STA_STEP)
+    if sta and (sta / "state_out.json").is_file():
+        try:
+            corners = sta_corners(json.loads(
+                (sta / "state_out.json").read_text(encoding="utf-8"))
+                .get("metrics") or {})
+        except (OSError, ValueError, AttributeError):
+            corners = {}
+    try:
+        domain = ttlib.primary_domain(spec)
+    except ttlib.TTError as exc:
+        raise CheckError(str(exc)) from exc
+    if corners:
+        violations += setup_violations(
+            corners, top, domain, (spec.get("clock") or {}).get("period_ns"),
+            f"nom_{std_cell['corner']}")
+
+    if flow_failed and not any(v["severity"] == "error"
+                               for v in violations):
+        # nothing specific explains the stop: the failed step is the finding
+        violations += [{**v, "check": "synth"} for v in flow_failed]
+    if not any(v["severity"] == "error" for v in violations):
+        if not log_read:
+            raise CheckError(
+                f"LibreLane's synthesis left no yosys-synthesis.log under "
+                f"{run_dir} - loops, undriven nets and missing cells were "
+                "not checked, which is a refusal")
+        if not cells:
+            raise CheckError(
+                "LibreLane's synthesis left no cell histogram "
+                f"(stat.json) under {run_dir} - an unread netlist is a "
+                "refusal, never a pass")
+        if nl is None:
+            raise CheckError(f"LibreLane wrote no readable {wrapper}.nl.v"
+                             ".json, so must_keep could not be checked")
+        if not corners:
+            raise CheckError(
+                f"pre-PnR STA wrote no per-corner setup slack under "
+                f"{run_dir} - timing was not checked, which is a refusal")
+        if area is None:
+            raise CheckError("LibreLane's stat.json has no design area")
+
+    return checklib.report(
+        SCRIPT, ws / "rtl", violations, top=top, std_cell=std_cell,
+        recipe="librelane", cells=dict(sorted(cells.items())), area=area,
+        cell_count=sum(cells.values()),
+        non_liberty_cells=sum(v for n, v in cells.items() if n not in known),
+        netlist=netlist, frontend="librelane", corners=corners,
+        run_dir=str(run_dir.relative_to(ws.resolve())))
 
 
 def run(argv=None):
@@ -333,6 +603,8 @@ def run(argv=None):
         raise CheckError("spec.yaml has no non-empty 'top' - run spec_lint "
                          "first")
     keep = spec_must_keep(spec)
+    if recipe(spec) == "librelane":
+        return run_librelane(ws, spec, top, keep, args.liberty), args.out
     rtl_files = collect_sources(ws)
     if args.liberty:
         std_cell = {"library": None, "corner": None, "source": "--liberty"}
@@ -358,47 +630,18 @@ def run(argv=None):
     if missing:
         payload = checklib.report(SCRIPT, ws / "rtl", violations, top=top,
                                   std_cell=std_cell, cells={}, area=None,
-                                  netlist=None, frontend=frontend)
+                                  netlist=None, frontend=frontend,
+                                  recipe="generic")
         return payload, args.out
 
-    loop_mods = sorted(set(LOOP_RE.findall(output)))
-    for mod in loop_mods:
-        violations.append(checklib.violation(
-            "synth", "error", None, mod, "combinational_loop", [],
-            f"yosys found a combinational logic loop in module {mod}",
-            "yosys"))
-
-    undriven = sorted(set(NO_DRIVER_RE.findall(output)))
-    for wire in undriven:
-        violations.append(checklib.violation(
-            "synth", "error", None, None, "no_driver", [],
-            f"yosys found {wire} used but never driven", "yosys"))
+    violations += log_violations(output)
 
     cells = cell_histogram(output)
     if not cells:
         raise CheckError("yosys's synthesized netlist has no cells at all "
                          "- an empty netlist is a refusal, never a pass")
-    unmapped = sorted(name for name in cells if name.startswith("$"))
-    for name in unmapped:
-        violations.append(checklib.violation(
-            "synth", "error", None, None, "unmapped_cell", [],
-            f"{cells[name]} instance(s) of {name} were never mapped to "
-            f"{liberty.name}", "yosys"))
     known = liberty_cells(liberty)
-    for name in sorted(n for n in cells
-                       if not n.startswith("$") and n not in known):
-        violations.append(checklib.violation(
-            "synth", "error", None, None, "cell_not_in_liberty", [],
-            f"{cells[name]} instance(s) of {name} survive in the netlist but "
-            f"{liberty.name} does not define that cell (a blackbox stub in "
-            "rtl/ hides it from yosys) - pick the library that has it "
-            "(spec.yaml std_cell) or use a cell this one has", "yosys"))
-    latches = sorted(name for name in cells if LATCH_RE.search(name))
-    for name in latches:
-        violations.append(checklib.violation(
-            "synth", "error", None, None, "latch", [],
-            f"{cells[name]} instance(s) of latch cell {name} in the "
-            "synthesized netlist", "yosys"))
+    violations += cell_violations(cells, liberty.name, known)
 
     netlist_json = out_v.with_suffix(".json")
     try:
@@ -406,12 +649,7 @@ def run(argv=None):
     except (OSError, ValueError) as exc:
         raise CheckError(f"yosys wrote no readable {netlist_json.name}, so "
                          f"must_keep could not be checked: {exc}") from exc
-    for name in must_keep_missing(nl, top, keep):
-        violations.append(checklib.violation(
-            "synth", "error", None, top, "must_keep_removed", [],
-            f"spec.yaml must_keep names {name}, but no cell or net of the "
-            "flattened netlist carries it - mark the instance and its nets "
-            "(* keep *) so synthesis cannot remove it", "yosys"))
+    violations += must_keep_violations(nl, top, keep)
 
     m = AREA_RE.search(output)
     area = float(m.group(2)) if m else None
@@ -425,7 +663,8 @@ def run(argv=None):
         # totals a `check: measure` bound can name (measurelib.py, #89)
         cell_count=sum(cells.values()),
         non_liberty_cells=sum(v for n, v in cells.items() if n not in known),
-        netlist=str(out_v.relative_to(ws)), frontend=frontend)
+        netlist=str(out_v.relative_to(ws)), frontend=frontend,
+        recipe="generic")
     return payload, args.out
 
 

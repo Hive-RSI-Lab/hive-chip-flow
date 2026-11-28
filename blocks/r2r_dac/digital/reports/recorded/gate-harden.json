@@ -22,8 +22,8 @@
  "facts": {
   "top": "r2r_dac_digital",
   "run_tag": "run",
-  "resumed": true,
-  "wall_s": 66.34,
+  "resumed": false,
+  "wall_s": 65.33,
   "run_dir": "harden/runs/run",
   "metrics": {
    "design__instance__count": 2095,
@@ -220,12 +220,12 @@
     }
    },
    "config_sha256": "ab14269c69db89715552ce0dd70eaa0b41c7bb91ada8983289e759db57718239",
-   "resolved_sha256": "5cdd6fc43ee540bf8f663c9286a5b6627837ec8249ffd5b38b6f553cd20bb7d4",
-   "wall_s": 66.34
+   "resolved_sha256": "3b7a133d9bceedbc13ec04709dbf4b54ba6c568f41aac9ca0ed099dfd2c0ce40",
+   "wall_s": 65.33
   },
   "qor_diff": {
    "baseline": "recorded",
-   "baseline_ts": "2026-11-19T17:15:48",
+   "baseline_ts": "2026-11-19T17:17:06",
    "summary": "no regressions in 124 compared metric(s)",
    "compared": 124,
    "regressions": [],
@@ -240,7 +240,7 @@
     "count_abs": 0
    },
    "qor_baseline": {
-    "recorded_ts": "2026-11-19T17:15:48",
+    "recorded_ts": "2026-11-19T17:17:06",
     "qor": {
      "metrics": {
       "die_area": 55712,
@@ -401,7 +401,7 @@
      },
      "config_sha256": "ab14269c69db89715552ce0dd70eaa0b41c7bb91ada8983289e759db57718239",
      "resolved_sha256": "5cdd6fc43ee540bf8f663c9286a5b6627837ec8249ffd5b38b6f553cd20bb7d4",
-     "wall_s": 64.54
+     "wall_s": 66.34
     }
    }
   },
@@ -483,6 +483,6 @@
   "pdk_netgen": "dir_text:8164f65bb7d1bef6e27af4c13b1c6ede50973cec7aec482556abb23881aceb04"
  },
  "strength_at_start": 1,
- "recorded_ts": "2026-11-19T17:17:06",
- "attempts": 33
+ "recorded_ts": "2026-11-28T14:44:13",
+ "attempts": 34
 }

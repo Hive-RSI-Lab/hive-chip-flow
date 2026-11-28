@@ -27,49 +27,70 @@
    "source": "tt_template",
    "liberty": "gf180mcu_fd_sc_mcu7t5v0__tt_025C_3v30.lib"
   },
+  "recipe": "librelane",
   "cells": {
-   "gf180mcu_fd_sc_mcu7t5v0__and2_1": 15,
-   "gf180mcu_fd_sc_mcu7t5v0__and3_1": 2,
-   "gf180mcu_fd_sc_mcu7t5v0__and4_1": 1,
-   "gf180mcu_fd_sc_mcu7t5v0__aoi211_1": 8,
-   "gf180mcu_fd_sc_mcu7t5v0__aoi21_1": 59,
-   "gf180mcu_fd_sc_mcu7t5v0__aoi221_1": 5,
-   "gf180mcu_fd_sc_mcu7t5v0__aoi222_1": 2,
-   "gf180mcu_fd_sc_mcu7t5v0__aoi22_1": 19,
-   "gf180mcu_fd_sc_mcu7t5v0__clkinv_1": 12,
+   "gf180mcu_fd_sc_mcu7t5v0__and2_1": 12,
+   "gf180mcu_fd_sc_mcu7t5v0__and3_1": 1,
+   "gf180mcu_fd_sc_mcu7t5v0__and4_1": 3,
+   "gf180mcu_fd_sc_mcu7t5v0__aoi211_1": 9,
+   "gf180mcu_fd_sc_mcu7t5v0__aoi21_1": 54,
+   "gf180mcu_fd_sc_mcu7t5v0__aoi221_1": 6,
+   "gf180mcu_fd_sc_mcu7t5v0__aoi22_1": 21,
+   "gf180mcu_fd_sc_mcu7t5v0__buf_1": 8,
+   "gf180mcu_fd_sc_mcu7t5v0__clkinv_1": 17,
    "gf180mcu_fd_sc_mcu7t5v0__dffq_1": 50,
-   "gf180mcu_fd_sc_mcu7t5v0__mux2_1": 1,
-   "gf180mcu_fd_sc_mcu7t5v0__nand2_1": 49,
-   "gf180mcu_fd_sc_mcu7t5v0__nand3_1": 5,
+   "gf180mcu_fd_sc_mcu7t5v0__dffrnq_1": 2,
+   "gf180mcu_fd_sc_mcu7t5v0__mux2_2": 5,
+   "gf180mcu_fd_sc_mcu7t5v0__mux4_1": 1,
+   "gf180mcu_fd_sc_mcu7t5v0__nand2_1": 55,
+   "gf180mcu_fd_sc_mcu7t5v0__nand3_1": 14,
    "gf180mcu_fd_sc_mcu7t5v0__nand4_1": 3,
-   "gf180mcu_fd_sc_mcu7t5v0__nor2_1": 43,
-   "gf180mcu_fd_sc_mcu7t5v0__nor3_1": 10,
-   "gf180mcu_fd_sc_mcu7t5v0__nor4_1": 3,
+   "gf180mcu_fd_sc_mcu7t5v0__nor2_1": 27,
+   "gf180mcu_fd_sc_mcu7t5v0__nor3_1": 7,
+   "gf180mcu_fd_sc_mcu7t5v0__nor4_1": 2,
    "gf180mcu_fd_sc_mcu7t5v0__oai211_1": 12,
-   "gf180mcu_fd_sc_mcu7t5v0__oai21_1": 34,
-   "gf180mcu_fd_sc_mcu7t5v0__oai221_1": 2,
+   "gf180mcu_fd_sc_mcu7t5v0__oai21_1": 37,
+   "gf180mcu_fd_sc_mcu7t5v0__oai221_1": 4,
    "gf180mcu_fd_sc_mcu7t5v0__oai22_1": 1,
-   "gf180mcu_fd_sc_mcu7t5v0__oai31_1": 4,
-   "gf180mcu_fd_sc_mcu7t5v0__oai32_1": 3,
-   "gf180mcu_fd_sc_mcu7t5v0__oai33_1": 1,
-   "gf180mcu_fd_sc_mcu7t5v0__or2_1": 3,
+   "gf180mcu_fd_sc_mcu7t5v0__oai31_1": 5,
+   "gf180mcu_fd_sc_mcu7t5v0__or2_1": 8,
    "gf180mcu_fd_sc_mcu7t5v0__or3_1": 1,
+   "gf180mcu_fd_sc_mcu7t5v0__or4_1": 2,
+   "gf180mcu_fd_sc_mcu7t5v0__tieh": 9,
    "gf180mcu_fd_sc_mcu7t5v0__xnor2_1": 1,
-   "gf180mcu_fd_sc_mcu7t5v0__xor2_1": 3,
-   "gf180mcu_fd_sc_mcu7t5v0__xor3_1": 1
+   "gf180mcu_fd_sc_mcu7t5v0__xor2_1": 4
   },
-  "area": 8275.904,
-  "cell_count": 353,
+  "area": 8822.5088,
+  "cell_count": 381,
   "non_liberty_cells": 0,
-  "netlist": "synth/r2r_dac_digital.v"
+  "netlist": "synth/tt_um_r2r_dac_digital.nl.v",
+  "frontend": "librelane",
+  "corners": {
+   "nom_ff_n40C_3v60": {
+    "setup_ws": 12.5842282378795,
+    "hold_ws": 0.18389068566154695
+   },
+   "nom_ss_125C_3v00": {
+    "setup_ws": 1.9794797472555008,
+    "hold_ws": 1.3614265655727158
+   },
+   "nom_tt_025C_3v30": {
+    "setup_ws": 10.24117886148624,
+    "hold_ws": 0.5279032360670615
+   }
+  },
+  "run_dir": "synth/runs/synth"
  },
  "inputs_at_start": {
   "rtl": "dir_text:5b5e3748612f45afdfaedc1d7e6daa228ca0e64c09072bc4ac8b8b6275a6d995",
   "spec_yaml_sans_formal": "json_canonical_sans_formal:ed8f31d7b49d1395e51d6ee5b8f5bdd0ed70710413c640dc29961fe29e015119",
+  "harden_override": "json_canonical:287e8a2e466f0d26930245056d99dcc9dec4f71d106936c4f0bee579012017eb",
+  "harden_sdc": null,
   "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
-  "pdk_liberty": "dir_bytes:f09377f057ab484ec9e5a45b205c99a5de399e2bdca886531bf9eefa57783f32"
+  "pdk_liberty": "dir_bytes:f09377f057ab484ec9e5a45b205c99a5de399e2bdca886531bf9eefa57783f32",
+  "pdk_librelane": "dir_text:34d9ac7321e45f53bb312360322931fa53cbee081929f4bd7047d6e84b5fdb37"
  },
- "strength_at_start": 0,
- "recorded_ts": "2026-11-05T19:29:41",
- "attempts": 11
+ "strength_at_start": 1,
+ "recorded_ts": "2026-11-28T15:00:06",
+ "attempts": 14
 }

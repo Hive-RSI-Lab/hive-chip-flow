@@ -1264,3 +1264,26 @@ def test_a_reset_step_needs_every_source_on_each_receiver():
     an._cover_reset_steps(p, [f0, f1])
     assert not p["proven"] and not p["sync_resets"][0]["covered"]
     assert "f1" in p["why"] and "f0" not in p["sync_resets"][0]["why"]
+
+
+def test_release_reads_a_tt_blocks_wrapper_netlist_first(tmp_path):
+    """LibreLane's synth (a spec with tt_pins) writes the wrapper's netlist;
+    a stale generic synth/<top>.json must not answer for the block."""
+    spec = {"top": "ctr", "tt_pins": {"clk": "clk"}}
+    (tmp_path / "synth").mkdir()
+
+    def netlist(file, name, cell):
+        (tmp_path / "synth" / file).write_text(json.dumps(
+            {"modules": {name: {"cells": {"c": {"type": cell}}}}}))
+    # only a stale flop-free generic netlist: owed, not "no sequential"
+    netlist("ctr.json", "ctr", "gf180mcu_fd_sc_mcu7t5v0__inv_1")
+    assert check_cdc.not_applicable_at_release(tmp_path, spec) is None
+    assert "no sequential" in check_cdc.not_applicable_at_release(
+        tmp_path, {"top": "ctr"})
+    netlist("tt_um_ctr.nl.json", "tt_um_ctr",
+            "gf180mcu_fd_sc_mcu7t5v0__inv_1")
+    assert "no sequential" in check_cdc.not_applicable_at_release(
+        tmp_path, spec)
+    netlist("tt_um_ctr.nl.json", "tt_um_ctr",
+            "gf180mcu_fd_sc_mcu7t5v0__dffrnq_1")
+    assert check_cdc.not_applicable_at_release(tmp_path, spec) is None
