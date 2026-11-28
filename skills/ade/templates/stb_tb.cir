@@ -18,10 +18,12 @@
 * test_stb_bench.py.
 *
 * MEASURES: ugf_hz where |T| falls through 0 dB; pm_deg = 180 + phase(T)
-* there; gm_db = -|T| in dB where the phase falls through -180 (no -180
-* crossing below the sweep's top leaves gm_db unprinted, which sim_tt
-* reports as a measure that did not run: widen the sweep, never drop the
-* bound). Phase is cph (continuous), in degrees.
+* there; gm_db = -|T| in dB at the first -180 point: the phase falling
+* through -180, or rising through +180, the same point of the plane (#562;
+* loop gain above 0 dB there gives a negative gm_db, a miss, not a missing
+* figure). Neither below the sweep's top leaves gm_db unprinted, which
+* sim_tt reports as a measure that did not run: widen the sweep, never drop
+* the bound. Phase is cph (continuous), in degrees.
 *
 * The DC operating point and the quiescent current come from the `op`
 * first; ngspice keeps them in plot op1, so read them as op1.<vector>.
@@ -59,7 +61,11 @@ let tph = cph(tl)*180/pi
 meas ac ugf_v when tdb=0 fall=1
 meas ac ph_ugf find tph at=ugf_v
 meas ac a0_v find tdb at=10
-meas ac f180 when tph=-180 fall=1
+* the -180 point, reached falling through -180 or rising through +180
+* (the same point of the plane, #562): cos(phase/2) falls through 0 at
+* whichever comes first
+let c180 = cos(tph*pi/360)
+meas ac f180 when c180=0 fall=1
 meas ac g180 find tdb at=f180
 let pm_v = 180 + ph_ugf
 let gm_v = -g180

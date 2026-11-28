@@ -176,3 +176,50 @@ def test_xyce_lc_unity_gain_frequency_matches_tian(tian, tmp_path):
     _run(["Xyce", str(deck)], tmp_path)
     ugf = _ugf_from_csv(tmp_path / "lc.csv")
     assert abs(ugf - tian["ugf_hz"]) / tian["ugf_hz"] <= 0.02, (ugf, tian)
+
+
+# ---- gm_db at the -180 point, however the phase reaches it (#562) ------------
+STB_BENCHES = (TEMPLATES / "stb_tb.cir", OTA / "tb" / "ota_stb_tb.cir",
+               OTA / "layout_ref" / "ota_pex_tb.cir")
+
+
+def _gm_lines(bench: Path) -> str:
+    """the bench's own lines from the loop gain's dB to gm_v, as it has them"""
+    text = bench.read_text(encoding="utf-8")
+    start = text.index("let tdb = db(tl)")
+    end = text.index("let gm_v = -g180") + len("let gm_v = -g180")
+    return text[start:end]
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("bench", STB_BENCHES, ids=lambda p: p.name)
+@pytest.mark.parametrize("phase, f180", [
+    # the usual case: the phase falls through -180, at x = pi/(pi+0.3)
+    ("-(pi + 0.3)*x", 10 ** (11 * math.pi / (math.pi + 0.3))),
+    # #562: it stays above -90 and rises through +180 instead, the same
+    # point of the plane, at x = 1.5pi/(1.5pi+0.3)
+    ("-pi/2 + (3*pi/2 + 0.3)*x",
+     10 ** (11 * 1.5 * math.pi / (1.5 * math.pi + 0.3)))])
+def test_gm_db_is_found_falling_through_minus_180_or_rising_through_180(
+        tmp_path, bench, phase, f180):
+    """A synthetic loop gain of constant |T| = 2 (+6.02 dB) whose phase moves
+    linearly in log f over the bench's 1 Hz - 100 GHz sweep: each bench's
+    own measure lines print gm_db = -6.02 dB at the crossing, rising or
+    falling. Before #562 the rising case left gm_db undefined, and pex_sim
+    ended in ngspice_error."""
+    deck = tmp_path / "loop.cir"
+    deck.write_text(
+        "* synthetic loop gain\nv1 a 0 dc 0 ac 1\nr1 a 0 1k\n.control\n"
+        "set noaskquit\nac dec 40 1 100g\n"
+        "let x = log10(real(frequency))/11\n"
+        f"let p = {phase}\n"
+        "let tl = 2*(cos(p) + j(sin(p)))\n"
+        + _gm_lines(bench) + "\n"
+        'echo "gm_db = $&gm_v"\necho "f180_hz = $&f180"\n.endc\n.end\n',
+        encoding="utf-8")
+    out = _run(["ngspice", "-b", str(deck)], tmp_path)
+    got = {k: float(v) for k, v in
+           re.findall(r"^(gm_db|f180_hz) = ([-+0-9.eE]+)", out, re.M)}
+    assert set(got) == {"gm_db", "f180_hz"}, out[-2000:]
+    assert got["gm_db"] == pytest.approx(-20 * math.log10(2), abs=0.01)
+    assert got["f180_hz"] == pytest.approx(f180, rel=0.02)
