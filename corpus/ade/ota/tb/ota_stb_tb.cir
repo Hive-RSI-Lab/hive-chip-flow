@@ -44,7 +44,11 @@ let tph = cph(tl)*180/pi
 meas ac ugf_v when tdb=0 fall=1
 meas ac ph_ugf find tph at=ugf_v
 meas ac a0_v find tdb at=10
-meas ac f180 when tph=-180 fall=1
+* the -180 point, reached falling through -180 or rising through +180
+* (the same point of the plane, #562): cos(phase/2) falls through 0 at
+* whichever comes first
+let c180 = cos(tph*pi/360)
+meas ac f180 when c180=0 fall=1
 meas ac g180 find tdb at=f180
 let pm_v = 180 + ph_ugf
 let gm_v = -g180
