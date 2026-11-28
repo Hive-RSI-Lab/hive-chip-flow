@@ -77,6 +77,7 @@ the result unrecorded (exit 2), never recorded without its detail.
 from __future__ import annotations
 
 import argparse
+import copy
 import importlib
 import json
 import subprocess
@@ -99,12 +100,25 @@ DEFAULT_GATES = ENGINE / "reference" / "gates.yaml"
 MAX_REPORT_AGE_H = 24.0
 
 
+# Parsed gates files, by their text: one release or freshness pass asks
+# for the same gates.yaml hundreds of times, and parsing it in pure-Python
+# YAML each time was the engine suite's largest single cost (9.4 s of
+# 27.6 s in test_release_manifest.py). Keyed on the text, not size and
+# mtime (a same-length rewrite within one mtime tick would hit a stale
+# entry); callers get their own copy, so none can alter another's.
+_GATES_CACHE: dict[str, dict] = {}
+
+
 def load_gates(path: Path) -> dict:
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    gates = data.get("gates", {})
-    if not gates:
-        raise RuntimeError(f"no gates defined in {path}")
-    return gates
+    text = path.read_text(encoding="utf-8")
+    gates = _GATES_CACHE.get(text)
+    if gates is None:
+        data = yaml.safe_load(text)
+        gates = data.get("gates", {})
+        if not gates:
+            raise RuntimeError(f"no gates defined in {path}")
+        _GATES_CACHE[text] = gates
+    return copy.deepcopy(gates)
 
 
 def skill_of(workspace: Path | None, explicit: str | None) -> str:

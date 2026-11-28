@@ -45,6 +45,7 @@ import ast
 import fnmatch
 import hashlib
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -599,10 +600,33 @@ def resolve(ws: Path | str, rel: str) -> Path:
     return Path(ws) / rel
 
 
+# _stat_sig of paths this process cannot change: owned by another user
+# and not writable by us (the toolchain image's PDK, root's and read-only).
+# One freshness pass asks for the same PDK files thousands of times, and
+# re-walking them was a tenth of the engine suite's CPU. A test's own PDK
+# copy, or any path we could edit, is walked every time as before.
+_STAT_SIG_RO: dict[str, str] = {}
+
+
 def _stat_sig(p: Path) -> str:
     """Path, size and mtime of a file or of every file under a dir: what a
     PDK hash is cached on. The image's files are read-only; a new image, a
     ciel switch or an edited copy changes a path, size or mtime."""
+    key = str(p)
+    if key in _STAT_SIG_RO:
+        return _STAT_SIG_RO[key]
+    try:
+        frozen = (p.stat().st_uid != os.getuid()
+                  and not os.access(p, os.W_OK))
+    except OSError:
+        frozen = False
+    sig = _stat_sig_walk(p)
+    if frozen:
+        _STAT_SIG_RO[key] = sig
+    return sig
+
+
+def _stat_sig_walk(p: Path) -> str:
     files = [p] if p.is_file() else sorted(f for f in p.rglob("*")
                                            if f.is_file())
     h = hashlib.sha256()
