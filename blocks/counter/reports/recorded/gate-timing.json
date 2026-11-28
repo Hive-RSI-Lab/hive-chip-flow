@@ -28,7 +28,9 @@
     "multiple_clock": [],
     "clock_uncertainty_ns": {
      "clk": 0.25
-    }
+    },
+    "si_bound_setup_ws": 10.47,
+    "si_bound_hold_ws": 0.18
    },
    "max_ss_125C_3v00": {
     "setup_ws": 7.02,
@@ -36,7 +38,9 @@
     "multiple_clock": [],
     "clock_uncertainty_ns": {
      "clk": 0.25
-    }
+    },
+    "si_bound_setup_ws": 6.58,
+    "si_bound_hold_ws": 1.36
    },
    "max_tt_025C_3v30": {
     "setup_ws": 9.76,
@@ -44,7 +48,9 @@
     "multiple_clock": [],
     "clock_uncertainty_ns": {
      "clk": 0.25
-    }
+    },
+    "si_bound_setup_ws": 9.64,
+    "si_bound_hold_ws": 0.53
    },
    "min_ff_n40C_3v60": {
     "setup_ws": 10.58,
@@ -52,7 +58,9 @@
     "multiple_clock": [],
     "clock_uncertainty_ns": {
      "clk": 0.25
-    }
+    },
+    "si_bound_setup_ws": 10.51,
+    "si_bound_hold_ws": 0.18
    },
    "min_ss_125C_3v00": {
     "setup_ws": 7.17,
@@ -60,7 +68,9 @@
     "multiple_clock": [],
     "clock_uncertainty_ns": {
      "clk": 0.25
-    }
+    },
+    "si_bound_setup_ws": 6.82,
+    "si_bound_hold_ws": 1.36
    },
    "min_tt_025C_3v30": {
     "setup_ws": 9.81,
@@ -68,7 +78,9 @@
     "multiple_clock": [],
     "clock_uncertainty_ns": {
      "clk": 0.25
-    }
+    },
+    "si_bound_setup_ws": 9.7,
+    "si_bound_hold_ws": 0.53
    },
    "nom_ff_n40C_3v60": {
     "setup_ws": 10.56,
@@ -76,7 +88,9 @@
     "multiple_clock": [],
     "clock_uncertainty_ns": {
      "clk": 0.25
-    }
+    },
+    "si_bound_setup_ws": 10.5,
+    "si_bound_hold_ws": 0.18
    },
    "nom_ss_125C_3v00": {
     "setup_ws": 7.1,
@@ -84,7 +98,9 @@
     "multiple_clock": [],
     "clock_uncertainty_ns": {
      "clk": 0.25
-    }
+    },
+    "si_bound_setup_ws": 6.71,
+    "si_bound_hold_ws": 1.36
    },
    "nom_tt_025C_3v30": {
     "setup_ws": 9.79,
@@ -92,8 +108,15 @@
     "multiple_clock": [],
     "clock_uncertainty_ns": {
      "clk": 0.25
-    }
+    },
+    "si_bound_setup_ws": 9.67,
+    "si_bound_hold_ws": 0.53
    }
+  },
+  "si_bound": {
+   "severity": "warning",
+   "setup_factor": 2.0,
+   "hold_factor": 0.0
   }
  },
  "inputs_at_start": {
@@ -104,6 +127,6 @@
   "clock_jitter": null
  },
  "strength_at_start": 2,
- "recorded_ts": "2026-11-19T17:18:19",
- "attempts": 17
+ "recorded_ts": "2026-11-28T14:42:25",
+ "attempts": 18
 }

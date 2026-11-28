@@ -167,11 +167,19 @@ gates:
     synth:
       phase: P5
       tool: synth
-      strength: 0
+      # 1: a TT block's synth runs LibreLane's own synthesis and pre-PnR
+      # STA (#63), and negative typical-corner setup slack is now a finding
+      strength: 1
       fail_severities: [error]
       max_count: 0
       fault: "a combinational loop"
-      description: "No latches, unmapped cells or combinational loops."
+      description: >-
+        No latches, unmapped cells or combinational loops, no must_keep name
+        lost; area recorded. A spec with tt_pins is synthesized by
+        LibreLane's own synthesis, the netlist harden builds, and its
+        pre-PnR STA must show setup slack at or above 0 on the spec clock at
+        the synthesis liberty's typical corner (negative slack at ss or ff
+        is a warning: harden's resizer has not run yet).
     cdc:
       phase: P5
       tool: cdc

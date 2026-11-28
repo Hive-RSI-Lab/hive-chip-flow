@@ -482,6 +482,11 @@ def run(argv=None):
     # the recorded run this one is compared with (#340): check_top_harden
     # names the top's own record, reports/recorded/gate-top_harden.json
     ap.add_argument("--baseline", help=argparse.SUPPRESS)
+    # where the config, wrapper, info.yaml and runs/ are written (#63's
+    # synth gate runs LibreLane's synthesis under synth/, so harden's own
+    # config.json is never rewritten by another gate); the design's
+    # config.override.json and constraints.sdc are still read from harden/
+    ap.add_argument("--dir", help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
 
     ws = Path(args.workspace).resolve()
@@ -513,7 +518,10 @@ def run(argv=None):
     if not rtl_files:
         raise CheckError(f"no .v/.sv files under {rtl_dir}")
 
-    harden_dir = ws / "harden"
+    harden_dir = Path(args.dir).resolve() if args.dir else ws / "harden"
+    if harden_dir.parent != ws:
+        raise CheckError(f"--dir {args.dir} must be a directory directly "
+                         "under the workspace")
     harden_dir.mkdir(parents=True, exist_ok=True)
     wrapper_path = harden_dir / f"{ttlib.wrapper_name(spec)}.v"
     try:
@@ -528,14 +536,15 @@ def run(argv=None):
     # the message its remediation), never a silently dropped edit.
     try:
         override = ttlib.load_harden_override(
-            harden_dir / ttlib.HARDEN_OVERRIDE_NAME)
+            ws / "harden" / ttlib.HARDEN_OVERRIDE_NAME)
     except ttlib.TTError as exc:
         raise CheckError(str(exc)) from exc
     # The clocks are refused here too, before the toolchain: a spec with
     # several clock domains and no design SDC is never hardened against its
     # primary clock alone.
     try:
-        flow_sdc = ttlib.prepare_harden_sdc(spec, harden_dir)
+        flow_sdc = ttlib.prepare_harden_sdc(spec, ws / "harden",
+                                            out_dir=harden_dir)
         pdk_root = _pdk_root()
         config = ttlib.harden_config(spec, rtl_files, wrapper_path, pdk_root,
                                      override=override, flow_sdc=flow_sdc)

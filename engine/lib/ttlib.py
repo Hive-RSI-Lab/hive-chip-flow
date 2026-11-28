@@ -1237,17 +1237,20 @@ if {{ [info exists ::env(OPENLANE_SDC_IDEAL_CLOCKS)] && $::env(OPENLANE_SDC_IDEA
 """
 
 
-def prepare_harden_sdc(spec: dict, harden_dir: Path) -> Path | None:
+def prepare_harden_sdc(spec: dict, harden_dir: Path,
+                       out_dir: Path | None = None) -> Path | None:
     """The SDC harden runs on: harden/<FLOW_SDC_NAME>, (re)written from
     harden/<HARDEN_SDC_NAME> when the design has one, else None (and a
     stale flow.sdc removed) so LibreLane's base SDC stands alone, as it
     always has for one clock. TTError when the design SDC has
     design_sdc_problems(), or when the spec names more than one clock
     domain and there is no design SDC: that design is refused, never
-    hardened against its primary clock alone."""
+    hardened against its primary clock alone. `out_dir` (default
+    harden_dir) is where flow.sdc goes: the synth gate's own LibreLane
+    run writes its copy under synth/."""
     harden_dir = Path(harden_dir)
     design_sdc = harden_dir / HARDEN_SDC_NAME
-    flow_sdc = harden_dir / FLOW_SDC_NAME
+    flow_sdc = Path(out_dir or harden_dir) / FLOW_SDC_NAME
     domains = (spec.get("clock") or {}).get("domains") or []
     primary_domain(spec)
     if not design_sdc.is_file():
@@ -1265,6 +1268,9 @@ def prepare_harden_sdc(spec: dict, harden_dir: Path) -> Path | None:
         spec, design_sdc.read_text(encoding="utf-8", errors="replace"))
     if problems:
         raise TTError(f"harden/{HARDEN_SDC_NAME}: " + "; ".join(problems))
+    if flow_sdc.parent.resolve() != harden_dir.resolve():
+        # flow.sdc sources the design SDC from its own design directory
+        (flow_sdc.parent / HARDEN_SDC_NAME).write_bytes(design_sdc.read_bytes())
     flow_sdc.write_text(flow_sdc_text(design_sdc), encoding="utf-8")
     return flow_sdc
 

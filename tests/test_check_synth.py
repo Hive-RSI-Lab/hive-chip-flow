@@ -302,11 +302,11 @@ def test_blackbox_stub_does_not_hide_a_missing_cell(tmp_path, capsys):
     assert code == 1, out
     assert [v["kind"] for v in out["violations"]] == ["cell_not_in_liberty"]
     # same stub, the lib that has the cell: a clean pass
-    _spec(ws, "tt_pins: {clk: clk}\n")
+    _spec(ws, TT_LIB)
     code = check_synth.main(["--workspace", str(ws)])
     out = json.loads(capsys.readouterr().out)
     assert code == 0, out
-    assert out["std_cell"]["source"] == "tt_template"
+    assert out["std_cell"]["library"] == "gf180mcu_fd_sc_mcu7t5v0"
 
 
 # ---- a hierarchical design (top + submodules): synth flattens, so the
@@ -399,3 +399,202 @@ def test_must_keep_must_be_a_list_of_names(bad):
 ], ids=["scalar", "bus-bit"])
 def test_no_driver_re_reads_scalar_and_bus_bit(line, name):
     assert check_synth.NO_DRIVER_RE.findall("x\n" + line + "\ny\n") == [name]
+
+
+# --- the LibreLane recipe (#63): a spec with tt_pins -----------------------
+
+def test_recipe_is_librelane_only_for_a_spec_harden_builds():
+    assert check_synth.recipe({"top": "t", "tt_pins": {"clk": "clk"}}) \
+        == "librelane"
+    assert check_synth.recipe({"top": "t"}) == "generic"
+    assert check_synth.recipe({"top": "t", "tt_pins": {}}) == "generic"
+
+
+def _metrics(**ws):
+    out = {}
+    for corner, (setup, hold) in ws.items():
+        out[f"timing__setup__ws__corner:{corner}"] = setup
+        out[f"timing__hold__ws__corner:{corner}"] = hold
+    return out
+
+
+def test_sta_corners_reads_each_corner_and_drops_unconstrained_slack():
+    got = check_synth.sta_corners({
+        **_metrics(nom_tt_025C_3v30=(13.3, 0.4),
+                   nom_ss_125C_3v00=(-2.5, 0.9),
+                   nom_ff_n40C_3v60=(float("inf"), 1e30)),
+        "timing__setup__ws": 7.9, "design__instance__count": 52})
+    assert got == {
+        "nom_tt_025C_3v30": {"setup_ws": 13.3, "hold_ws": 0.4},
+        "nom_ss_125C_3v00": {"setup_ws": -2.5, "hold_ws": 0.9},
+        # no constrained path: OpenSTA reports inf / 1e30, read as unknown
+        "nom_ff_n40C_3v60": {"setup_ws": None, "hold_ws": None}}
+    assert check_synth.sta_corners({"timing__setup__ws": 1.0}) == {}
+    assert check_synth.sta_corners(_metrics(c=("x", None))) == {
+        "c": {"setup_ws": None, "hold_ws": None}}
+
+
+TT, SS, FF = "nom_tt_025C_3v30", "nom_ss_125C_3v00", "nom_ff_n40C_3v60"
+
+
+def _corners(tt, ss, ff):
+    return {k: {"setup_ws": v, "hold_ws": 0.1}
+            for k, v in ((TT, tt), (SS, ss), (FF, ff))}
+
+
+def test_setup_slack_is_an_error_only_at_the_typical_corner():
+    assert check_synth.setup_violations(
+        _corners(13.3, 7.9, 14.3), "t", "clk", 20, TT) == []
+    # riscv's shape: ss misses by 53 ns pre-PnR and closes after routing
+    v = check_synth.setup_violations(
+        _corners(19.0, -52.7, 49.2), "t", "clk", 150, TT)
+    assert [(x["kind"], x["severity"], x["refs"]) for x in v] == [
+        ("synth_setup_unmet", "warning", [SS])]
+    v = check_synth.setup_violations(
+        _corners(-3.0, -9.0, None), "t", "clk", 20, TT)
+    assert sorted((x["severity"], x["refs"][0]) for x in v) == [
+        ("error", TT), ("warning", SS)]
+    err = next(x for x in v if x["severity"] == "error")
+    assert "3.000 ns" in err["msg"] and "clk at 20 ns" in err["msg"]
+
+
+def test_setup_rule_refuses_when_the_typical_corner_is_missing():
+    with pytest.raises(check_synth.CheckError, match="no corner"):
+        check_synth.setup_violations(
+            {SS: {"setup_ws": 1.0, "hold_ws": 0.0}}, "t", "clk", 20, TT)
+
+
+def _tt_counter8(tmp_path: Path, period_ns=None) -> Path:
+    import faults
+    ws = faults.make_scratch_workspace(
+        tmp_path, REPO / "corpus" / "vde" / "counter8", "vde", "counter8")
+    if period_ns is not None:
+        path = ws / "spec" / "spec.yaml"
+        spec = _yaml.safe_load(path.read_text(encoding="utf-8"))
+        spec["clock"]["period_ns"] = period_ns
+        path.write_text(_yaml.safe_dump(spec, sort_keys=False),
+                        encoding="utf-8")
+    return ws
+
+
+@pytest.mark.slow
+def test_tt_block_synths_with_librelane_and_reports_corners(tmp_path, capsys):
+    ws = _tt_counter8(tmp_path)
+    code = check_synth.main(["--workspace", str(ws)])
+    out = json.loads(capsys.readouterr().out)
+    assert code == 0, out
+    assert out["recipe"] == "librelane" and out["frontend"] == "librelane"
+    assert out["std_cell"]["source"] == "tt_template"
+    assert out["cell_count"] > 0 and out["area"] > 0
+    assert set(out["corners"]) == {TT, SS, FF}
+    assert all(c["setup_ws"] > 0 for c in out["corners"].values())
+    wrapper = out["netlist"]
+    assert wrapper.startswith("synth/tt_um_") and (ws / wrapper).is_file()
+    assert (ws / out["run_dir"]).is_dir()
+
+
+@pytest.mark.slow
+def test_tt_block_on_a_clock_no_harden_meets_fails_by_name(tmp_path, capsys):
+    ws = _tt_counter8(tmp_path, period_ns=0.5)
+    code = check_synth.main(["--workspace", str(ws)])
+    out = json.loads(capsys.readouterr().out)
+    assert code == 1, out
+    errs = [v for v in out["violations"] if v["severity"] == "error"]
+    assert [(v["kind"], v["refs"]) for v in errs] == [
+        ("synth_setup_unmet", [TT])]
+    assert out["corners"][TT]["setup_ws"] < 0
+
+
+# ---- run_librelane's refusals, on a fake LibreLane run (no tools) -------
+
+def _fake_librelane(tmp_path: Path, monkeypatch, *, log=True, stat=True,
+                    netlist=True, metrics=None, failed=()):
+    """counter8's spec in a workspace whose check_harden.run writes only the
+    files asked for; returns (ws, spec)."""
+    import check_harden
+    import ttlib
+    spec_text = (REPO / "corpus" / "vde" / "counter8" /
+                 "spec.yaml").read_text(encoding="utf-8")
+    spec = _yaml.safe_load(spec_text)
+    ws = tmp_path / "ws"
+    (ws / "spec").mkdir(parents=True)
+    (ws / "spec" / "spec.yaml").write_text(spec_text, encoding="utf-8")
+    std = check_synth.tt_std_cell()
+    root = tmp_path / "pdk"
+    lib = check_synth.liberty_path(root, std)
+    lib.parent.mkdir(parents=True)
+    lib.write_text("cell (gf180mcu_fd_sc_mcu7t5v0__dffrnq_1) {}\n",
+                   encoding="utf-8")
+    monkeypatch.setattr(check_synth, "toolchain_root", lambda: root)
+    wrapper = ttlib.wrapper_name(spec)
+    run_dir = ws / "synth" / "runs" / "synth"
+
+    def fake_run(argv):
+        step = run_dir / "06-yosys-synthesis"
+        (step / "reports").mkdir(parents=True)
+        if log:
+            (step / "yosys-synthesis.log").write_text("ok\n")
+        if stat:
+            (step / "reports" / "stat.json").write_text(json.dumps(
+                {"design": {"area": 10.0, "num_cells_by_type": {
+                    "gf180mcu_fd_sc_mcu7t5v0__dffrnq_1": 8}}}))
+        if netlist:
+            (step / f"{wrapper}.nl.v").write_text("module x; endmodule\n")
+            (step / f"{wrapper}.nl.v.json").write_text(json.dumps(
+                {"modules": {wrapper: {"cells": {}, "netnames": {},
+                 "attributes": {"src": f"{ws.resolve()}/rtl/x.v:1.1-2.2"}}}}))
+        sta = run_dir / "12-openroad-staprepnr"
+        sta.mkdir(parents=True)
+        (sta / "state_out.json").write_text(json.dumps({"metrics": (
+            _metrics(**{TT: (5.0, 0.1), SS: (1.0, 0.1), FF: (7.0, 0.1)})
+            if metrics is None else metrics)}))
+        return {"run_dir": str(run_dir), "violations": [
+            check_synth.checklib.violation(
+                "harden", "error", None, "flow", "flow_step_failed", [], m,
+                "librelane") for m in failed]}, None
+    monkeypatch.setattr(check_harden, "run", fake_run)
+    return ws, spec
+
+
+def _librelane(ws, spec):
+    return check_synth.run_librelane(ws, spec, spec["top"], [], None)
+
+
+def test_fake_librelane_run_passes_and_copies_the_netlist_aside(
+        tmp_path, monkeypatch):
+    import ttlib
+    ws, spec = _fake_librelane(tmp_path, monkeypatch)
+    out = _librelane(ws, spec)
+    assert out["status"] == "pass" and not out["violations"], out
+    wrapper = ttlib.wrapper_name(spec)
+    assert out["netlist"] == f"synth/{wrapper}.nl.v"
+    # synth/<wrapper>.v stays the wrapper RTL synth/config.json names
+    assert not (ws / "synth" / f"{wrapper}.v").exists()
+    nl = json.loads((ws / "synth" / f"{wrapper}.nl.json").read_text())
+    # Yosys's absolute src paths come back workspace-relative
+    assert nl["modules"][wrapper]["attributes"]["src"] == "rtl/x.v:1.1-2.2"
+
+
+@pytest.mark.parametrize("missing,match", [
+    ({"log": False}, "yosys-synthesis.log"),
+    ({"stat": False}, "cell histogram"),
+    ({"netlist": False}, "must_keep could not be checked"),
+    ({"metrics": {}}, "no per-corner setup slack"),
+    ({"metrics": _metrics(**{TT: (1e30, 1e30), SS: (1.0, 0.1)})},
+     "no constrained setup path"),
+])
+def test_fake_librelane_run_missing_evidence_is_a_refusal(
+        tmp_path, monkeypatch, missing, match):
+    ws, spec = _fake_librelane(tmp_path, monkeypatch, **missing)
+    with pytest.raises(check_synth.CheckError, match=match):
+        _librelane(ws, spec)
+
+
+def test_fake_librelane_run_that_stopped_reports_the_failed_step(
+        tmp_path, monkeypatch):
+    ws, spec = _fake_librelane(tmp_path, monkeypatch, log=False, stat=False,
+                               netlist=False, metrics={},
+                               failed=["Verilator.Lint failed"])
+    out = _librelane(ws, spec)
+    assert out["status"] != "pass"
+    assert [v["kind"] for v in out["violations"]] == ["flow_step_failed"]

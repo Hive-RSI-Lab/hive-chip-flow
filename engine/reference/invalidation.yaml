@@ -259,7 +259,12 @@ gate_inputs:
     # xprop reads ports, sim.reset and sim.x_ok AND formal.reset_cycles,
     # depth and x_init_ok (#84), so it takes the whole file.
     xprop:     [rtl, spec_yaml]
-    synth:     [rtl, spec_yaml_sans_formal, pdk_version, pdk_liberty]
+    # a spec with tt_pins is synthesized by LibreLane's own flow up to
+    # pre-PnR STA (#63), on the config harden builds: the override, the
+    # design SDC and the PDK's LibreLane config go in. Not harden_config,
+    # which harden rewrites; synth writes its own copy under synth/.
+    synth:     [rtl, spec_yaml_sans_formal, harden_override, harden_sdc,
+                pdk_version, pdk_liberty, pdk_librelane]
     # cdc reads `top`, clock and std_cell from spec.yaml; liberty for the
     # cells RTL instantiates and its OpenSTA cross-check.
     cdc:       [rtl, spec_yaml_sans_formal, cdc_waivers, pdk_version,
@@ -540,7 +545,7 @@ edit_classes:
     harden_config_edit:
       mutates: [harden_config, harden_override, harden_sdc, harden_info]
       stale_artifacts: []
-      gates: [harden, timing, drc, lvs, glsim, lec, precheck, release]
+      gates: [synth, harden, timing, drc, lvs, glsim, lec, precheck, release]
       human_hold: 2
   ade:
     spec_edit:
