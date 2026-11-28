@@ -1209,6 +1209,20 @@ def fill_view(ws: Path, gds_path: Path, topcell: str, rel_gds: str,
 
 
 def run(argv=None):
+    """_run, and when it stops after the extractor cross-check (a corner's
+    ngspice run errored, a knob or variant could not run) the error carries
+    what was already known as `partial`: the cross-check and the parasitic
+    counts, measured before any corner ran. The gate is still refused."""
+    partial: dict = {}
+    try:
+        return _run(argv, partial)
+    except Exception as exc:
+        if partial and getattr(exc, "partial", None) is None:
+            exc.partial = partial
+        raise
+
+
+def _run(argv, partial: dict):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--workspace", required=True, help="block workspace")
     ap.add_argument("--block", help="override state.json's 'block'")
@@ -1351,6 +1365,8 @@ def run(argv=None):
         ws, gds_path, topcell, rel_gds, ref_text, ref_pins, bench_text,
         raw_text, work_dir / f"{topcell}.ext")
     violations += crossed
+    partial.update(extracted=str(extracted.relative_to(ws)),
+                   parasitics=parasitics, extractor_crosscheck=crosscheck)
 
     corner_names = [c["name"] for c in corner_list]
     rel_bounds = str(bounds_path.relative_to(ws))
