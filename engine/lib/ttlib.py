@@ -990,6 +990,8 @@ _ENGINE_OWNED_KEYS = frozenset({
     "MACROS", "PDN_MACRO_CONNECTIONS", "PDN_CFG", "MAGIC_EXT_USE_GDS",
     "EXTRA_SPICE_MODELS", "PDN_HORIZONTAL_HALO", "PDN_VERTICAL_HALO",
     "FP_PDN_HORIZONTAL_HALO", "FP_PDN_VERTICAL_HALO",
+    # layers_rc()'s: the PDK's wire R in the liberty's ohm, never retyped
+    "LAYERS_RC",
     # what check_top_harden places a macro against (tile_power_stripes)
     *_PDN_KEYS, *(f"FP_{k}" for k in _PDN_KEYS),
 })
@@ -1290,7 +1292,8 @@ def harden_config(spec: dict, rtl_files: list[Path], wrapper_path: Path,
     per-design harden/config.override.json) last. `flow_sdc`
     (prepare_harden_sdc()'s result) becomes PNR_SDC_FILE and
     SIGNOFF_SDC_FILE; without one LibreLane's base SDC stands, and a spec
-    naming more than one clock domain raises TTError. A forbidden key in
+    naming more than one clock domain raises TTError. LAYERS_RC is
+    layers_rc()'s: the PDK's own, with res in ohm (issue #398). A forbidden key in
     `override` raises TTError even when it did not come through
     load_harden_override()."""
     override = dict(override or {})
@@ -1343,6 +1346,7 @@ def harden_config(spec: dict, rtl_files: list[Path], wrapper_path: Path,
                       "one clock and no design SDC was given - harden "
                       "refuses rather than constrain the primary alone")
     config.update(tech.librelane_config)
+    config["LAYERS_RC"] = layers_rc(pdk_root / PDK_NAME)
     config.update(SIGNOFF_REPAIR_CONFIG)
     macros = spec.get("macros") or []
     if macros:
@@ -1353,6 +1357,53 @@ def harden_config(spec: dict, rtl_files: list[Path], wrapper_path: Path,
             config["RSZ_DONT_TOUCH_RX"], override["RSZ_DONT_TOUCH_RX"])}
     config.update(override)
     return config
+
+
+# A routing layer's resistance per um, in ohm: below this LAYERS_RC's res
+# can't be ohm/um (gf180's thinnest metal is ~0.1-0.4 ohm/um, its thick
+# top metal ~0.01-0.08), above the high bound it isn't a metal at all.
+_WIRE_R_OHM_PER_UM = (2e-3, 10.0)
+_LAYERS_RC_LINE = re.compile(
+    r'^\s*dict\s+set\s+::env\(LAYERS_RC\)\s+"?([^"\s]+)"?\s+(\S+)\s+'
+    r'(res|cap)\s+(\S+)', re.MULTILINE)
+
+
+def layers_rc(pdk_dir: Path) -> dict:
+    """LAYERS_RC as LibreLane's config.json takes it ({corner: {layer:
+    {res, cap}}}), read from the PDK's LibreLane config.tcl (pdk_dir is the
+    gf180mcuD directory) with res in ohm/um. OpenROAD's set_layer_rc reads
+    res in the liberty's resistance unit, which is 1 ohm for gf180, but the
+    PDK copies its values from ORFS's setRC.tcl in kohm/um - so the flow's
+    own estimate saw every wire 1000x too short in R (issue #398). A res
+    already in ohm/um is kept as it is; one that is plausible in neither
+    unit raises TTError rather than estimate parasitics from it. cap (pF/um,
+    the liberty's unit) is kept as the PDK gives it."""
+    cfg = pdk_dir / "libs.tech" / "librelane" / "config.tcl"
+    if not cfg.is_file():
+        raise TTError(f"no PDK LibreLane config at {cfg}")
+    rc: dict = {}
+    for corner, layer, kind, value in _LAYERS_RC_LINE.findall(
+            cfg.read_text(encoding="utf-8", errors="replace")):
+        rc.setdefault(corner, {}).setdefault(layer, {})[kind] = float(value)
+    res = [v["res"] for layers in rc.values() for v in layers.values()
+           if "res" in v]
+    if not res:
+        raise TTError(f"{cfg}: no LAYERS_RC res, so the flow's wire "
+                      "parasitics estimate has nothing to stand on")
+    lo, hi = _WIRE_R_OHM_PER_UM
+    if all(lo <= r <= hi for r in res):
+        scale = 1.0
+    elif all(lo <= r * 1000 <= hi for r in res):
+        scale = 1000.0  # kohm/um (ORFS setRC.tcl's unit) to ohm/um
+    else:
+        raise TTError(f"{cfg}: LAYERS_RC res {sorted(res)} is a metal's "
+                      f"{lo}-{hi} ohm/um neither as ohm nor as kohm - "
+                      "check the PDK's units before hardening against it")
+    for layers in rc.values():
+        for v in layers.values():
+            if "res" in v:
+                v["res"] = float(f"{v['res'] * scale:.6g}")
+    return rc
 
 
 # gf180's 7-track standard-cell site width: the core's margins count in it

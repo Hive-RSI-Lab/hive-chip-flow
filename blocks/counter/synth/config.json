@@ -62,6 +62,26 @@
       "pdk_dir::libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__ff_n40C_3v60.lib"
     ]
   },
+  "LAYERS_RC": {
+    "*": {
+      "Metal2": {
+        "res": 0.385861,
+        "cap": 0.000135357
+      },
+      "Metal3": {
+        "res": 0.206673,
+        "cap": 0.000146141
+      },
+      "Metal4": {
+        "res": 0.168609,
+        "cap": 0.000150688
+      },
+      "Metal5": {
+        "res": 0.0792778,
+        "cap": 0.000155595
+      }
+    }
+  },
   "CTS_ROOT_BUFFER": "gf180mcu_fd_sc_mcu7t5v0__clkbuf_8",
   "RUN_POST_GRT_DESIGN_REPAIR": true
 }

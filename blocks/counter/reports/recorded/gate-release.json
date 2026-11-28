@@ -21,7 +21,7 @@
  "violations": [],
  "facts": {
   "attestation": "reports/checks.json",
-  "attestation_sha256": "8b30712e5ec61b949357a6652498ca5870781a06206538cacc2216a22fbda189",
+  "attestation_sha256": "79aaa8ef9fe63a21ec484fee8b8587b47993db36e80f2322e8b3d6b2a9bdff7d",
   "disposition": "gates-green",
   "waived": [],
   "tt_submission": {
@@ -49,13 +49,13 @@
     "librelane_pdk": "f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7",
     "tt_support_tools": "0922544e6c7f6126047c3fba720b0437fa32a1b8",
     "gds": "harden/runs/run/final/gds/tt_um_ece298a_counter.gds",
-    "gds_sha256": "264a0b98d2efa2876f95113b9ddc690132c1ee4eb4cfe7a1166fe68e3080d73f",
+    "gds_sha256": "224f6e3db808305ff0bcffaaa692539e7cc36a6df2390755f01313cf81230362",
     "lef": "harden/runs/run/final/lef/tt_um_ece298a_counter.lef",
     "lef_sha256": "0e02af726f19109d54f7e795d768f49e5e6ce57382d05816cc08dd3bc70f3855",
     "gl": "harden/runs/run/final/pnl/tt_um_ece298a_counter.pnl.v",
-    "gl_sha256": "b98df4d5aaa3279c796e32d800dff71d9e755c14ca769b46cfd4771a87b66356",
+    "gl_sha256": "54ede5d807e50352255217cc78d17bcc85ff1ed5c7f0753c92d7c8c1546afbdb",
     "gl_is_shipped": true,
-    "glsim_gl_sha256": "b98df4d5aaa3279c796e32d800dff71d9e755c14ca769b46cfd4771a87b66356"
+    "glsim_gl_sha256": "54ede5d807e50352255217cc78d17bcc85ff1ed5c7f0753c92d7c8c1546afbdb"
    },
    "shipped": [
     {
@@ -65,12 +65,12 @@
      "top_module": "tt_um_ece298a_counter",
      "pdk": "gf180mcuD",
      "gds_path": "gds/tt_um_ece298a_counter.gds",
-     "gds_sha256": "264a0b98d2efa2876f95113b9ddc690132c1ee4eb4cfe7a1166fe68e3080d73f",
+     "gds_sha256": "224f6e3db808305ff0bcffaaa692539e7cc36a6df2390755f01313cf81230362",
      "lef_path": "lef/tt_um_ece298a_counter.lef",
      "lef_sha256": "0e02af726f19109d54f7e795d768f49e5e6ce57382d05816cc08dd3bc70f3855",
      "verilog_path": "gl/tt_um_ece298a_counter.v",
-     "verilog_sha256": "b98df4d5aaa3279c796e32d800dff71d9e755c14ca769b46cfd4771a87b66356",
-     "glsim_sha256": "b98df4d5aaa3279c796e32d800dff71d9e755c14ca769b46cfd4771a87b66356"
+     "verilog_sha256": "54ede5d807e50352255217cc78d17bcc85ff1ed5c7f0753c92d7c8c1546afbdb",
+     "glsim_sha256": "54ede5d807e50352255217cc78d17bcc85ff1ed5c7f0753c92d7c8c1546afbdb"
     }
    ]
   },
@@ -79,10 +79,10 @@
  },
  "inputs_at_start": {
   "rtl": "dir_text:aa4436b381bcec7f90468678cdd7f947f043ff26c9e6434a4f318d1428e1b97f",
-  "harden": "harden_signoff:bba0c728de80ed1d73908601fbb85b1eaa19ec3b3c5955b037d72a1d738e5e77",
+  "harden": "harden_signoff:ce12b9aaecd39a5b13c10aaf3428f905ca3d19e57359e53a19a4a74cf381cbcb",
   "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2"
  },
  "strength_at_start": 0,
- "recorded_ts": "2026-11-28T15:10:31",
- "attempts": 24
+ "recorded_ts": "2026-11-28T17:24:40",
+ "attempts": 25
 }
