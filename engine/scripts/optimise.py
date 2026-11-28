@@ -50,6 +50,20 @@ then runs holdout, formal at the spec's own depth and mutate on the winner;
 a winner that fails is discarded and the next earlier kept trial (then the
 baseline) is tried and restored - exit 1 if none passes.
 
+A SPEC HARDEN BUILDS (#63: it has tt_pins, check_synth.recipe "librelane")
+is scored on the netlist harden builds from: the metric also runs the synth
+gate's own LibreLane run (Yosys.Synthesis with the block's resolved config,
+then pre-PnR OpenSTA) on the scratch workspace, and the trial's area, cell
+count and slack are that run's - slack at the synthesis liberty's corner,
+the one the synth gate fails on, every corner's recorded beside it. `start`
+freezes harden/config.override.json and harden/constraints.sdc (when
+present) into the evaluator, so they are hashed with the rest; when the
+spec-only SDC cannot be built (a constraints.sdc or several domains) the
+trial has no power figure.
+The generic yosys run still checks the block's own ports and, with a
+spec-only SDC, gives power from the testbench's waves (the RTL VCD's names
+do not map onto LibreLane's flattened wrapper netlist).
+
 SIZING SEARCH. Built directly against sim_run.py; none of the RTL half's
 synth/OpenSTA/VCD machinery applies to a sizing search.
 
@@ -954,7 +968,18 @@ def run_rtl_start(argv=None):
     if not spec.get("ports"):
         raise CheckError("spec.yaml has no 'ports' - the loop locks the port "
                          "list, so it needs one")
-    sdc = sdc_text(spec, ws)
+    # #63: a spec harden builds (tt_pins) is scored on LibreLane's own
+    # synthesis and pre-PnR STA, the netlist and clock harden builds from
+    recipe = check_synth.recipe(spec)
+    try:
+        sdc = sdc_text(spec, ws)
+    except CheckError:
+        if recipe != "librelane":
+            raise
+        # LibreLane's STA runs on harden/constraints.sdc itself; with no
+        # spec-only SDC there is no power figure, and a power objective is
+        # refused below when the baseline has none
+        sdc = None
     rtl_rels = sorted(p.relative_to(ws).as_posix()
                       for p in (ws / "rtl").iterdir()
                       if p.is_file() and p.suffix in RTL_SUFFIXES)
@@ -981,7 +1006,17 @@ def run_rtl_start(argv=None):
         shutil.copy2(allow, ev / "lint_allow.yaml")
     (ev / "synth.ys").write_text(synth_script(top, rtl_rels, liberty),
                                  encoding="utf-8")
-    (ev / "design.sdc").write_text(sdc, encoding="utf-8")
+    if sdc is not None:
+        (ev / "design.sdc").write_text(sdc, encoding="utf-8")
+    if recipe == "librelane":
+        # the harden inputs LibreLane's synthesis and STA read, frozen with
+        # the rest so an edit to them mid-loop aborts it
+        import ttlib
+        for name in (ttlib.HARDEN_OVERRIDE_NAME, ttlib.HARDEN_SDC_NAME):
+            src = ws / "harden" / name
+            if src.is_file():
+                (ev / "harden").mkdir(exist_ok=True)
+                shutil.copy2(src, ev / "harden" / name)
     (ev / "liberty.json").write_text(json.dumps(
         {"path": str(liberty),
          "sha256": hashlib.sha256(liberty.read_bytes()).hexdigest()},
@@ -1002,6 +1037,7 @@ def run_rtl_start(argv=None):
     (ev / "profile.json").write_text(json.dumps(
         {"objective": args.objective, "target": target_rel, "top": top,
          "rtl": rtl_rels, "fast_formal_depth": FAST_FORMAL_DEPTH,
+         "recipe": recipe,
          "seq_equiv_timeout_s": SEQ_EQUIV_TIMEOUT_S},
         indent=1), encoding="utf-8")
 
@@ -1076,6 +1112,12 @@ def _eval_workspace(ws: Path, profile: dict) -> Path:
     # formal.cover_depth meant for the real formal gate
     formal.pop("cover_depth", None)
     spec["formal"] = formal
+    # a macro's files are named relative to the workspace; the scratch
+    # workspace has none of them, so LibreLane is pointed at the real ones
+    for m in spec.get("macros") or []:
+        if isinstance(m, dict) and isinstance(m.get("files"), dict):
+            m["files"] = {k: str((ws / v).resolve())
+                          for k, v in m["files"].items()}
     (ew / "spec" / "spec.yaml").write_text(yaml.safe_dump(spec, sort_keys=False),
                                            encoding="utf-8")
     for rel in profile["rtl"]:
@@ -1084,7 +1126,7 @@ def _eval_workspace(ws: Path, profile: dict) -> Path:
             shutil.copy2(src, ew / rel)
     if (ev / "lint_allow.yaml").is_file():
         shutil.copy2(ev / "lint_allow.yaml", ew / "rtl" / "lint_allow.yaml")
-    for sub in ("tb", "formal"):
+    for sub in ("tb", "formal", "harden"):
         if (ev / sub).is_dir():
             shutil.copytree(ev / sub, ew / sub)
     return ew
@@ -1198,6 +1240,11 @@ def run_metric(ew: Path, ev: Path, profile: dict, with_power: bool) -> dict:
     out["must_keep"] = "fail" if missing else "pass"
     out["detail"] += [f"must_keep {n} removed" for n in missing]
 
+    if not (ev / "design.sdc").is_file():
+        # a librelane-recipe evaluator without a spec-built SDC (several
+        # domains or a harden/constraints.sdc): slack comes from LibreLane's
+        # STA (run_librelane_metric), and there is no power figure
+        return out
     vcd = None
     if with_power:
         build = ew / "log" / "power_build"
@@ -1222,6 +1269,37 @@ def run_metric(ew: Path, ev: Path, profile: dict, with_power: bool) -> dict:
         if pm:
             out["power"] = float(pm.group(1))
     return out
+
+
+def run_librelane_metric(ew: Path) -> dict:
+    """#63: the synth gate's own LibreLane run (Yosys.Synthesis with the
+    block's resolved config, then OpenSTA pre-PnR) on the scratch
+    workspace: area and cell count are its stat.json's, slack is the worst
+    setup slack at the synthesis liberty's own corner, the corner whose
+    miss the synth gate fails. Every other error the gate reports fails
+    `synth`, or `must_keep` for a removed cell; synth_setup_unmet is left
+    to `timing`, which is ignored when slack is the objective."""
+    import check_synth
+    payload, _ = check_synth.run(["--workspace", str(ew)])
+    errors = [v for v in payload.get("violations", [])
+              if v.get("severity") == "error"]
+    nominal = f"nom_{payload['std_cell']['corner']}"
+    corners = payload.get("corners") or {}
+    slack = (corners.get(nominal) or {}).get("setup_ws")
+    if slack is None or payload.get("area") is None:
+        bad = "; ".join(str(v.get("msg"))[:300] for v in errors[:3])
+        raise CheckError(f"LibreLane's synthesis gave no area or no setup "
+                         f"slack at {nominal}" + (f": {bad}" if bad else ""))
+    keep = [v for v in errors if v.get("kind") == "must_keep_removed"]
+    other = [v for v in errors
+             if v.get("kind") not in ("synth_setup_unmet",
+                                      "must_keep_removed")]
+    return {"area": float(payload["area"]), "slack": float(slack),
+            "cell_count": payload.get("cell_count"), "corners": corners,
+            "synth": "fail" if other else "pass",
+            "must_keep": "fail" if keep else "pass",
+            "detail": [f"check_synth: {v.get('msg')}"[:400]
+                       for v in (other + keep)[:5]]}
 
 
 def objective_score(objective: str, r: dict, baseline: dict | None) -> float | None:
@@ -1293,6 +1371,15 @@ def evaluate_rtl(ws: Path, meta: dict) -> dict:
     objective = meta["objective"]
     try:
         m = run_metric(ew, ev, profile, with_power=True)
+        if profile.get("recipe") == "librelane":
+            # #63: area, slack and the cell count are LibreLane's; the
+            # generic run still locks the block's ports and gives power
+            ll = run_librelane_metric(ew)
+            m["detail"] = m["detail"] + ll["detail"]
+            for c in ("synth", "must_keep"):
+                m[c] = "fail" if "fail" in (m[c], ll[c]) else "pass"
+            m.update(area=ll["area"], slack=ll["slack"],
+                     cell_count=ll["cell_count"], corners=ll["corners"])
     except Exception as exc:  # noqa: BLE001 - a metric that did not run fails
         cons["synth"] = "error"
         result["detail"].append(f"metric: {exc}")
@@ -1305,6 +1392,9 @@ def evaluate_rtl(ws: Path, meta: dict) -> dict:
                       else "fail")
     result.update(area=m["area"], slack=m["slack"], power=m["power"],
                   detail=detail + m["detail"])
+    for k in ("cell_count", "corners"):
+        if k in m:
+            result[k] = m[k]
     result["score"] = objective_score(objective, m, meta.get("baseline"))
     result["passed"] = all(_ok(cons[c]) for c in CONSTRAINTS) \
         and result["score"] is not None

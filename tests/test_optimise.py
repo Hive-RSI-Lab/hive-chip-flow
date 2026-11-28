@@ -960,6 +960,150 @@ def test_rtl_trial_removing_must_keep_cell_is_rejected(tmp_path, monkeypatch):
     assert "u_ring" in (ws / "rtl" / "blk.v").read_text()
 
 
+# ---- #63 part 3: a spec harden builds is scored on LibreLane's synth ----
+
+TT_NOM = "nom_tt_025C_3v30"
+
+
+def make_tt_rtl_ws(tmp_path: Path, monkeypatch, sdc: bool = True):
+    """make_rtl_ws's block with tt_pins, a config override and (by default)
+    a design SDC, both committed; check_synth.run is faked: its area is
+    100 per `u_` instance, and RTL holding SLOWPATH misses setup at the
+    typical corner the way the real gate reports it. Returns (ws, the
+    harden inputs each fake run found in its scratch workspace)."""
+    ws = make_rtl_ws(tmp_path, monkeypatch)
+    cs = optimise_check_synth()
+    lib_root = cs.toolchain_root()
+    lib = cs.liberty_path(lib_root, cs.tt_std_cell())
+    lib.parent.mkdir(parents=True, exist_ok=True)
+    lib.write_text("library (fake) {}\n", encoding="utf-8")
+    spec = ws / "spec" / "spec.yaml"
+    spec.write_text(spec.read_text(encoding="utf-8")
+                    + "tt_pins: {clk: clk, q: 'uo_out[0]'}\n", encoding="utf-8")
+    (ws / "harden").mkdir()
+    (ws / "harden" / "config.override.json").write_text(
+        '{"PL_TARGET_DENSITY_PCT": 50}\n', encoding="utf-8")
+    if sdc:
+        (ws / "harden" / "constraints.sdc").write_text(
+            "# design sdc v1\n", encoding="utf-8")
+    git(ws, "add", "-A")
+    git(ws, "-c", "user.name=t", "-c", "user.email=t@l", "commit", "-qm", "tt")
+    seen = []
+
+    def fake_run(argv):
+        ew = Path(argv[argv.index("--workspace") + 1])
+        seen.append({n: (ew / "harden" / n).read_text(encoding="utf-8")
+                     for n in ("config.override.json", "constraints.sdc")
+                     if (ew / "harden" / n).is_file()})
+        text = (ew / "rtl" / "blk.v").read_text(encoding="utf-8")
+        cells = re.findall(r"^\s*\w+ (u_\w+) \(", text, re.M)
+        nom = -2.5 if "SLOWPATH" in text else 4.0
+        viol = []
+        if nom < 0:
+            viol.append({"severity": "error", "kind": "synth_setup_unmet",
+                         "msg": "pre-PnR STA misses setup by 2.500 ns"})
+        if "u_ring" not in cells:
+            viol.append({"severity": "error", "kind": "must_keep_removed",
+                         "msg": "must_keep names u_ring"})
+        return {"status": "fail" if viol else "pass", "violations": viol,
+                "recipe": "librelane",
+                "std_cell": {"library": "x", "corner": "tt_025C_3v30"},
+                "area": 100.0 * len(cells) + 1.5,
+                "cell_count": 10 * len(cells),
+                "corners": {TT_NOM: {"setup_ws": nom, "hold_ws": 0.1},
+                            "nom_ss_125C_3v00": {"setup_ws": nom - 1,
+                                                 "hold_ws": 0.2}}}, None
+    monkeypatch.setattr(cs, "run", fake_run)
+    return ws, seen
+
+
+def test_tt_spec_start_freezes_harden_inputs_and_scores_librelane(
+        tmp_path, monkeypatch):
+    ws, seen = make_tt_rtl_ws(tmp_path, monkeypatch)
+    payload = rtl_start(ws)
+    ev = ws / "optimise" / "evaluator"
+    profile = json.loads((ev / "profile.json").read_text())
+    assert profile["recipe"] == "librelane"
+    assert (ev / "harden" / "config.override.json").is_file()
+    assert (ev / "harden" / "constraints.sdc").is_file()
+    # the design SDC is what LibreLane times against: no spec-only SDC
+    assert not (ev / "design.sdc").exists()
+    base = payload["baseline"]
+    assert base["passed"], base
+    # LibreLane's area, cell count and typical-corner slack, not the
+    # generic yosys run's line-count area or its 5.0 slack
+    assert base["area"] == 101.5 and base["cell_count"] == 10
+    assert base["slack"] == 4.0 and set(base["corners"]) == {
+        TT_NOM, "nom_ss_125C_3v00"}
+    assert seen[-1] == {"config.override.json":
+                           '{"PL_TARGET_DENSITY_PCT": 50}\n',
+                           "constraints.sdc": "# design sdc v1\n"}
+
+
+def test_tt_spec_harden_input_edit_mid_loop_aborts(tmp_path, monkeypatch):
+    ws, _ = make_tt_rtl_ws(tmp_path, monkeypatch)
+    rtl_start(ws)
+    (ws / "optimise" / "evaluator" / "harden" / "constraints.sdc").write_text(
+        "# looser\n", encoding="utf-8")
+    with pytest.raises(CheckError, match="evaluator changed"):
+        rtl_trial(ws, "loosen the design sdc")
+
+
+def test_tt_spec_trial_missing_pre_pnr_setup_is_rejected_on_timing(
+        tmp_path, monkeypatch):
+    ws, _ = make_tt_rtl_ws(tmp_path, monkeypatch)
+    rtl_start(ws)
+    edit_target(ws, "  // pad 1\n", "  // SLOWPATH\n")
+    payload = rtl_trial(ws, "deeper logic")
+    assert payload["kept"] is False
+    assert payload["constraints"]["timing"] == "fail"
+    # the setup miss is timing's, not a synth failure
+    assert payload["constraints"]["synth"] == "pass"
+    assert payload["slack"] == -2.5
+
+
+def test_tt_spec_slack_objective_scores_the_miss_instead(tmp_path,
+                                                         monkeypatch):
+    ws, _ = make_tt_rtl_ws(tmp_path, monkeypatch)
+    rtl_start(ws, objective="slack")
+    edit_target(ws, "  // pad 1\n", "  // SLOWPATH\n")
+    payload = rtl_trial(ws, "deeper logic")
+    assert payload["constraints"]["timing"] == "pass"
+    assert payload["kept"] is False and payload["score"] == -2.5
+
+
+def test_tt_spec_trial_librelane_drops_must_keep_is_rejected(tmp_path,
+                                                             monkeypatch):
+    ws, _ = make_tt_rtl_ws(tmp_path, monkeypatch)
+    rtl_start(ws)
+    edit_target(ws, "  keeper u_ring (.a(q));\n", "")
+    payload = rtl_trial(ws, "drop the ring")
+    assert payload["kept"] is False
+    assert payload["constraints"]["must_keep"] == "fail"
+    assert any("u_ring" in d for d in payload["detail"])
+
+
+def test_tt_spec_without_design_sdc_keeps_the_spec_sdc(tmp_path,
+                                                       monkeypatch):
+    ws, _ = make_tt_rtl_ws(tmp_path, monkeypatch, sdc=False)
+    rtl_start(ws)
+    ev = ws / "optimise" / "evaluator"
+    assert (ev / "design.sdc").is_file()
+    assert not (ev / "harden" / "constraints.sdc").exists()
+
+
+def test_librelane_metric_with_no_typical_slack_is_a_refusal(monkeypatch,
+                                                             tmp_path):
+    cs = optimise_check_synth()
+    monkeypatch.setattr(cs, "run", lambda argv: ({
+        "violations": [{"severity": "error", "kind": "flow_step_failed",
+                        "msg": "Yosys.Synthesis failed"}],
+        "std_cell": {"corner": "tt_025C_3v30"}, "area": None,
+        "corners": {}}, None))
+    with pytest.raises(CheckError, match="Yosys.Synthesis failed"):
+        optimise.run_librelane_metric(tmp_path)
+
+
 def test_must_keep_missing_reads_flattened_names():
     nl = {"modules": {"top": {"cells": {"u_ring.inv0": {}, "$abc$1": {}},
                               "netnames": {"\\sync_q": {}}}}}
@@ -1140,3 +1284,50 @@ def test_rtl_sdc_is_refused_where_harden_runs_a_design_sdc(tmp_path):
     (tmp_path / "harden" / "constraints.sdc").write_text("# x\n")
     with pytest.raises(CheckError, match="constraints.sdc present"):
         optimise.sdc_text(one, tmp_path)
+
+
+CORPUS_COUNTER8 = REPO / "corpus" / "vde" / "counter8"
+
+
+def _counter8_ws(tmp_path: Path, name: str) -> Path:
+    sys.path.insert(0, str(ENGINE / "lib"))
+    import faults
+    ws = faults.make_scratch_workspace(tmp_path / name, CORPUS_COUNTER8,
+                                       "vde", "counter8")
+    git(ws, "init", "-q")
+    git(ws, "add", "-A")
+    git(ws, "-c", "user.name=t", "-c", "user.email=t@l", "commit", "-qm", "init")
+    return ws
+
+
+@pytest.mark.slow
+def test_real_counter8_scores_librelane_synth_and_rejects_too_fast_clock(
+        tmp_path):
+    """#63 part 3 on the real tools: counter8 has tt_pins, so optimise's
+    baseline is LibreLane's synth netlist and pre-PnR STA - the same cell
+    count the synth gate reports - and a clock planted far under the
+    design's critical path makes optimise refuse the start on that slack."""
+    import check_synth
+    ws = _counter8_ws(tmp_path, "ok")
+    gate, _ = check_synth.run(["--workspace", str(ws)])
+    assert gate["status"] == "pass" and gate["recipe"] == "librelane", gate
+    start, _ = optimise.run_rtl_start(["--workspace", str(ws), "--target",
+                                       "rtl/counter8.v", "--trials", "1"])
+    base = start["baseline"]
+    assert base["passed"] and base["slack"] >= 0, base
+    assert base["cell_count"] == gate["cell_count"], (base, gate)
+    assert base["area"] == pytest.approx(gate["area"]), (base, gate)
+
+    fast = _counter8_ws(tmp_path, "fast")
+    spec = fast / "spec" / "spec.yaml"
+    text = spec.read_text(encoding="utf-8")
+    assert "period_ns: 20\n" in text
+    spec.write_text(text.replace("period_ns: 20\n", "period_ns: 1\n"),
+                    encoding="utf-8")
+    git(fast, "-c", "user.name=t", "-c", "user.email=t@l", "commit", "-qam",
+        "1ns clock")
+    with pytest.raises(CheckError, match="timing"):
+        optimise.run_rtl_start(["--workspace", str(fast), "--target",
+                                "rtl/counter8.v", "--trials", "1"])
+    rows = tsv_rows(fast)
+    assert rows and float(rows[0]["slack"]) < 0, rows

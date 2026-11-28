@@ -32,7 +32,12 @@ last trial's JSON and the objective, and changes one thing. `trial` then:
    from the frozen copies;
 4. if they pass, runs yosys for area, checks the ports and every
    `must_keep` cell survived, and runs OpenSTA for slack and for power from
-   the testbench's VCD;
+   the testbench's VCD. A block with `tt_pins` is scored as harden builds
+   it instead: LibreLane's own synthesis and pre-PnR STA (the synth
+   gate's run, #63) give the area, cell count and the typical corner's
+   setup slack, with `harden/config.override.json` and
+   `harden/constraints.sdc` frozen into the evaluator, so editing either
+   mid-loop aborts it;
 5. keeps the change only if every constraint passed and the score beat the
    best so far, and writes one TSV row either way.
 
