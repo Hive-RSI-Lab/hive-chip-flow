@@ -111,10 +111,8 @@ import json
 import math
 import os
 import re
-import signal
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 
@@ -141,9 +139,6 @@ RUN_TAG = "run"
 # one).
 DEFAULT_TIMEOUT_S = 3600.0
 TIMEOUT_ENV = "CHIP_FLOW_HARDEN_TIMEOUT_S"
-# after the limit, SIGTERM the whole process group and give it this long to
-# exit before SIGKILL (#399)
-KILL_GRACE_S = 10.0
 EXPECTED_FORMATS = ("gds", "lef", "nl", "sdf", "spef", "metrics.json")
 GATES_YAML = ENGINE / "reference" / "gates.yaml"
 POWER_NETS = {"VPWR", "VGND"}  # ttlib.harden_config's VDD_PIN/GND_PIN
@@ -473,68 +468,24 @@ def _pdk_root() -> Path:
     return Path(proc.stdout.strip()) / "foss" / "pdks"
 
 
-def _kill_group(proc: subprocess.Popen, grace_s: float) -> None:
-    """SIGTERM proc's process group, wait up to grace_s for it to empty,
-    then SIGKILL whatever is left. A group that is already gone is fine.
-    proc is reaped as it goes: an unreaped leader is a zombie that still
-    counts as a member, and the group would never look empty."""
-    pgid = proc.pid
-    try:
-        os.killpg(pgid, signal.SIGTERM)
-    except ProcessLookupError:
-        return
-    deadline = time.monotonic() + grace_s
-    while time.monotonic() < deadline:
-        proc.poll()
-        try:
-            os.killpg(pgid, 0)
-        except ProcessLookupError:
-            return
-        time.sleep(0.1)
-    try:
-        os.killpg(pgid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
-
-
-def _read_text(f) -> str:
-    f.seek(0)
-    return f.read().decode("utf-8", errors="replace")
-
-
-def run_in_group(cmd, cwd, timeout_s: float,
-                 grace_s: float = KILL_GRACE_S) -> subprocess.CompletedProcess:
+def run_librelane(cmd, cwd, timeout_s: float) -> subprocess.CompletedProcess:
     """subprocess.run(cmd, capture_output=True, text=True, timeout=...) but
-    in a process group of its own, and the whole group is killed when it
-    ends, on timeout or not (#399). subprocess.run's timeout kills only its
-    direct child (`eda`); LibreLane and the openroad step it started were
-    reparented to init and kept routing for hours with nobody waiting.
-    Raises subprocess.TimeoutExpired like subprocess.run, after the group is
-    gone."""
-    # output goes to files, not pipes: a straggler that inherited a pipe
-    # would hold it open, and communicate() would wait for its EOF until the
-    # limit even after `eda` itself had exited
-    with tempfile.TemporaryFile() as fout, tempfile.TemporaryFile() as ferr:
-        proc = subprocess.Popen(cmd, cwd=str(cwd), stdout=fout, stderr=ferr,
-                                start_new_session=True)
-        try:
-            proc.wait(timeout=timeout_s)
-        except subprocess.TimeoutExpired as exc:
-            raise subprocess.TimeoutExpired(cmd, timeout_s) from exc
-        finally:
-            # the whole group, on timeout, on a clean exit (stragglers `eda`
-            # left behind) and on any exception (KeyboardInterrupt included)
-            _kill_group(proc, grace_s)
-            if proc.poll() is None:
-                proc.kill()
-                proc.wait()
-        out, err = (_read_text(f) for f in (fout, ferr))
-    return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+    through checklib.run_group, so LibreLane and every process it starts die
+    with the call (#399): on timeout, on a clean exit (stragglers `eda` left
+    behind), on an exception, and when this process is killed or signalled
+    (run_group's /bin/sh guard kills the group when we die without running
+    our finally). subprocess.run's timeout killed only its direct child
+    (`eda`); LibreLane and the openroad step it started were reparented to
+    init and kept routing for hours with nobody waiting. Raises
+    subprocess.TimeoutExpired like subprocess.run, after the group is gone."""
+    return checklib.run_group(cmd, timeout=timeout_s, cwd=str(cwd),
+                              capture_output=True, text=True,
+                              encoding="utf-8", errors="replace")
 
 
 # the LibreLane call goes through this name, so the unit tests (which fake
 # subprocess.run) can route it back to subprocess.run (tests/conftest.py)
-LIBRELANE_RUN = run_in_group
+LIBRELANE_RUN = run_librelane
 
 
 def timeout_source(cli_value, environ=os.environ) -> str:

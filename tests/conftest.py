@@ -168,18 +168,23 @@ def pytest_collection_modifyitems(config, items):
 
 @pytest.fixture(autouse=True)
 def _librelane_through_subprocess_run(monkeypatch):
-    """check_harden runs LibreLane through run_in_group (a Popen in its own
-    process group, #399); the unit tests fake subprocess.run for every tool
-    call, so route the LibreLane call back through subprocess.run here.
-    tests/test_check_harden.py tests run_in_group itself, directly."""
+    """check_harden runs LibreLane through checklib.run_group (a Popen in its
+    own process group, #399); the unit tests fake subprocess.run for every
+    tool call, so route the LibreLane call back through subprocess.run here.
+    It imports check_harden itself: a test that imports it inside its body
+    would otherwise miss the shim and reach the real flow.
+    tests/test_check_harden.py tests run_librelane itself, directly."""
     import sys
     import subprocess
-    mod = sys.modules.get("check_harden")
-    if mod is None:
-        return
+    from pathlib import Path
+    engine = Path(__file__).resolve().parents[1] / "engine"
+    for d in (engine / "lib", engine / "scripts"):
+        if str(d) not in sys.path:
+            sys.path.insert(0, str(d))
+    import check_harden
 
     def via_run(cmd, cwd, timeout_s):
         return subprocess.run(cmd, cwd=str(cwd), capture_output=True,
                               text=True, encoding="utf-8", errors="replace",
                               timeout=timeout_s)
-    monkeypatch.setattr(mod, "LIBRELANE_RUN", via_run)
+    monkeypatch.setattr(check_harden, "LIBRELANE_RUN", via_run)

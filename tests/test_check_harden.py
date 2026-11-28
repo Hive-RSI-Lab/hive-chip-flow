@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -162,35 +163,64 @@ def _wait_dead(pid: int, within: float) -> bool:
 
 
 @pytest.mark.parametrize("ignore_term", [False, True])
-def test_run_in_group_timeout_kills_the_grandchild(tmp_path, ignore_term):
+def test_run_librelane_timeout_kills_the_grandchild(tmp_path, ignore_term):
     """#399: the limit used to kill only `eda`; the openroad grandchild kept
-    running for hours. A grandchild that ignores SIGTERM gets SIGKILL after
-    the grace period."""
+    running for hours. The group gets SIGKILL, so one that ignores SIGTERM
+    dies too."""
     pidfile = tmp_path / "grandchild.pid"
     cmd = _grandchild_cmd(pidfile, parent_sleep=300, ignore_term=ignore_term)
     t0 = time.monotonic()
     with pytest.raises(subprocess.TimeoutExpired):
-        check_harden.run_in_group(cmd, tmp_path, timeout_s=2.0, grace_s=0.5)
+        check_harden.run_librelane(cmd, tmp_path, timeout_s=2.0)
     assert time.monotonic() - t0 < 20
     gc = int(pidfile.read_text())
     assert _wait_dead(gc, 5.0), f"grandchild {gc} outlived the timeout"
 
 
-def test_run_in_group_kills_stragglers_after_a_clean_exit(tmp_path):
+def test_run_librelane_kills_stragglers_after_a_clean_exit(tmp_path):
     """a parent that exits 0 but leaves a child behind leaves nothing"""
     pidfile = tmp_path / "grandchild.pid"
     cmd = _grandchild_cmd(pidfile, parent_sleep=0.2, ignore_term=False)
-    proc = check_harden.run_in_group(cmd, tmp_path, timeout_s=30.0, grace_s=0.5)
+    proc = check_harden.run_librelane(cmd, tmp_path, timeout_s=30.0)
     assert proc.returncode == 0
     gc = int(pidfile.read_text())
     assert _wait_dead(gc, 5.0), f"grandchild {gc} outlived its parent's run"
 
 
-def test_run_in_group_returns_output_like_subprocess_run(tmp_path):
-    proc = check_harden.run_in_group(
+def test_run_librelane_returns_output_like_subprocess_run(tmp_path):
+    proc = check_harden.run_librelane(
         ["/bin/sh", "-c", "echo out; echo err >&2; exit 3"], tmp_path,
         timeout_s=30.0)
     assert (proc.returncode, proc.stdout, proc.stderr) == (3, "out\n", "err\n")
+
+
+@pytest.mark.parametrize("sig", ["TERM", "HUP"])
+def test_signal_to_the_caller_kills_the_grandchild(tmp_path, sig):
+    """an outer `timeout` or a signal to the caller's group: Python's default
+    SIGTERM/SIGHUP handling skips every finally, so the cleanup has to come
+    from run_group's guard, which sees the caller die. The caller here is a
+    python running run_librelane; it is signalled once the grandchild is up."""
+    pidfile = tmp_path / "grandchild.pid"
+    cmd = _grandchild_cmd(pidfile, parent_sleep=300, ignore_term=True)
+    code = (f"import sys; sys.path[:0] = [{str(SCRIPTS)!r}, "
+            f"{str(ENGINE / 'lib')!r}]; import check_harden; "
+            f"check_harden.run_librelane({cmd!r}, {str(tmp_path)!r}, 600.0)")
+    caller = subprocess.Popen([sys.executable, "-c", code],
+                              start_new_session=True)
+    try:
+        deadline = time.monotonic() + 30
+        while not (pidfile.exists() and pidfile.read_text().strip()):
+            assert caller.poll() is None, "caller exited before the grandchild"
+            assert time.monotonic() < deadline, "grandchild never started"
+            time.sleep(0.05)
+        gc = int(pidfile.read_text())
+        os.killpg(caller.pid, getattr(signal, "SIG" + sig))
+        caller.wait(timeout=10)
+        assert _wait_dead(gc, 5.0), f"grandchild {gc} outlived SIG{sig} to its caller"
+    finally:
+        if caller.poll() is None:
+            caller.kill()
+            caller.wait()
 
 
 def test_failing_step_is_a_violation_not_an_error(tmp_path, monkeypatch, capsys):
