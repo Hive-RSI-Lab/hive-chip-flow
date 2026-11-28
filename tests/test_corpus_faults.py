@@ -295,6 +295,10 @@ def test_connectivity_names_the_net_cut_from_counter8_final_odb(
         return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
     monkeypatch.setattr(check_harden.subprocess, "run", stubbed_flow)
+    # the flow call itself goes through LIBRELANE_RUN (#399), not
+    # subprocess.run: stub it by name too, whatever the conftest shim did
+    monkeypatch.setattr(check_harden, "LIBRELANE_RUN",
+                        lambda cmd, cwd, timeout_s: stubbed_flow(cmd))
     for kind, finding in (("undriven", "net_undriven"), ("unloaded", "net_unloaded")):
         net = _plant_connectivity(kind, clean, planted)
         code = check_harden.main(["--workspace", str(ws)])
