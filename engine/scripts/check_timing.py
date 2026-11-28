@@ -1090,7 +1090,13 @@ def pex_violations(x: dict, top: str, severity: str) -> list[dict]:
     bad = [n for n in x["nets"] if n["c_mismatch"] or n["r_mismatch"]]
     if not bad and not x["unmatched"]:
         return []
-    named = [f"{n['net']} (C x{n['c_ratio']}, R x{n['r_ratio']})"
+    def fig(n, q, unit):
+        # no ratio when OpenRCX's figure is 0: show both figures
+        if n[f"{q}_ratio"] is not None:
+            return f"{q.upper()} x{n[f'{q}_ratio']}"
+        return (f"{q.upper()} {n[f'magic_{q}_{unit}']} against "
+                f"{n[f'rcx_{q}_{unit}']} {unit}")
+    named = [f"{n['net']} ({fig(n, 'c', 'ff')}, {fig(n, 'r', 'ohm')})"
              for n in bad]
     msg = (f"corner {x['corner']}: magic and OpenRCX disagree on "
            f"{len(bad)} of {len(x['nets'])} critical net(s) beyond "

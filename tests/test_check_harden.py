@@ -579,6 +579,8 @@ def test_two_clock_harden_and_timing_run_on_the_design_sdc(tmp_path):
     # a pex_mismatch warning (#77) makes the status "violations"; the gate
     # fails on error-severity findings only, as gate.py judges it
     assert timing["status"] in ("pass", "violations"), timing
+    assert {v.get("kind") for v in timing.get("violations") or []} <= {
+        "pex_mismatch"}, timing
     assert not [v for v in timing.get("violations") or []
                 if v.get("severity") == "error"], timing
 

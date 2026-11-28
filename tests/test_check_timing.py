@@ -1397,6 +1397,17 @@ def test_an_unclocked_corner_skips_the_cross_check_by_name(tmp_path):
     assert x["nets"] == [] and "no clock" in x["skipped"], x
 
 
+def test_a_corner_with_one_side_clocked_and_no_usable_net_refuses(tmp_path):
+    """Only a corner no clock reaches on either side may skip: one finite
+    worst slack and no usable net is a refusal."""
+    for setup_ws, hold_ws in ((1.0, math.inf), (math.inf, 0.5)):
+        r = {"corner": "nom_tt_025C_3v30", "critical_paths": [],
+             "setup_ws": setup_ws, "hold_ws": hold_ws}
+        with pytest.raises(check_timing.CheckError,
+                           match="none names a net with a finite slack"):
+            check_timing.pex_xcheck(r, tmp_path, "t", {}, tmp_path, tmp_path)
+
+
 def test_magic_names_with_def_escapes_match_the_spef(tmp_path, monkeypatch,
                                                      capsys):
     """magic keeps a DEF name's backslashes (`n\\5`); OpenSTA and the
@@ -1422,6 +1433,7 @@ def test_a_spef_number_pexlib_cannot_read_refuses_with_the_corner(
     assert code == 2, out
     assert "second-extractor cross-check (corner nom_tt_025C_3v30)" in out[
         "error"], out
+    assert "0.1:0.2:0.3" in out["error"], out
 
 
 def test_xcheck_inputs_rebase_a_moved_pdk_root(tmp_path):
@@ -1469,3 +1481,15 @@ def test_only_the_xcheck_corner_lists_its_critical_paths(
     tcl = next(t for k, t in scripts.items() if k in listed)
     # before the crosstalk bound's SPEF re-read, which would change slacks
     assert tcl.index(pexlib.CRIT_BEGIN) < tcl.index(check_timing.SI_BEGIN)
+
+
+def test_a_mismatch_with_no_ratio_names_both_figures():
+    """An OpenRCX figure of 0 has no ratio; the warning shows both figures
+    rather than `C xNone`."""
+    x = {"corner": "nom_tt_025C_3v30", "unmatched": [], "nets": [
+        {"net": "n7", "c_ratio": None, "r_ratio": 1.0, "rcx_c_ff": 0.0,
+         "magic_c_ff": 3.2, "rcx_r_ohm": 10.0, "magic_r_ohm": 10.0,
+         "c_mismatch": True, "r_mismatch": False}]}
+    (v,) = check_timing.pex_violations(x, "t", "warning")
+    assert "n7 (C 3.2 against 0.0 ff, R x1.0)" in v["msg"], v
+    assert "None" not in v["msg"], v
