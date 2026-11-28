@@ -111,8 +111,10 @@ import json
 import math
 import os
 import re
+import signal
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -138,6 +140,10 @@ RUN_TAG = "run"
 # (tests use a small value to prove a timeout fails the gate, not a real
 # one).
 DEFAULT_TIMEOUT_S = 3600.0
+TIMEOUT_ENV = "CHIP_FLOW_HARDEN_TIMEOUT_S"
+# after the limit, SIGTERM the whole process group and give it this long to
+# exit before SIGKILL (#399)
+KILL_GRACE_S = 10.0
 EXPECTED_FORMATS = ("gds", "lef", "nl", "sdf", "spef", "metrics.json")
 GATES_YAML = ENGINE / "reference" / "gates.yaml"
 POWER_NETS = {"VPWR", "VGND"}  # ttlib.harden_config's VDD_PIN/GND_PIN
@@ -467,13 +473,88 @@ def _pdk_root() -> Path:
     return Path(proc.stdout.strip()) / "foss" / "pdks"
 
 
+def _kill_group(proc: subprocess.Popen, grace_s: float) -> None:
+    """SIGTERM proc's process group, wait up to grace_s for it to empty,
+    then SIGKILL whatever is left. A group that is already gone is fine.
+    proc is reaped as it goes: an unreaped leader is a zombie that still
+    counts as a member, and the group would never look empty."""
+    pgid = proc.pid
+    try:
+        os.killpg(pgid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    deadline = time.monotonic() + grace_s
+    while time.monotonic() < deadline:
+        proc.poll()
+        try:
+            os.killpg(pgid, 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.1)
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+def _read_text(f) -> str:
+    f.seek(0)
+    return f.read().decode("utf-8", errors="replace")
+
+
+def run_in_group(cmd, cwd, timeout_s: float,
+                 grace_s: float = KILL_GRACE_S) -> subprocess.CompletedProcess:
+    """subprocess.run(cmd, capture_output=True, text=True, timeout=...) but
+    in a process group of its own, and the whole group is killed when it
+    ends, on timeout or not (#399). subprocess.run's timeout kills only its
+    direct child (`eda`); LibreLane and the openroad step it started were
+    reparented to init and kept routing for hours with nobody waiting.
+    Raises subprocess.TimeoutExpired like subprocess.run, after the group is
+    gone."""
+    # output goes to files, not pipes: a straggler that inherited a pipe
+    # would hold it open, and communicate() would wait for its EOF until the
+    # limit even after `eda` itself had exited
+    with tempfile.TemporaryFile() as fout, tempfile.TemporaryFile() as ferr:
+        proc = subprocess.Popen(cmd, cwd=str(cwd), stdout=fout, stderr=ferr,
+                                start_new_session=True)
+        try:
+            proc.wait(timeout=timeout_s)
+        except subprocess.TimeoutExpired as exc:
+            raise subprocess.TimeoutExpired(cmd, timeout_s) from exc
+        finally:
+            # the whole group, on timeout, on a clean exit (stragglers `eda`
+            # left behind) and on any exception (KeyboardInterrupt included)
+            _kill_group(proc, grace_s)
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+        out, err = (_read_text(f) for f in (fout, ferr))
+    return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+
+
+# the LibreLane call goes through this name, so the unit tests (which fake
+# subprocess.run) can route it back to subprocess.run (tests/conftest.py)
+LIBRELANE_RUN = run_in_group
+
+
+def timeout_source(cli_value, environ=os.environ) -> str:
+    """where the harden limit came from, in words a caller can act on: a
+    caller's own longer outer limit never reaches this one (#399)"""
+    if cli_value is not None:
+        return "--timeout-s"
+    if environ.get(TIMEOUT_ENV):
+        return f"{TIMEOUT_ENV}={environ[TIMEOUT_ENV]}"
+    return (f"{TIMEOUT_ENV} unset, default {DEFAULT_TIMEOUT_S:g}s; set it or "
+            "pass --timeout-s to raise")
+
+
 def run(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--workspace", required=True, help="block workspace")
     ap.add_argument("--out", help="write result JSON here instead of stdout")
-    ap.add_argument("--timeout-s", type=float,
-                    default=float(os.environ.get("CHIP_FLOW_HARDEN_TIMEOUT_S",
-                                                  DEFAULT_TIMEOUT_S)))
+    ap.add_argument("--timeout-s", type=float, default=None,
+                    help=f"LibreLane limit in seconds (default "
+                    f"${TIMEOUT_ENV}, else {DEFAULT_TIMEOUT_S:g})")
     # a partial run (check_top_harden's synthesis probe, #191): the flow
     # stops after this step under its own run tag, and no final artifact,
     # metric or signoff is judged
@@ -483,6 +564,9 @@ def run(argv=None):
     # names the top's own record, reports/recorded/gate-top_harden.json
     ap.add_argument("--baseline", help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
+    limit_from = timeout_source(args.timeout_s)
+    timeout_s = (args.timeout_s if args.timeout_s is not None
+                 else float(os.environ.get(TIMEOUT_ENV) or DEFAULT_TIMEOUT_S))
 
     ws = Path(args.workspace).resolve()
     spec = speclib.load_spec(ws / "spec" / "spec.yaml")
@@ -569,12 +653,11 @@ def run(argv=None):
 
     t0 = time.monotonic()
     try:
-        proc = subprocess.run(cmd, cwd=str(harden_dir), capture_output=True,
-                              text=True, encoding="utf-8", errors="replace",
-                              timeout=args.timeout_s)
+        proc = LIBRELANE_RUN(cmd, harden_dir, timeout_s)
     except subprocess.TimeoutExpired as exc:
         raise CheckError(
-            f"eda librelane timed out after {args.timeout_s:g}s: {exc}") from exc
+            f"eda librelane timed out after {timeout_s:g}s ({limit_from}); "
+            f"its process group was killed: {exc}") from exc
     wall_s = round(time.monotonic() - t0, 2)
     output = (proc.stdout or "") + "\n" + (proc.stderr or "")
 
@@ -600,7 +683,9 @@ def run(argv=None):
     elif args.to:
         payload = checklib.report(SCRIPT, ws / "rtl", violations, top=top,
                                   run_tag=args.run_tag, resumed=resumed,
-                                  wall_s=wall_s, run_dir=str(run_dir))
+                                  wall_s=wall_s, run_dir=str(run_dir),
+                                  timeout_s=timeout_s,
+                                  timeout_source=limit_from)
         return payload, args.out
     else:
         final_dir = run_dir / "final"
@@ -691,7 +776,8 @@ def run(argv=None):
 
     payload = checklib.report(SCRIPT, ws / "rtl", violations, top=top,
                               run_tag=args.run_tag, resumed=resumed,
-                              wall_s=wall_s,
+                              wall_s=wall_s, timeout_s=timeout_s,
+                              timeout_source=limit_from,
                               run_dir=str(run_dir), metrics=metric_subset,
                               qor=qor, qor_diff=qor_diff,
                               signoff_metrics=signoff_table,

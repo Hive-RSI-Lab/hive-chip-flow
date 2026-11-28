@@ -10,9 +10,11 @@ without needing the toolchain image at all.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -112,6 +114,83 @@ def test_timeout_is_an_error_not_a_pass(tmp_path, monkeypatch, capsys):
     assert code == 2, out
     assert out["status"] == "error"
     assert "timed out" in out["error"]
+    # the limit names its source, so a caller whose own longer outer limit
+    # never reached it can tell why (#399)
+    assert "CHIP_FLOW_HARDEN_TIMEOUT_S unset" in out["error"]
+    assert "process group was killed" in out["error"]
+
+
+def test_timeout_source_names_where_the_limit_came_from():
+    assert check_harden.timeout_source(5.0, {}) == "--timeout-s"
+    assert (check_harden.timeout_source(None, {"CHIP_FLOW_HARDEN_TIMEOUT_S": "7200"})
+            == "CHIP_FLOW_HARDEN_TIMEOUT_S=7200")
+    assert "unset, default 3600s" in check_harden.timeout_source(None, {})
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    # a zombie is dead for this purpose (nobody reaps the reparented child
+    # until init gets to it)
+    try:
+        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+    except OSError:
+        return False
+    return state != "Z"
+
+
+def _grandchild_cmd(pidfile: Path, parent_sleep: float, ignore_term: bool) -> list:
+    """a parent that starts a long-sleeping grandchild (the openroad step
+    LibreLane starts), writes its pid, then sleeps parent_sleep itself.
+    sh and sleep, not python: the engine suite has a CPU budget."""
+    # an ignored signal stays ignored across exec, so `sleep` keeps it
+    trap = "trap '' TERM; " if ignore_term else ""
+    script = (f"( {trap}exec sleep 300 ) & echo $! > '{pidfile}'; "
+              f"sleep {parent_sleep}")
+    return ["/bin/sh", "-c", script]
+
+
+def _wait_dead(pid: int, within: float) -> bool:
+    deadline = time.monotonic() + within
+    while time.monotonic() < deadline:
+        if not _alive(pid):
+            return True
+        time.sleep(0.05)
+    return not _alive(pid)
+
+
+@pytest.mark.parametrize("ignore_term", [False, True])
+def test_run_in_group_timeout_kills_the_grandchild(tmp_path, ignore_term):
+    """#399: the limit used to kill only `eda`; the openroad grandchild kept
+    running for hours. A grandchild that ignores SIGTERM gets SIGKILL after
+    the grace period."""
+    pidfile = tmp_path / "grandchild.pid"
+    cmd = _grandchild_cmd(pidfile, parent_sleep=300, ignore_term=ignore_term)
+    t0 = time.monotonic()
+    with pytest.raises(subprocess.TimeoutExpired):
+        check_harden.run_in_group(cmd, tmp_path, timeout_s=2.0, grace_s=0.5)
+    assert time.monotonic() - t0 < 20
+    gc = int(pidfile.read_text())
+    assert _wait_dead(gc, 5.0), f"grandchild {gc} outlived the timeout"
+
+
+def test_run_in_group_kills_stragglers_after_a_clean_exit(tmp_path):
+    """a parent that exits 0 but leaves a child behind leaves nothing"""
+    pidfile = tmp_path / "grandchild.pid"
+    cmd = _grandchild_cmd(pidfile, parent_sleep=0.2, ignore_term=False)
+    proc = check_harden.run_in_group(cmd, tmp_path, timeout_s=30.0, grace_s=0.5)
+    assert proc.returncode == 0
+    gc = int(pidfile.read_text())
+    assert _wait_dead(gc, 5.0), f"grandchild {gc} outlived its parent's run"
+
+
+def test_run_in_group_returns_output_like_subprocess_run(tmp_path):
+    proc = check_harden.run_in_group(
+        ["/bin/sh", "-c", "echo out; echo err >&2; exit 3"], tmp_path,
+        timeout_s=30.0)
+    assert (proc.returncode, proc.stdout, proc.stderr) == (3, "out\n", "err\n")
 
 
 def test_failing_step_is_a_violation_not_an_error(tmp_path, monkeypatch, capsys):

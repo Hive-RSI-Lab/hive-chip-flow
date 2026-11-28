@@ -164,3 +164,22 @@ def pytest_collection_modifyitems(config, items):
         if why:
             item.add_marker(pytest.mark.skip(reason=why))
     _select_corpus_shard(config, items)
+
+
+@pytest.fixture(autouse=True)
+def _librelane_through_subprocess_run(monkeypatch):
+    """check_harden runs LibreLane through run_in_group (a Popen in its own
+    process group, #399); the unit tests fake subprocess.run for every tool
+    call, so route the LibreLane call back through subprocess.run here.
+    tests/test_check_harden.py tests run_in_group itself, directly."""
+    import sys
+    import subprocess
+    mod = sys.modules.get("check_harden")
+    if mod is None:
+        return
+
+    def via_run(cmd, cwd, timeout_s):
+        return subprocess.run(cmd, cwd=str(cwd), capture_output=True,
+                              text=True, encoding="utf-8", errors="replace",
+                              timeout=timeout_s)
+    monkeypatch.setattr(mod, "LIBRELANE_RUN", via_run)
