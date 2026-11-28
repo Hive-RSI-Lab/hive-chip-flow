@@ -96,6 +96,11 @@ SCRIPT = "sim_run"
 EDA_BIN = REPO / "bin" / "eda"
 DEFAULT_TIMEOUT = 60.0
 MAX_BENCH_TIMEOUT = 3600.0
+# Violation kinds read from a bench's text or the spec's scoping, never
+# from a simulated measure: no sizing can clear one (optimise.py says so
+# rather than telling the agent to search harder - issue #561).
+BENCH_TEXT_KINDS = frozenset({"passive_corner_unselected", "tran_step_coarse",
+                              "sim_bench_not_run", "sim_bound_not_swept"})
 BENCH_TIMEOUT_RE = re.compile(r"^\*\s*sim_timeout_s\s*[:=]\s*(\S+)", re.M | re.I)
 STATIC_RAMP_RE = re.compile(r"^\*\s*static_ramp_codes\s*[:=]\s*(\d+)\b", re.M | re.I)
 TONE_RE = re.compile(r"^\*\s*tone\s*:(.*)$", re.M | re.I)

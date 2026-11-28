@@ -675,15 +675,41 @@ def run_numeric(argv=None):
         "tsv": str(tsv_path), "scipy_message": message,
     }
     if not on_disk["pass"]:
-        payload["remediation"] = (
-            f"no sizing the search found passes sim_pvt at every corner of "
-            f"the spec's sweep ({', '.join(c['name'] for c in sweep)}), so "
-            f"{target_rel} is left as it was. The rounds field lists the "
-            "corners each search scored; the worst violations are in "
-            "full_corner_violations. Search harder (--rounds, --maxiter, "
-            "--popsize, a wider sizing range) or change the design - never "
-            "the bounds")
+        payload.update(no_pass_remediation(
+            on_disk["result"]["violations"],
+            [c["name"] for c in sweep], target_rel))
     return payload, args.out
+
+
+def no_pass_remediation(violations: list[dict], corners: list[str],
+                        target_rel: str) -> dict:
+    """The remediation (and sizing_cannot_clear, when any) for a search
+    whose sizing on disk still fails sim_pvt. A violation read from the
+    bench or spec text (sim_run.BENCH_TEXT_KINDS: a tran_step_coarse
+    warning, say) fails every sizing alike, so when nothing else is left
+    the agent is told to fix the text, not to search harder (#561)."""
+    keys = sorted({f"{v['file']}: {v['kind']}" for v in violations})
+    bench_text = sorted({f"{v['file']}: {v['kind']}" for v in violations
+                         if v["kind"] in sim_run.BENCH_TEXT_KINDS})
+    out = {"sizing_cannot_clear": bench_text} if bench_text else {}
+    if bench_text and bench_text == keys:
+        out["remediation"] = (
+            f"every violation left is in the bench or spec text, not in a "
+            f"measure ({'; '.join(bench_text)}), so no sizing can pass "
+            f"sim_pvt and {target_rel} is left as it was. Fix those (each "
+            f"one's msg in full_corner_violations says how), then run "
+            f"optimise again - searching harder cannot clear them")
+        return out
+    out["remediation"] = (
+        f"no sizing the search found passes sim_pvt at every corner of "
+        f"the spec's sweep ({', '.join(corners)}), so {target_rel} is left "
+        "as it was. The rounds field lists the corners each search scored; "
+        "the worst violations are in full_corner_violations. Search harder "
+        "(--rounds, --maxiter, --popsize, a wider sizing range) or change "
+        "the design - never the bounds"
+        + (f". Searching cannot clear these, which are in the bench or "
+           f"spec text: {'; '.join(bench_text)}" if bench_text else ""))
+    return out
 
 
 # ------------------------------------------------------------ RTL half (M7)

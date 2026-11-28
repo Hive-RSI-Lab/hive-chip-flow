@@ -34,8 +34,11 @@ cloadp outp 0 10f
 cloadn outn 0 10f
 ediff vd 0 outp outn 1
 
+* Max step 2 ps: the clock edge (50 ps) over 25 (sim_run tran_step_coarse);
+* tdelay is a crossing timed from the clock edge, so the edge's step error
+* lands in it. 20 ns is cheap at 2 ps.
 .control
-tran 10p 20n
+tran 10p 20n 0 2p
 meas tran vdiff_pos find v(vd) at=9.5n
 meas tran vdiff_neg find v(vd) at=19.5n
 let vth = {vdd}*1.4/3.3
