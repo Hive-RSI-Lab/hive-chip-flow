@@ -433,6 +433,30 @@ def test_snap_moves_each_value_to_its_grid_inside_its_range():
     assert out["a"]["grid"] == 5e-9  # the rule rides along to the file
 
 
+def test_comparator_search_proposes_only_on_grid_widths():
+    # #559: the comparator's widths carry the 5 nm grid its layout draws, so
+    # every candidate the search scores is snapped onto it (off-grid widths
+    # cut 30 of 405 layouts). Random points across each range stand in for
+    # the search's proposals; snap is what run_numeric applies to each.
+    import random
+    sizing = optimise.load_sizing_yaml(
+        REPO / "corpus" / "ade" / "comparator" / "sizing" / "sizing.yaml")
+    widths = [n for n in sizing if n.startswith("w_")]
+    assert widths
+    for name in widths:
+        assert sizing[name].get("grid") == 5e-9, name
+    rng = random.Random(559)
+    for _ in range(300):
+        point = {n: dict(s, value=rng.uniform(s["min"], s["max"]))
+                 for n, s in sizing.items()}
+        out = optimise.snap(point)
+        assert out is not None
+        for name in widths:
+            v = out[name]["value"]
+            assert abs(v / 5e-9 - round(v / 5e-9)) < 1e-6, (name, v)
+            assert sizing[name]["min"] <= v <= sizing[name]["max"], (name, v)
+
+
 def test_snap_ties_a_ratio_to_the_snapped_base():
     # base 4.0012 snaps to 4.0; 9 is nearest 2 x (2 x 4.0); 3 is under one
     # step, so it takes the least whole multiple, 1 x (2 x 4.0)
