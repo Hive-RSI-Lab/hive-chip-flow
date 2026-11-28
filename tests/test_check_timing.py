@@ -7,6 +7,7 @@ line is a refusal, a negative slack is a finding, never a silent pass.
 from __future__ import annotations
 
 import json
+import math
 import subprocess
 import sys
 from pathlib import Path
@@ -27,6 +28,8 @@ FIXTURES = REPO / "tests" / "fixtures" / "opensta"
 CLEAN_UNCERTAINTY = ("chipflow_clock_uncertainty_begin\nchipflow_clock clk\n"
                      "set_clock_uncertainty 0.2500 clk\n"
                      "chipflow_clock_uncertainty_end\n"
+                     # the critical-path net listing (#77), no paths
+                     "chipflow_xc_begin\nchipflow_xc_end\n"
                      # the crosstalk bound (#76), clean
                      "chipflow_si_bound_begin\nworst slack max 7.50\n"
                      "worst slack min 0.20\nchipflow_si_bound_end\n")
@@ -79,7 +82,18 @@ def make_ws_with_harden(tmp_path: Path, corners=("nom_tt_025C_3v30",)) -> Path:
     return ws
 
 
-def _patch_common(monkeypatch, tmp_path):
+def _no_xcheck(r, *args):
+    """pex_xcheck for a test about something else: the fixtures' STA output
+    lists no critical path, which the real cross-check refuses (#77's own
+    tests go through _xc_gate)."""
+    return {"corner": r["corner"], "extractor": "magic",
+            **pexlib.compare([], {}, {}, {}, {}),
+            "skipped": "not under test"}
+
+
+def _patch_common(monkeypatch, tmp_path, xcheck=False):
+    if not xcheck:
+        monkeypatch.setattr(check_timing, "pex_xcheck", _no_xcheck)
     # a fake, always-existing liberty file - the real one lives in the PDK,
     # outside anything this test controls or needs.
     fake_lib = tmp_path / "fake.lib"
@@ -1203,3 +1217,279 @@ def test_real_opensta_bound_is_monotone_and_catches_a_planted_coupling(
     # monotone in the coupling: more cap, a lower bound
     bigger = _si_corner(tmp_path, 0.4, 6.0, "bigger")
     assert bigger["si_setup_ws"] < r["si_setup_ws"], (bigger, r)
+
+
+# ---------------------------------------- second-extractor cross-check (#77)
+
+import pexlib  # noqa: E402
+
+XC_NETS = [f"n{i}" for i in range(6)]
+XC_TECH_LEF = ("LAYER Via1\n  TYPE CUT ;\n  RESISTANCE 4.5 ;\nEND Via1\n"
+               "VIA Via1_HV DEFAULT\n  RESISTANCE 4.5 ;\nEND Via1_HV\n")
+
+
+def _xc_spef(halve=()):
+    """A nom SPEF for XC_NETS: n<i> at 4+i fF and 20 ohm, the nets in
+    `halve` at half their C."""
+    out = ("*SPEF \"IEEE 1481-1998\"\n*C_UNIT 1 FF\n*R_UNIT 1 OHM\n")
+    for i, n in enumerate(XC_NETS):
+        c = (4 + i) / (2 if n in halve else 1)
+        out += (f"*D_NET {n} {c}\n*CONN\n*CAP\n1 {n}:1 {c}\n"
+                f"*RES\n1 {n}:1 {n}:2 20\n*END\n")
+    return out
+
+
+def _xc_sta_out(paths):
+    listing = "".join(f"{pexlib.CRIT_MARK} {p}\n" for p in paths)
+    return ("worst slack max 1\nworst slack min 1\n"
+            + CLEAN_COUNTS.replace(
+                f"{pexlib.CRIT_BEGIN}\n",
+                f"{pexlib.CRIT_BEGIN}\n{listing}"))
+
+
+def _xc_gate(tmp_path, monkeypatch, capsys, extract, halve=(),
+             paths=("max 0.8 n0 n1 n2", "min 0.1 n3 n4 \\n5"),
+             config_extra=None):
+    """The gate on a workspace whose nom corner lists `paths` as its
+    critical paths, with a real SPEF/DEF/LEF and magic faked by
+    `extract` (pexlib.extract's signature)."""
+    ws = make_ws_with_harden(tmp_path)
+    final = ws / "harden" / "runs" / "run" / "final"
+    (final / "spef" / "nom" / "tt_um_counter8.nom.spef").write_text(
+        _xc_spef(halve), encoding="utf-8")
+    (final / "def").mkdir()
+    (final / "def" / "tt_um_counter8.def").write_text(
+        "NETS 1 ;\n- n0 ( u0 Z ) + ROUTED Metal2 ( 0 0 ) ( 10 0 ) Via1_HV ;\n"
+        "END NETS\n", encoding="utf-8")
+    lefs = tmp_path / "lefs"
+    lefs.mkdir()
+    (lefs / "tech.lef").write_text(XC_TECH_LEF, encoding="utf-8")
+    (lefs / "cells.lef").write_text("x", encoding="utf-8")
+    resolved = final.parent / "resolved.json"
+    config = json.loads(resolved.read_text(encoding="utf-8"))
+    config.update({"TECH_LEFS": {"nom_*": str(lefs / "tech.lef")},
+                   "CELL_LEFS": [str(lefs / "cells.lef")],
+                   "EXTRA_LEFS": None})
+    config.update(config_extra or {})
+    resolved.write_text(json.dumps(config), encoding="utf-8")
+    _patch_common(monkeypatch, tmp_path, xcheck=True)
+    sta_out = _xc_sta_out(paths)
+
+    def fake_run(cmd, **kwargs):
+        return subprocess.CompletedProcess(cmd, 0, stdout=sta_out, stderr="")
+    calls = []
+
+    def fake_extract(*args):
+        calls.append(args)
+        return extract(*args)
+    monkeypatch.setattr(check_timing.checklib, "run_tool", fake_run)
+    monkeypatch.setattr(check_timing.pexlib, "extract", fake_extract)
+    code = check_timing.main(["--workspace", str(ws)])
+    return code, json.loads(capsys.readouterr().out), calls
+
+
+def _magic_agrees(*args):
+    """magic's figures matching _xc_spef(): C to the femtofarad, R 20 ohm
+    of wire (n0's 4.5 ohm via comes from the DEF)."""
+    caps = {n: 4.0 + i for i, n in enumerate(XC_NETS)}
+    return caps, {n: 20.0 for n in XC_NETS}
+
+
+def test_the_critical_nets_cross_check_clean_with_per_net_ratios(
+        tmp_path, monkeypatch, capsys):
+    code, out, calls = _xc_gate(tmp_path, monkeypatch, capsys, _magic_agrees)
+    assert code == 0, out
+    [call] = calls
+    assert call[2].name == "tech.lef" and [p.name for p in call[3]] == [
+        "cells.lef"], call
+    x = out["pex_xcheck"]
+    assert x["severity"] == "warning" and x["corner"] == "nom_tt_025C_3v30"
+    assert x["extractor"] == "magic" and x["unmatched"] == []
+    rows = {r["net"]: r for r in x["nets"]}
+    # setup and hold taken in turn, each worst first; \n5 is unescaped
+    assert [r["net"] for r in x["nets"]] == ["n0", "n3", "n1", "n4", "n2",
+                                             "n5"]
+    assert rows["n0"]["side"] == "setup" and rows["n3"]["side"] == "hold"
+    assert rows["n2"]["c_ratio"] == 1.0 and rows["n2"]["slack_ns"] == 0.8
+    # n0's 4.5 ohm via, from the tech LEF, on top of 20 ohm of wire
+    assert rows["n0"]["magic_r_ohm"] == 24.5 and rows["n0"]["r_ratio"] == 1.225
+    assert x["thresholds"]["c_tol"] == pexlib.C_TOL
+
+
+def test_a_net_with_its_spef_caps_halved_is_a_pex_mismatch_warning(
+        tmp_path, monkeypatch, capsys):
+    code, out, _ = _xc_gate(tmp_path, monkeypatch, capsys, _magic_agrees,
+                            halve=("n4",))
+    # a finding (exit 1), but a warning by default (gates.yaml's
+    # pex_xcheck): gate.py's fail_severities [error] does not count it
+    assert code == 1, out
+    [v] = out["violations"]
+    assert v["kind"] == "pex_mismatch" and v["severity"] == "warning", v
+    assert v["refs"] == ["n4"] and "n4 (C x2.0" in v["msg"], v
+    assert v["corner"] == "nom_tt_025C_3v30" and v["source"] == "magic", v
+
+
+def test_a_critical_net_magic_does_not_have_is_named(
+        tmp_path, monkeypatch, capsys):
+    def magic_lacks_n1(*args):
+        caps, res = _magic_agrees()
+        del caps["n1"]
+        return caps, res
+    code, out, _ = _xc_gate(tmp_path, monkeypatch, capsys, magic_lacks_n1)
+    [v] = out["violations"]
+    assert v["kind"] == "pex_mismatch" and v["refs"] == ["n1"], v
+    assert "only one extractor has: n1" in v["msg"], v
+    assert out["pex_xcheck"]["unmatched"] == ["n1"]
+
+
+def test_a_magic_run_that_writes_nothing_refuses(tmp_path, monkeypatch,
+                                                  capsys):
+    def magic_fails(*args):
+        raise pexlib.PexError("eda magic (exit 1) wrote no flat.spice")
+    code, out, _ = _xc_gate(tmp_path, monkeypatch, capsys, magic_fails)
+    assert code == 2, out
+    assert "second-extractor cross-check" in out["error"], out
+    assert "flat.spice" in out["error"], out
+
+
+def test_magic_matching_no_critical_net_refuses(tmp_path, monkeypatch,
+                                                capsys):
+    code, out, _ = _xc_gate(tmp_path, monkeypatch, capsys,
+                            lambda *a: ({"other": 1.0}, {}))
+    assert code == 2 and "none of the 6 critical net(s)" in out["error"], out
+
+
+def test_a_bad_spef_refuses_not_crashes(tmp_path, monkeypatch, capsys):
+    def magic_then_break_spef(*args):
+        spef = (tmp_path / "ws" / "harden" / "runs" / "run" / "final"
+                / "spef" / "nom" / "tt_um_counter8.nom.spef")
+        spef.write_text("*SPEF\n*C_UNIT 1 XF\n", encoding="utf-8")
+        return _magic_agrees()
+    code, out, _ = _xc_gate(tmp_path, monkeypatch, capsys,
+                            magic_then_break_spef)
+    assert code == 2 and "C_UNIT" in out["error"], out
+
+
+def test_no_tech_lef_for_the_corner_refuses(tmp_path, monkeypatch, capsys):
+    code, out, calls = _xc_gate(tmp_path, monkeypatch, capsys, _magic_agrees,
+                                config_extra={"TECH_LEFS": {"max_*": "x"}})
+    assert code == 2 and "TECH_LEFS" in out["error"], out
+    assert calls == []
+
+
+def test_no_usable_critical_net_refuses_not_passes(tmp_path, monkeypatch,
+                                                   capsys):
+    """A cross-check with nothing to check did not run: a refusal, whether
+    OpenSTA listed no path or only paths with no finite slack."""
+    for i, paths in enumerate(((), ("max INF n0", "min NaN n3"))):
+        code, out, calls = _xc_gate(tmp_path / str(i), monkeypatch, capsys,
+                                    _magic_agrees, paths=paths)
+        assert code == 2 and calls == [], out
+        assert "none names a net with a finite slack" in out["error"], out
+
+
+def test_an_unclocked_corner_skips_the_cross_check_by_name(tmp_path):
+    """No clock reaches the corner: clock_unconstrained fails it by name,
+    and the cross-check says why it has no nets instead of refusing."""
+    r = {"corner": "nom_tt_025C_3v30", "critical_paths": [],
+         "setup_ws": math.inf, "hold_ws": math.inf}
+    x = check_timing.pex_xcheck(r, tmp_path, "t", {}, tmp_path, tmp_path)
+    assert x["nets"] == [] and "no clock" in x["skipped"], x
+
+
+def test_a_corner_with_one_side_clocked_and_no_usable_net_refuses(tmp_path):
+    """Only a corner no clock reaches on either side may skip: one finite
+    worst slack and no usable net is a refusal."""
+    for setup_ws, hold_ws in ((1.0, math.inf), (math.inf, 0.5)):
+        r = {"corner": "nom_tt_025C_3v30", "critical_paths": [],
+             "setup_ws": setup_ws, "hold_ws": hold_ws}
+        with pytest.raises(check_timing.CheckError,
+                           match="none names a net with a finite slack"):
+            check_timing.pex_xcheck(r, tmp_path, "t", {}, tmp_path, tmp_path)
+
+
+def test_magic_names_with_def_escapes_match_the_spef(tmp_path, monkeypatch,
+                                                     capsys):
+    """magic keeps a DEF name's backslashes (`n\\5`); OpenSTA and the
+    SPEF drop them - the two still meet."""
+    def magic_escaped(*args):
+        caps, res = _magic_agrees()
+        caps["n\\5"], res["n\\5"] = caps.pop("n5"), res.pop("n5")
+        return caps, res
+    code, out, _ = _xc_gate(tmp_path, monkeypatch, capsys, magic_escaped)
+    assert code == 0 and out["pex_xcheck"]["unmatched"] == [], out
+
+
+def test_a_spef_number_pexlib_cannot_read_refuses_with_the_corner(
+        tmp_path, monkeypatch, capsys):
+    def magic_then_triplet(*args):
+        spef = (tmp_path / "ws" / "harden" / "runs" / "run" / "final"
+                / "spef" / "nom" / "tt_um_counter8.nom.spef")
+        spef.write_text("*SPEF\n*D_NET n0 0.1:0.2:0.3\n*END\n",
+                        encoding="utf-8")
+        return _magic_agrees()
+    code, out, _ = _xc_gate(tmp_path, monkeypatch, capsys,
+                            magic_then_triplet)
+    assert code == 2, out
+    assert "second-extractor cross-check (corner nom_tt_025C_3v30)" in out[
+        "error"], out
+    assert "0.1:0.2:0.3" in out["error"], out
+
+
+def test_xcheck_inputs_rebase_a_moved_pdk_root(tmp_path):
+    new = tmp_path / "pdks"
+    (new / "p" / "techlef").mkdir(parents=True)
+    tech = new / "p" / "techlef" / "nom.tlef"
+    tech.write_text("x", encoding="utf-8")
+    here = tmp_path / "cells.lef"
+    here.write_text("x", encoding="utf-8")
+    config = {"PDK_ROOT": "/old/pdks/",
+              "TECH_LEFS": {"nom_*": "/old/pdks/p/techlef/nom.tlef",
+                            "max_*": "/old/pdks/p/techlef/max.tlef"},
+              "CELL_LEFS": "/old/pdks/p/cells.lef", "EXTRA_LEFS": [str(here)]}
+    t, lefs = check_timing.xcheck_inputs(config, "nom_tt_025C_3v30", new)
+    assert t == tech
+    assert lefs == [new / "p" / "cells.lef", here]
+    with pytest.raises(check_timing.CheckError, match="CELL_LEFS"):
+        check_timing.xcheck_inputs({"TECH_LEFS": "t"}, "nom_x", new)
+
+
+def test_xcheck_runs_on_the_nominal_corner():
+    assert check_timing.xcheck_corner(
+        ["max_ss_125C_3v00", "nom_tt_025C_3v30"]) == "nom_tt_025C_3v30"
+    assert check_timing.xcheck_corner(
+        ["max_ss", "nom_ff_n40C"]) == "nom_ff_n40C"
+    assert check_timing.xcheck_corner(["min_x"]) == "min_x"
+
+
+def test_the_shipped_gates_yaml_keeps_the_cross_check_a_warning():
+    assert check_timing.pex_xcheck_severity() == "warning"
+
+
+def test_only_the_xcheck_corner_lists_its_critical_paths(
+        tmp_path, monkeypatch, capsys):
+    ws = make_ws_with_harden(tmp_path, corners=("max_ss_125C_3v00",
+                                                "nom_tt_025C_3v30"))
+    _patch_common(monkeypatch, tmp_path)
+    _passing_sta(monkeypatch)
+    code = check_timing.main(["--workspace", str(ws)])
+    out = json.loads(capsys.readouterr().out)
+    assert code == 0, out
+    scripts = _sta_scripts(ws)
+    listed = {k for k, tcl in scripts.items() if pexlib.CRIT_BEGIN in tcl}
+    assert len(listed) == 1 and "nom" in next(iter(listed)), scripts.keys()
+    tcl = next(t for k, t in scripts.items() if k in listed)
+    # before the crosstalk bound's SPEF re-read, which would change slacks
+    assert tcl.index(pexlib.CRIT_BEGIN) < tcl.index(check_timing.SI_BEGIN)
+
+
+def test_a_mismatch_with_no_ratio_names_both_figures():
+    """An OpenRCX figure of 0 has no ratio; the warning shows both figures
+    rather than `C xNone`."""
+    x = {"corner": "nom_tt_025C_3v30", "unmatched": [], "nets": [
+        {"net": "n7", "c_ratio": None, "r_ratio": 1.0, "rcx_c_ff": 0.0,
+         "magic_c_ff": 3.2, "rcx_r_ohm": 10.0, "magic_r_ohm": 10.0,
+         "c_mismatch": True, "r_mismatch": False}]}
+    (v,) = check_timing.pex_violations(x, "t", "warning")
+    assert "n7 (C 3.2 against 0.0 ff, R x1.0)" in v["msg"], v
+    assert "None" not in v["msg"], v
