@@ -65,25 +65,56 @@ def make_ws(tmp_path: Path, start_value: float = -3.0) -> Path:
     return ws
 
 
-def make_identity_fake_eda(tmp_path: Path) -> Path:
+def _awk_fake_eda(tmp_path: Path, name: str, shifts: dict[str, str],
+                  x_anywhere: bool = False, log: Path | None = None) -> Path:
+    """A fake bin/eda that is one awk process: no bash, grep, cut or a
+    second awk per call. The searches below call it thousands of times, so
+    a pipeline of five processes per call was most of the suite's CPU
+    budget (tests/check-engine.sh). It prints y = the deck's `.param x=`
+    value, run through a corner's awk expression (`x` bound) when the deck
+    loads that corner. x_anywhere reads x from any ` x=` on the line (a
+    `.param` that sets other names first); log appends each deck's
+    `.param ...` text to that file."""
+    fake_root = tmp_path / "fake_toolchain"
+    (fake_root / "foss" / "pdks" / "gf180mcuD").mkdir(parents=True,
+                                                         exist_ok=True)
+    script = tmp_path / name
+    xlit = " x=" if x_anywhere else ".param x="
+    xpat = xlit.replace(".", "\\.")
+    lines = ["#!/usr/bin/awk -f",
+             "BEGIN {",
+             "  if (ARGV[1] == \"--print-toolchain-root\") {",
+             f"    print \"{fake_root}\"; exit 0",
+             "  }",
+             "  deck = ARGV[3]; x = \"\"; corner = \"\"",
+             "  while ((getline line < deck) > 0) {",
+             f"    if (x == \"\" && match(line, /{xpat}[-0-9.eE+]+/))",
+             f"      x = substr(line, RSTART + {len(xlit)}, RLENGTH - {len(xlit)})",
+             "    if (match(line, /sm141064\\.spice' [^ ]+$/))",
+             "      corner = substr(line, RSTART + 16)",
+             "  }",
+             "  y = x"]
+    if log is not None:
+        lines[-2:-2] = [
+            "    if (match(line, /\\.param .*/))",
+            f"      print substr(line, RSTART) >> \"{log}\""]
+    for corner, expr in shifts.items():
+        lines.append(f"  if (corner == \"{corner}\") y = {expr}")
+    lines += ["  print \"\"",
+              "  print \"  Measurements for Transient Analysis\"",
+              "  print \"y                     =  \" y",
+              "  exit 0",
+              "}"]
+    script.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    script.chmod(script.stat().st_mode | stat.S_IEXEC)
+    return script
+
+
+def make_identity_fake_eda(tmp_path: Path, **kw) -> Path:
     """Reports measure y = the deck's own `.param x=...` value - a trivial,
     real (not mocked out) function scipy's differential_evolution optimizes
     against, with no ngspice call."""
-    fake_root = tmp_path / "fake_toolchain"
-    (fake_root / "foss" / "pdks" / "gf180mcuD").mkdir(parents=True)
-    script = tmp_path / "fake_eda"
-    script.write_text(
-        "#!/usr/bin/env bash\n"
-        "if [ \"$1\" = --print-toolchain-root ]; then\n"
-        f"  echo '{fake_root}'\n  exit 0\nfi\n"
-        "deck=\"$3\"\n"
-        "x=$(grep -oE '\\.param x=[-0-9.eE+]+' \"$deck\" | cut -d= -f2)\n"
-        "echo\n"
-        "echo '  Measurements for Transient Analysis'\n"
-        "echo \"y                     =  $x\"\n",
-        encoding="utf-8")
-    script.chmod(script.stat().st_mode | stat.S_IEXEC)
-    return script
+    return _awk_fake_eda(tmp_path, "fake_eda", {}, **kw)
 
 
 def test_start_freezes_evaluator_and_writes_empty_tsv(tmp_path):
@@ -203,24 +234,7 @@ def make_corner_fake_eda(tmp_path: Path, shifts: dict[str, str]) -> Path:
     """Like make_identity_fake_eda, but at each corner in `shifts` the
     reported y is `x` run through that corner's awk expression (`x` bound)
     - a corner-sensitive circuit with no ngspice call."""
-    fake_root = tmp_path / "fake_toolchain"
-    (fake_root / "foss" / "pdks" / "gf180mcuD").mkdir(parents=True,
-                                                         exist_ok=True)
-    script = tmp_path / "corner_fake_eda"
-    lines = ["#!/usr/bin/env bash",
-             "if [ \"$1\" = --print-toolchain-root ]; then",
-             f"  echo '{fake_root}'", "  exit 0", "fi",
-             "deck=\"$3\"",
-             "x=$(grep -oE '\\.param x=[-0-9.eE+]+' \"$deck\" | cut -d= -f2)",
-             "y=\"$x\""]
-    for corner, expr in shifts.items():
-        lines.append(f"if grep -q \"sm141064.spice' {corner}$\" \"$deck\"; "
-                     f"then y=$(awk -v x=\"$x\" 'BEGIN{{print {expr}}}'); fi")
-    lines += ["echo", "echo '  Measurements for Transient Analysis'",
-              "echo \"y                     =  $y\""]
-    script.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    script.chmod(script.stat().st_mode | stat.S_IEXEC)
-    return script
+    return _awk_fake_eda(tmp_path, "corner_fake_eda", shifts)
 
 
 def _x_on_disk(ws: Path) -> float:
@@ -502,12 +516,9 @@ def test_numeric_scores_only_drawable_sizings(tmp_path, monkeypatch):
         "w": _spec(3.3, 0.0, 10.0, ratio_of="x", ratio_step=2)}),
         encoding="utf-8")
     optimise.run_start(["--workspace", str(ws), "--target", "sizing/sizing.yaml"])
-    eda = make_identity_fake_eda(tmp_path)
     seen = tmp_path / "seen.txt"
     # x read anywhere on the .param line (w sorts before it)
-    text = eda.read_text().replace("'\\.param x=", "' x=").replace(
-        "echo\n", f"grep -oE '\\.param .*' \"$deck\" >> '{seen}'\necho\n", 1)
-    eda.write_text(text)
+    eda = make_identity_fake_eda(tmp_path, x_anywhere=True, log=seen)
     monkeypatch.setattr(sim_run, "EDA_BIN", eda)
     payload, _ = optimise.run_numeric(
         ["--workspace", str(ws), "--popsize", "4", "--maxiter", "6", "--seed", "1"])
