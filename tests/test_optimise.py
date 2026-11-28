@@ -28,6 +28,7 @@ sys.path.insert(0, str(ENGINE / "lib"))
 
 import optimise  # noqa: E402
 import sim_run  # noqa: E402
+import checklib  # noqa: E402
 from checklib import CheckError  # noqa: E402
 
 import pytest  # noqa: E402
@@ -341,6 +342,33 @@ def test_no_full_corner_pass_writes_nothing(tmp_path, monkeypatch):
     assert bad == {"ss"}
     last = (ws / optimise.TSV_PATH).read_text().splitlines()[-1].split("\t")
     assert last[-1] == "on disk, full corner set" and last[-2] == "False"
+
+
+def test_bench_text_violation_says_no_sizing_can_clear_it():
+    # issue #561: the comparator bench's tran_step_coarse warning, read from
+    # the bench text, failed sim_pvt for every sizing, and the remediation
+    # said to search harder. With only bench-text violations left it must
+    # say no sizing can clear them; mixed with a measure, it keeps "search
+    # harder" and still names the bench-text ones.
+    coarse = checklib.violation("sim_pvt", "warning", "tb/cmp_tb.cir", None,
+                                "tran_step_coarse", [], "coarse", "sim_run")
+    measure = checklib.violation("sim_pvt", "error", "tb/cmp_tb.cir", None,
+                                 "bound_violated", ["ss"], "low", "sim_run")
+    only = optimise.no_pass_remediation([coarse, dict(coarse)], ["tt", "ss"],
+                                        "sizing/sizing.yaml")
+    assert only["sizing_cannot_clear"] == ["tb/cmp_tb.cir: tran_step_coarse"]
+    assert "no sizing can pass" in only["remediation"]
+    assert "Search harder" not in only["remediation"]
+    mixed = optimise.no_pass_remediation([coarse, measure], ["tt", "ss"],
+                                         "sizing/sizing.yaml")
+    assert mixed["sizing_cannot_clear"] == ["tb/cmp_tb.cir: tran_step_coarse"]
+    assert "Search harder" in mixed["remediation"]
+    assert "tb/cmp_tb.cir: tran_step_coarse" in mixed["remediation"]
+    plain = optimise.no_pass_remediation([measure], ["tt"], "s.yaml")
+    assert "sizing_cannot_clear" not in plain
+    assert "Search harder" in plain["remediation"]
+    assert set(sim_run.BENCH_TEXT_KINDS) >= {"tran_step_coarse",
+                                             "passive_corner_unselected"}
 
 
 def test_every_kth_kept_trial_runs_the_full_corner_set(tmp_path, monkeypatch):
