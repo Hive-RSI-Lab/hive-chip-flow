@@ -78,6 +78,7 @@ on success, 2 on a bad corners.yaml or an unknown --names entry.
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import re
 import sys
@@ -104,11 +105,23 @@ MIM_RE = re.compile(r"^cap_mim_\w+$", re.I)
 PASSIVE_DEVICES = ("mim_cap", "resistor")
 
 
+# parsed corners files keyed on their text: a sizing run loads corners.yaml
+# hundreds of times, and parsing it dominated; each caller gets its own copy,
+# because load() and its callers mutate the dict
+_PARSED: dict[str, object] = {}
+
+
+def _parse(text: str):
+    if text not in _PARSED:
+        _PARSED[text] = yaml.safe_load(text)
+    return copy.deepcopy(_PARSED[text])
+
+
 def load(path: Path | str = DEFAULT_YAML) -> dict:
     p = Path(path)
     if not p.is_file():
         raise CheckError(f"no corners.yaml at {p}")
-    data = yaml.safe_load(p.read_text(encoding="utf-8"))
+    data = _parse(p.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise CheckError(f"{p} must be a YAML mapping")
     for axis in REQUIRED_AXES:
