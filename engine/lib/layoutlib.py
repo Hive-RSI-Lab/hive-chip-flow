@@ -1901,7 +1901,11 @@ def mim_plate_passes(work_dir: Path, head: list[str], labels: list[str],
     extractions of the labelled top cell (`labels`, name_unlabelled_nets'),
     one as drawn and one with each MIM's top plate erased and painted back
     as the bottom plate's metal, with the nets each plate covers on the
-    planes below it (getnode). The plate is the top-plate types within a
+    planes below it (getnode). The metal painted back stops a unit inside
+    the plate's box, a floating island: joined to the bottom plate, the top
+    net's strap over it would face that net, and a bottom plate on the
+    substrate net would hand the strap's new C to the top net's node C,
+    hiding the plate's own C to the substrate (mim_plate_sub_caps). The plate is the top-plate types within a
     unit of the device's l x w box at its location (lower left); a plate
     that is not that rectangle, or top-plate paint left over once every
     plate is painted out, is a refusal, since an edit of part of a plate
@@ -1937,7 +1941,11 @@ def mim_plate_passes(work_dir: Path, head: list[str], labels: list[str],
                  f"select area {','.join(lay['below'])}",
                  "if {[catch {getnode} mimnodes]} {set mimnodes {}}",
                  f'puts "MIMBELOW {i} $mimnodes"', "select clear",
-                 f"erase {top}", f"paint {lay['bottom']}"]
+                 f"erase {top}",
+                 "set mimbb [box values]",
+                 "box values {*}[lmap v $mimbb d {1 1 -1 -1} "
+                 "{expr {$v + $d}}]",
+                 f"paint {lay['bottom']}"]
     tops = ",".join(sorted({t for v in layers.values() for t in v["top"]}))
     cmds += ["select clear", "select top cell", f"select area {tops}",
              'puts "MIMLEFT [what -list]"', "select clear",

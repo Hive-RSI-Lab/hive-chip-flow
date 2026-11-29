@@ -1485,3 +1485,54 @@ def test_mim_over_a_lower_shape_moves_only_its_unshielded_plate_c(tmp_path):
     open_ff = (x1 - xc) * (y1 - y0) * 7.602e-3
     assert float(m.group(2)) == pytest.approx(open_ff, rel=0.05)
     assert float(m.group(3)) == pytest.approx(area * 7.602e-3, rel=1e-3)
+
+
+@pytest.mark.slow
+def test_mim_with_its_bottom_plate_on_the_substrate_moves_its_open_c(
+        tmp_path):
+    # C11r: the shield case with B tied to a P+ tap, as a PLL's caps are -
+    # magic's substrate net. The plate pass's edit must not hand the top
+    # net's strap over the painted-back plate to B's (the substrate's) C,
+    # which would hide the plate's own C and move none of it
+    import re
+    import gdsfactory as gf
+    import devicelib
+
+    mim = devicelib.build("cap_mim_2f0_m4m5_noshield", (20.0, 10.0), "m")
+    t = layoutlib.layer_boxes(mim, (81, 0))[0]
+    b = max(layoutlib.layer_boxes(mim, (46, 0)),
+            key=lambda x: (x[2] - x[0]) * (x[3] - x[1]))
+    x0, y0, x1, y1 = t
+    xc = x0 + 0.75 * (x1 - x0)
+    top = gf.Component()
+    top.add_ref(mim)
+    lay = dict(layoutlib._NET_STACK)
+    top.add_polygon([(x0 - 4, y0), (xc, y0), (xc, y1), (x0 - 4, y1)],
+                    layer=lay["metal3"])
+    tx, ty = round(b[0] / 0.005) * 0.005, round((b[1] - 6) / 0.005) * 0.005
+    top.add_ref(layoutlib.psub_tap()).move((tx, ty))
+    cx, cy = tx + 0.5, ty + 0.5
+    for cut, lo, hi in (("via1", "metal1", "metal2"),
+                        ("via2", "metal2", "metal3"),
+                        ("via3", "metal3", "metal4")):
+        layoutlib.rect(top, cx - 0.13, cy - 0.13, cx + 0.13, cy + 0.13,
+                       lay[cut])
+        for m in (lo, hi):
+            layoutlib.rect(top, cx - 0.3, cy - 0.3, cx + 0.3, cy + 0.3,
+                           lay[m])
+    layoutlib.rect(top, cx - 0.3, cy - 0.3, cx + 0.3, b[1] + 0.5,
+                   lay["metal4"])
+    gds = tmp_path / "subshield.gds"
+    layoutlib.finalize(top, "subshield", [
+        ("T", (x0 + x1) / 2, (y0 + y1) / 2, (81, 10)),
+        ("vss", (b[0] + x0) / 2, (b[1] + b[3]) / 2, (46, 10)),
+        ("W", x0 - 3.5, (y0 + y1) / 2, (42, 10))]).write_gds(str(gds))
+    out, log = layoutlib.run_magic_extract(tmp_path, gds, "subshield",
+                                           parasitics=True)
+    m = re.search(r"moved off the top plate's net \(fF[^)]*\): (\S+) T "
+                  r"-> (\S+) (\S+) of (\S+)", log)
+    assert m, log[-3000:]
+    area = (x1 - x0) * (y1 - y0)
+    open_ff = (x1 - xc) * (y1 - y0) * 7.602e-3
+    assert float(m.group(3)) == pytest.approx(open_ff, rel=0.05)
+    assert float(m.group(4)) == pytest.approx(area * 7.602e-3, rel=1e-3)
