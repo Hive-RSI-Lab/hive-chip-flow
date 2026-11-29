@@ -2184,6 +2184,30 @@ if MIM_OPTION == 'B'
   via3_n_cap = via3 if METAL_LEVEL == '6LM'
 end
 """
+# The deck compares resistor and MOS W and L exactly (it sets no
+# tolerance), so klayout pairs a device only when its drawn W and L equal
+# the reference to the last digit. netgen's GF180 setup compares them within
+# 1 % (r_width/r_length, w/l). A size that does not split on the 5 nm grid
+# draws 0.01-0.02 um off (C11q, the PLL at the 02-0014 sweep sizing: R1 at
+# 135.33 um in 4 serpentine segments draws 135.32; w_bufp 22.13 um over 4
+# fingers draws 22.12), which netgen matches and klayout left unmatched,
+# cascading into every net those devices touch. The copy gives every
+# resistor and MOS class netgen's tolerance, set just before the compare.
+_KL_COMPARE_FILE = "gf180mcu.lvs"
+_KL_COMPARE_ANCHOR = "\nresult = compare\n"
+_KL_WL_TOLERANCE = 0.01         # relative, as netgen's setup.tcl
+_KL_WL_LETTERS = ("R", "M")     # netgen's tolerance {r_width r_length}, {w l}
+
+
+def _kl_wl_tolerance_patch(deck: Path) -> str:
+    names = sorted(name for letter, name in
+                   klayout_device_classes(deck).values()
+                   if letter in _KL_WL_LETTERS)
+    lines = ["", "# chip-flow (C11q): resistor and MOS W and L compare "
+             f"within {_KL_WL_TOLERANCE:g} relative, as netgen's GF180 setup"]
+    lines += [f"tolerance('{n}', '{p}', 0.0, {_KL_WL_TOLERANCE!r})"
+              for n in names for p in ("W", "L")]
+    return "\n".join(lines) + "\n"
 
 
 def klayout_lvs_dir() -> Path:
@@ -2196,8 +2220,9 @@ def klayout_lvs_dir() -> Path:
 
 def patched_klayout_lvs_deck(dest) -> Path:
     """A copy of the PDK's klayout LVS deck at dest (replaced if there)
-    with _KL_DECK_PATCH appended to its general_derivations.lvs: the vias
-    under a MIM-B cap that are plain wiring connect. A deck whose
+    with _KL_DECK_PATCH appended to its general_derivations.lvs (the vias
+    under a MIM-B cap that are plain wiring connect) and netgen's 1 %
+    resistor and MOS W/L tolerance set before its compare (C11q). A deck whose
     derivations no longer read as the patch expects is a LayoutError, so a
     PDK update is looked at, not patched blind."""
     import shutil
@@ -2206,6 +2231,13 @@ def patched_klayout_lvs_deck(dest) -> Path:
     target = src / _KL_DECK_PATCH_FILE
     text = target.read_text(encoding="utf-8", errors="replace")
     missing = [a for a in _KL_DECK_PATCH_ANCHORS if a not in text]
+    compare = (src / _KL_COMPARE_FILE).read_text(encoding="utf-8",
+                                                 errors="replace")
+    if compare.count(_KL_COMPARE_ANCHOR) != 1:
+        raise LayoutError(
+            f"{src / _KL_COMPARE_FILE} no longer has one 'result = compare' "
+            "line - the PDK's deck changed; place the chip-flow resistor "
+            "W/L tolerance (_KL_WL_TOLERANCE) by hand")
     if missing:
         raise LayoutError(
             f"{target} no longer derives the vias under FuseTop as the "
@@ -2218,6 +2250,10 @@ def patched_klayout_lvs_deck(dest) -> Path:
     shutil.copytree(src, dest)
     (dest / _KL_DECK_PATCH_FILE).write_text(text + _KL_DECK_PATCH,
                                             encoding="utf-8")
+    (dest / _KL_COMPARE_FILE).write_text(compare.replace(
+        _KL_COMPARE_ANCHOR,
+        _kl_wl_tolerance_patch(src) + _KL_COMPARE_ANCHOR.lstrip("\n")),
+        encoding="utf-8")
     return dest
 
 

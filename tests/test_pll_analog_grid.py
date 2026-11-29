@@ -120,6 +120,8 @@ def test_half_grid_sample_passes_netgen_lvs(tmp_path):
     out = tmp_path / "lvs.json"
     check_analog_lvs.main(["--workspace", str(ws), "--out", str(out)])
     r = json.loads(out.read_text(encoding="utf-8"))
-    # klayout's LVS of this block disagrees at the default sizing too, a
-    # separate open finding; netgen is the extractor this rung is about
-    assert r["extractors"]["netgen"] == "match", r["violations"]
+    # C11q: its resistors split into serpentine segments and its fets split
+    # into fingers off the 5 nm grid draw 0.01-0.02 um short or long;
+    # klayout compares W and L within netgen's 1 %, so both must match
+    assert r["extractors"] == {"netgen": "match", "klayout": "match"}, \
+        r["violations"]
