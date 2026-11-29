@@ -1698,6 +1698,290 @@ def move_mim_plate_caps(ext_text: str, pex_text: str,
     return "".join(lines), moved
 
 
+def mim_plate_layers(tech_text: str) -> dict[str, dict]:
+    """{model: {top, bottom, below}} - for each capacitor the tech extracts
+    with its top plate painted over the bottom plate's metal (`device
+    csubcircuit MODEL TOP BOTTOM`): the types magic paints its top plate
+    as (TOP, its `*` taken as every contact type with it as a residue), the
+    type to paint back as the bottom plate (BOTTOM's own), and every type on
+    a plane below the bottom plate's - the shapes the bottom plate shields
+    from the top plate in silicon. measure_mim_shadows reads these."""
+    lines = tech_text.splitlines()
+    planes = [ln.split("#")[0].split()[0].split(",")[0]
+              for ln in _tech_section(lines, "planes")
+              if ln.split("#")[0].split()]
+    canon, plane_of = {}, {}
+    for ln in _tech_section(lines, "types"):
+        parts = ln.split("#")[0].split()
+        if len(parts) != 2:
+            continue
+        names = parts[1].split(",")
+        plane = parts[0].lstrip("-")
+        for n in names:
+            canon[n] = names[0]
+        plane_of[names[0]] = plane
+    residues = {}
+    for ln in _tech_section(lines, "contact"):
+        parts = ln.split("#")[0].split()
+        if len(parts) >= 3 and parts[0] in canon:
+            residues[canon[parts[0]]] = {canon.get(p, p) for p in parts[1:]}
+    out = {}
+    for ln in _tech_section(lines, "extract"):
+        parts = ln.split("#")[0].split()
+        if parts[:2] != ["device", "csubcircuit"] or len(parts) < 5:
+            continue
+        model, top, bottom = parts[2:5]
+        tops = set()
+        for t in top.split(","):
+            base = canon.get(t.lstrip("*"))
+            if base is None:
+                raise LayoutError(
+                    f"the magic tech's {model} names a top-plate type {t} "
+                    "its types section lacks")
+            tops.add(base)
+            if t.startswith("*"):
+                tops |= {c for c, r in residues.items() if base in r}
+        paint = canon.get(bottom.split(",")[0].lstrip("*"))
+        if paint is None or plane_of.get(paint) not in planes:
+            raise LayoutError(
+                f"the magic tech's {model} names a bottom-plate type "
+                f"{bottom} it does not put on a plane")
+        floor = planes.index(plane_of[paint])
+        below = sorted(t for t, p in plane_of.items()
+                       if p in planes and planes.index(p) < floor)
+        got = {"top": sorted(tops), "bottom": paint, "below": below}
+        if out.setdefault(model, got) != got:
+            raise LayoutError(
+                f"the magic tech defines {model} with different plates in "
+                "two extract styles - which one magic used cannot be told")
+    return out
+
+
+_EXT_CSUB_RE = re.compile(
+    r"^device\s+csubckt\s+(\S+)\s+(-?\d+)\s+(-?\d+)\s+-?\d+\s+-?\d+\s")
+
+
+def ext_mim_plates(ext_text: str, models) -> list[dict]:
+    """The MIMs of a flat .ext: [{model, x, y, l, w, top, bottom}], (x, y)
+    a point on the top plate (the device's location tile, .ext units)."""
+    out = []
+    for line in ext_text.splitlines():
+        m = _EXT_CSUB_RE.match(line)
+        if not m or m.group(1) not in models:
+            continue
+        kv = dict(p.split("=", 1) for p in line.split() if "=" in p)
+        names = re.findall(r'"([^"]*)"', line)
+        if len(names) < 3 or "l" not in kv or "w" not in kv:
+            raise LayoutError(
+                f"magic's .ext MIM line is not 'device csubckt MODEL x y x y "
+                f"l= w= sub top .. bottom ..': {line[:200]}")
+        out.append({"model": m.group(1), "x": int(m.group(2)),
+                    "y": int(m.group(3)), "l": int(kv["l"]),
+                    "w": int(kv["w"]), "top": _ext_net(names[1]),
+                    "bottom": _ext_net(names[2])})
+    return out
+
+
+def _ext_pair_caps(ext_text: str) -> dict[frozenset, float]:
+    caps: dict[frozenset, float] = {}
+    for line in ext_text.splitlines():
+        m = _EXT_CAP_RE.match(line)
+        if m:
+            k = frozenset((_ext_net(m.group(1)), _ext_net(m.group(2))))
+            if len(k) == 2:
+                caps[k] = caps.get(k, 0.0) + float(m.group(3)) / 1e3
+    return caps
+
+
+def mim_shadow_deltas(ref_ext: str, cut_ext: str, plates: list[dict],
+                      below: dict[int, list[str]]) -> list[dict]:
+    """[{net, top, bottom, ff, ref_ff}] - for each net with a shape under a
+    MIM's plate (below[i], the nets magic finds under plates[i]), the
+    coupling C to the top plate's net that goes away when the top plate is
+    painted back as the bottom plate's metal: the flat .ext's coupling
+    `ref_ext` less the edited copy's `cut_ext` (fF), with `ref_ff` the
+    pair's whole coupling before. Pure."""
+    want: dict[tuple[str, str], str] = {}
+    for i, p in enumerate(plates):
+        for net in {_ext_net(n) for n in below.get(i, [])}:
+            if net in (p["top"], p["bottom"]):
+                continue
+            if want.setdefault((net, p["top"]), p["bottom"]) != p["bottom"]:
+                raise LayoutError(
+                    f"{net} runs under two MIMs whose top plate is "
+                    f"{p['top']} but whose bottom plates differ - which "
+                    "bottom plate shields it cannot be told")
+    a, b = _ext_pair_caps(ref_ext), _ext_pair_caps(cut_ext)
+    out = []
+    for (net, top), bottom in sorted(want.items()):
+        k = frozenset((net, top))
+        ff = a.get(k, 0.0) - b.get(k, 0.0)
+        if ff > 1e-6:
+            out.append({"net": net, "top": top, "bottom": bottom,
+                        "ff": round(ff, 6), "ref_ff": round(a[k], 6)})
+    return out
+
+
+def measure_mim_shadows(work_dir: Path, head: list[str], labels: list[str],
+                        tech_text: str, timeout: float) -> list[dict]:
+    """mim_shadow_deltas for the GDS `head` loads: two flat magic
+    extractions of the labelled top cell (`labels`, name_unlabelled_nets'),
+    one as drawn and one with each MIM's top plate erased and painted back
+    as the bottom plate's metal, with the nets each plate covers on the
+    planes below it (getnode). The plate is the top-plate types within a
+    unit of the device's l x w box at its location (lower left); a plate
+    that is not that rectangle, or top-plate paint left over once every
+    plate is painted out, is a refusal, since an edit of part of a plate
+    would leave the rest coupling to the top net."""
+    layers = mim_plate_layers(tech_text)
+    flat = [f"flatten {head_cell(head)}_mimref",
+            f"load {head_cell(head)}_mimref", "select top cell"]
+    ref_path = work_dir / f"{head_cell(head)}_mimref.ext"
+    cut_path = work_dir / f"{head_cell(head)}_mimcut.ext"
+    fresh(ref_path, cut_path)
+    proc = run_eda(["magic", "-noconsole", "-dnull"], cwd=work_dir,
+                   timeout=timeout, stdin_text="\n".join(
+                       head + labels + flat +
+                       ["extract all", "quit -noprompt"]) + "\n")
+    log = require_ok(proc, "magic extraction (flat MIM reference)")
+    if not ref_path.is_file():
+        raise LayoutError(f"magic's flat MIM pass wrote no {ref_path.name}: "
+                          f"{log[-2000:]}")
+    ref_ext = ref_path.read_text(encoding="utf-8", errors="replace")
+    plates = ext_mim_plates(ref_ext, layers)
+    if not plates:
+        return []
+    cmds = head + labels + [c.replace("_mimref", "_mimcut") for c in flat]
+    cmds.append("snap internal")
+    for i, p in enumerate(plates):
+        lay = layers[p["model"]]
+        top = ",".join(lay["top"])
+        cmds += [f"box values {p['x'] - 1} {p['y'] - 1} "
+                 f"{p['x'] + p['w'] + 1} {p['y'] + p['l'] + 1}",
+                 "select clear", f"select area {top}",
+                 f'puts "MIMPLATE {i} [select bbox]"',
+                 "box values {*}[select bbox]", "select clear",
+                 f"select area {','.join(lay['below'])}",
+                 "if {[catch {getnode} mimnodes]} {set mimnodes {}}",
+                 f'puts "MIMBELOW {i} $mimnodes"', "select clear",
+                 f"erase {top}", f"paint {lay['bottom']}"]
+    tops = ",".join(sorted({t for v in layers.values() for t in v["top"]}))
+    cmds += ["select clear", "select top cell", f"select area {tops}",
+             'puts "MIMLEFT [what -list]"', "select clear",
+             "extract all", "quit -noprompt"]
+    proc = run_eda(["magic", "-noconsole", "-dnull"], cwd=work_dir,
+                   timeout=timeout, stdin_text="\n".join(cmds) + "\n")
+    log = require_ok(proc, "magic extraction (flat MIM plates painted out)")
+    if not cut_path.is_file():
+        raise LayoutError(f"magic's MIM plate pass wrote no {cut_path.name}: "
+                          f"{log[-2000:]}")
+    boxes, below = {}, {}
+    for line in log.splitlines():
+        m = re.match(r"MIM(PLATE|BELOW) (\d+) ?(.*)$", line.strip())
+        if m:
+            (boxes if m.group(1) == "PLATE" else below)[int(m.group(2))] = \
+                m.group(3).split()
+    left = next((ln.split(None, 1)[1:] for ln in log.splitlines()
+                 if ln.startswith("MIMLEFT")), None)
+    if left is None or any(t.strip("{} ") for t in left):
+        raise LayoutError(
+            "magic left MIM top-plate types in the layout after painting "
+            f"each MIM's plate out ({left or 'no report'}), so the coupling "
+            "under some plate cannot be measured - a top-plate shape magic "
+            "does not extract as part of a MIM device")
+    for i, p in enumerate(plates):
+        bb = [int(float(v)) for v in boxes.get(i, [])]
+        if bb not in ([p["x"], p["y"], p["x"] + p["w"], p["y"] + p["l"]],
+                      [p["x"], p["y"], p["x"] + p["l"], p["y"] + p["w"]]):
+            raise LayoutError(
+                f"the MIM at ({p['x']}, {p['y']}) ({p['model']}, top plate "
+                f"{p['top']}) is not one {p['w']} x {p['l']} rectangle of "
+                f"top-plate types in magic (got {bb or 'nothing'}), so the "
+                "coupling under it cannot be moved to its bottom plate. "
+                "Draw each MIM top plate as one rectangle in the layout "
+                "generator")
+        if i not in below:
+            raise LayoutError(f"magic did not report the nets under the MIM "
+                              f"at ({p['x']}, {p['y']}): {log[-2000:]}")
+    return mim_shadow_deltas(
+        ref_ext, cut_path.read_text(encoding="utf-8", errors="replace"),
+        plates, below)
+
+
+def head_cell(head: list[str]) -> str:
+    """The cell a _magic_head loads."""
+    return next(c.split()[1] for c in head if c.startswith("load "))
+
+
+def move_mim_shadow_caps(pex_text: str, shadows: list[dict],
+                         tolerance: float = 0.1) -> tuple[str, dict]:
+    """pex_text with each shadow's (measure_mim_shadows) coupling between a
+    net under a MIM and the plate's top net moved onto the bottom plate's
+    net, and {"net-top": {bottom, ff}}.
+
+    magic paints a MIM's top plate on the bottom plate's own plane, so a
+    wire under the cap couples to the top plate's net; in silicon the
+    bottom plate's metal sits between them and takes that C. The pair's C
+    lines are scaled down together by the shadow's share of the .ext's
+    coupling (ff / ref_ff) and that much goes onto the bottom plate as one
+    line, Cmimshadow<i>. A pair whose netlist C is under (1 - tolerance)
+    of the flat .ext's is one this cannot place (a net named otherwise in
+    the netlist), so it is a refusal."""
+    import netlistlib
+
+    if not shadows:
+        return pex_text, {}
+    lines = pex_text.splitlines(keepends=True)
+    nodes = [tok for line in netlistlib.join_continuations(pex_text)
+             for tok in netlistlib.strip_comment(line).split()[1:3]
+             if line[:1].lower() in "cxrmdq"]
+    moved, extra = {}, []
+    for s in shadows:
+        found = []
+        for i, line in enumerate(lines):
+            parts = line.split()
+            if len(parts) < 4 or parts[0][:1].lower() != "c":
+                continue
+            ends = [_pex_net(n) for n in parts[1:3]]
+            value = netlistlib.spice_number(parts[3])
+            if value is not None and sorted(ends) == sorted(
+                    (s["net"], s["top"])):
+                found.append((i, value, parts[1 + ends.index(s["net"])]))
+        have = sum(v for _i, v, _n in found) * 1e15
+        if have < s["ref_ff"] * (1.0 - tolerance):
+            raise LayoutError(
+                f"magic's netlist has {have:.4g} fF between {s['net']} and "
+                f"the MIM top plate's net {s['top']}, under the "
+                f"{s['ref_ff']:.4g} fF its flat .ext gives them, so the "
+                f"{s['ff']:.4g} fF under the plate cannot be moved onto the "
+                f"bottom plate's {s['bottom']} - check that the MIM and the "
+                "nets under it are drawn in the top cell")
+        bnode = (s["bottom"] if s["bottom"] in nodes else next(
+            (n for n in nodes if _pex_net(n) == s["bottom"]), None))
+        if bnode is None:
+            raise LayoutError(
+                f"magic's netlist names no node of the MIM bottom plate's "
+                f"net {s['bottom']} to put {s['net']}'s coupling under the "
+                "plate on")
+        share = min(s["ff"] / s["ref_ff"], 1.0)
+        for i, value, _n in found:
+            parts = lines[i].split()
+            parts[3] = f"{value * (1.0 - share) * 1e15:.6g}f"
+            lines[i] = " ".join(parts) + "\n"
+        ff = have * share
+        node = max(found, key=lambda f: f[1])[2]
+        extra.append(f"Cmimshadow{len(extra)} {node} {bnode} {ff:.6g}f\n")
+        moved[f"{s['net']}-{s['top']}"] = {"bottom": s["bottom"],
+                                           "ff": round(ff, 5)}
+    end = next((i for i in range(len(lines) - 1, -1, -1)
+                if lines[i].strip().lower().startswith(".ends")), None)
+    if end is None:
+        raise LayoutError("magic's netlist has no .ends to add the coupling "
+                          "under a MIM plate before")
+    lines[end:end] = extra
+    return "".join(lines), moved
+
+
 def run_magic_extract(work_dir, gds_path, topcell: str, *, parasitics: bool,
                       timeout: float = 180.0,
                       variant: str | None = None,
@@ -1726,7 +2010,11 @@ def run_magic_extract(work_dir, gds_path, topcell: str, *, parasitics: bool,
     at `variant` and the model file's - so a poly resistor is not left
     lighter than the same poly wire would be.
     magic also files a MIM's bottom-plate C to the substrate on its top
-    plate's net (move_mim_plate_caps puts it back on the bottom plate's).
+    plate's net (move_mim_plate_caps puts it back on the bottom plate's),
+    and couples a wire under the plate to the top plate's net, where in
+    silicon the bottom plate shields it: measure_mim_shadows and
+    move_mim_shadow_caps move that C onto the bottom plate's net, as
+    Cmimshadow<i> lines.
 
     Order matters: `ext2spice lvs` resets cthresh and rthresh to infinity,
     so it must come before the thresholds, never after them.
@@ -1766,6 +2054,7 @@ def run_magic_extract(work_dir, gds_path, topcell: str, *, parasitics: bool,
         lines += name_unlabelled_nets(
             ext_path.read_text(encoding="utf-8", errors="replace"))
         fresh(ext_path)
+        labelled = list(lines)
         lines += ["extract do resistance", "extract all",
                   "ext2sim labels on", "ext2sim",
                   "extresist tolerance 0.01", "extresist simplify off",
@@ -1851,6 +2140,20 @@ def run_magic_extract(work_dir, gds_path, topcell: str, *, parasitics: bool,
                 "optimistic layout. Put a text label on a drawing layer "
                 "(not a pin layer) on each of these nets in the layout "
                 "generator")
+        if _has_mim(tech_text, pex_text):
+            shadows = measure_mim_shadows(work_dir, labelled, [], tech_text,
+                                          timeout)
+            pex_text, shadowed = move_mim_shadow_caps(pex_text, shadows)
+            if shadowed:
+                out_path.write_text(pex_text, encoding="utf-8")
+                top = sorted(shadowed.items(), key=lambda kv: -kv[1]["ff"])
+                out += (f"\nCoupling under a MIM plate moved from its top "
+                        f"plate's net to its bottom plate's on "
+                        f"{len(shadowed)} pair(s), "
+                        f"{sum(v['ff'] for v in shadowed.values()):.4g} fF "
+                        "in all (fF): " + ", ".join(
+                            f"{k} -> {v['bottom']} {v['ff']:g}"
+                            for k, v in top[:10]) + "\n")
         bodies = []
         if re.search(r"^\s*[xX]", pex_text, re.M):  # any device at all
             tech_c, model_c = poly_body_caps(variant)

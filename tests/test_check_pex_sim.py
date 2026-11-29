@@ -1518,7 +1518,8 @@ def _xc_kpex(kpex_caps, gate_pairs=()):
     return fake
 
 
-def _xc_run(tmp_path, monkeypatch, kpex_caps, gate_pairs=()):
+def _xc_run(tmp_path, monkeypatch, kpex_caps, gate_pairs=(),
+            magic=XC_MAGIC):
     ws = tmp_path / "ws"
     ws.mkdir()
     ext = tmp_path / "blk.ext"
@@ -1527,7 +1528,7 @@ def _xc_run(tmp_path, monkeypatch, kpex_caps, gate_pairs=()):
                         _xc_kpex(kpex_caps, gate_pairs))
     return REAL_CROSSCHECK(ws, tmp_path / "blk.gds", "blk", "layout/blk.gds",
                            XC_REF, ["a", "b", "vdd", "vss"], XC_BENCH,
-                           XC_MAGIC, ext)
+                           magic, ext)
 
 
 def test_probed_dut_nets_reads_inner_probes_and_bound_pins():
@@ -1574,6 +1575,25 @@ def test_crosscheck_takes_off_the_gate_poly_share_and_reports_it(
     rows = {r["net"]: r for r in report["nets"]}
     assert rows["a"]["kpex_gate_poly_excluded_ff"] == pytest.approx(0.15)
 
+
+def test_crosscheck_leaves_out_the_coupling_moved_under_a_mim_plate(
+        tmp_path, monkeypatch):
+    # kpex counts no C under a MIM plate: magic's Cmimshadow line is not
+    # compared, and is reported on both its nets
+    magic = XC_MAGIC.replace(".ends", "Cmimshadow0 a.n1 b 0.5f\n.ends")
+    kpex = "Cext_1 a b 0.21f\nCext_2 VSUBS a 1.05f\nCext_3 VSUBS b 1.0f\n"
+    found, report = _xc_run(tmp_path, monkeypatch, kpex, magic=magic)
+    assert found == []
+    assert report["mim_shadow_excluded"] == {"a": {"b": 0.5},
+                                             "b": {"a": 0.5}}
+    rows = {r["net"]: r for r in report["nets"]}
+    assert rows["a"]["magic_mim_shadow_excluded_ff"] == pytest.approx(0.5)
+    (pair,) = report["couplings"]
+    assert pair["magic_ff"] == pytest.approx(0.2)
+    assert pair["magic_mim_shadow_excluded_ff"] == pytest.approx(0.5)
+    # the same line kept would read 1.7 fF on a against kpex's 1.26
+    assert check_pex_sim.net_parasitics(magic, {"a"})["a"]["c_ff"] == \
+        pytest.approx(1.7)
 
 def test_crosscheck_a_gap_past_the_gate_share_still_fails_and_says_so(
         tmp_path, monkeypatch):

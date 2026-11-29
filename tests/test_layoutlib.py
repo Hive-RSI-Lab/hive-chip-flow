@@ -6,6 +6,7 @@ run_netgen_lvs, run_ngspice actually launching bin/eda) lives in
 tests/test_check_analog_drc.py etc., marked `slow`."""
 from __future__ import annotations
 
+import subprocess
 import sys
 from pathlib import Path
 
@@ -1160,6 +1161,187 @@ def test_move_mim_plate_caps_leaves_a_netlist_without_a_mim_alone():
         MIM_EXT, pex, {"cap_mim_2f0_m4m5_noshield": 7.602}) == (pex, {})
     assert not layoutlib._has_mim(MIM_TECH, pex)
     assert layoutlib._has_mim(MIM_TECH, MIM_PEX)
+
+
+# ---- coupling under a MIM plate onto its bottom plate
+
+SHADOW_TECH = """\
+planes
+  well,w
+  active,a
+  metal3,m3
+  metal4,m4
+  metal5,m5
+end
+types
+  -well nwell
+  active ndiff
+  metal3 metal3,m3
+  metal4 metal4,m4
+  metal4 mimcap,mim,capm
+  metal4 mimcapcontact,mimcapc,mimcc
+  metal5 metal5,m5
+end
+contact
+  mimcc mimcap metal5
+end
+extract
+ style ngspice variants (),(hrhc)
+ device csubcircuit cap_mim_2f0_m4m5_noshield *mimcap *m4 l=c_length w=c_width
+end
+"""
+SHADOW_PLATE = {"model": "cap_mim_2f0_m4m5_noshield", "x": 0, "y": 0,
+                "l": 40, "w": 20, "top": "t", "bottom": "b"}
+SHADOW_REF = ('cap "w" "t#" 300\ncap "w" "b" 50\ncap "t#" "b" 9\n'
+              'cap "x" "t#" 100\n')
+SHADOW_CUT = 'cap "w" "t#" 60\ncap "w" "b" 290\ncap "x" "t#" 100\n'
+SHADOW_PEX = """\
+.subckt top w t b x
+X0 t.t0 b cap_mim_2f0_m4m5_noshield c_width=10u c_length=20u
+C0 w t 0.2f
+C1 w.n1 t.t0 0.1f
+C2 w b 0.05f
+C3 x t 0.1f
+.ends
+"""
+
+
+def test_mim_plate_layers_reads_top_bottom_and_what_lies_below():
+    assert layoutlib.mim_plate_layers(SHADOW_TECH) == {
+        "cap_mim_2f0_m4m5_noshield": {
+            "top": ["mimcap", "mimcapcontact"], "bottom": "metal4",
+            "below": ["metal3", "ndiff", "nwell"]}}
+
+
+def test_mim_plate_layers_refuses_a_top_type_the_tech_lacks():
+    with pytest.raises(layoutlib.LayoutError, match="capq"):
+        layoutlib.mim_plate_layers(SHADOW_TECH.replace("*mimcap *m4",
+                                                       "*capq *m4"))
+
+
+def test_ext_mim_plates_reads_the_device_line():
+    ext = ('device csubckt cap_mim_2f0_m4m5_noshield 0 0 1 1 l=40 w=20 '
+           '"vss" "t#" 120 0 "b" 124 0\n'
+           'device csubckt other 5 5 6 6 l=1 w=1 "vss" "a" 4 0 "c" 4 0\n')
+    assert layoutlib.ext_mim_plates(ext, {"cap_mim_2f0_m4m5_noshield"}) == [
+        SHADOW_PLATE]
+
+
+def test_mim_shadow_deltas_takes_the_cut_from_the_reference():
+    # w loses 240 aF to t; the plate's own nets and an unshadowed x are left
+    got = layoutlib.mim_shadow_deltas(SHADOW_REF, SHADOW_CUT, [SHADOW_PLATE],
+                                      {0: ["w", "t#", "b", "x"]})
+    assert got == [{"net": "w", "top": "t", "bottom": "b", "ff": 0.24,
+                    "ref_ff": 0.3}]
+
+
+def test_mim_shadow_deltas_refuses_two_bottom_plates_for_one_pair():
+    other = dict(SHADOW_PLATE, x=100, bottom="b2")
+    with pytest.raises(layoutlib.LayoutError, match="bottom plates differ"):
+        layoutlib.mim_shadow_deltas(SHADOW_REF, SHADOW_CUT,
+                                    [SHADOW_PLATE, other], {0: ["w"], 1: ["w"]})
+
+
+def test_move_mim_shadow_caps_moves_the_share_onto_the_bottom_plate():
+    shadows = [{"net": "w", "top": "t", "bottom": "b", "ff": 0.24,
+                "ref_ff": 0.3}]
+    out, moved = layoutlib.move_mim_shadow_caps(SHADOW_PEX, shadows)
+    assert moved == {"w-t": {"bottom": "b", "ff": 0.24}}
+    lines = out.splitlines()
+    assert "C0 w t 0.04f" in lines and "C1 w.n1 t.t0 0.02f" in lines
+    assert "C2 w b 0.05f" in lines and "C3 x t 0.1f" in lines
+    assert lines[-2] == "Cmimshadow0 w b 0.24f" and lines[-1] == ".ends"
+    assert c_to(out, "w", "t") + c_to(out, "w", "b") == pytest.approx(
+        c_to(SHADOW_PEX, "w", "t") + c_to(SHADOW_PEX, "w", "b"))
+
+
+def test_move_mim_shadow_caps_refuses_a_pair_the_netlist_lacks():
+    shadows = [{"net": "w", "top": "t", "bottom": "b", "ff": 0.24,
+                "ref_ff": 0.6}]
+    with pytest.raises(layoutlib.LayoutError, match="cannot be moved"):
+        layoutlib.move_mim_shadow_caps(SHADOW_PEX, shadows)
+    shadows = [{"net": "w", "top": "t", "bottom": "q", "ff": 0.24,
+                "ref_ff": 0.3}]
+    with pytest.raises(layoutlib.LayoutError, match="no node"):
+        layoutlib.move_mim_shadow_caps(SHADOW_PEX, shadows)
+
+
+def _fake_shadow_magic(monkeypatch, plate_box, left=""):
+    """run_eda standing in for magic's two flat passes on SHADOW_*."""
+    calls = []
+
+    def fake(args, cwd=None, timeout=0, stdin_text=""):
+        calls.append(stdin_text)
+        if "_mimref" in stdin_text:
+            (Path(cwd) / "top_mimref.ext").write_text(
+                'device csubckt cap_mim_2f0_m4m5_noshield 0 0 1 1 l=40 w=20 '
+                '"vss" "t#" 120 0 "b" 124 0\n' + SHADOW_REF, encoding="utf-8")
+            out = ""
+        else:
+            (Path(cwd) / "top_mimcut.ext").write_text(SHADOW_CUT,
+                                                      encoding="utf-8")
+            out = (f"MIMPLATE 0 {plate_box}\nMIMBELOW 0 w t# x\n"
+                   f"MIMLEFT {left}\n")
+        return subprocess.CompletedProcess(args, 0, out, "")
+
+    monkeypatch.setattr(layoutlib, "run_eda", fake)
+    return calls
+
+
+def test_measure_mim_shadows_edits_each_plate_and_reads_the_cut(
+        tmp_path, monkeypatch):
+    calls = _fake_shadow_magic(monkeypatch, "0 0 20 40")
+    got = layoutlib.measure_mim_shadows(tmp_path, ["load top"], ["label w"],
+                                        SHADOW_TECH, 60)
+    assert got == [{"net": "w", "top": "t", "bottom": "b", "ff": 0.24,
+                    "ref_ff": 0.3}]
+    assert "flatten top_mimref" in calls[0] and "label w" in calls[0]
+    cut = calls[1].splitlines()
+    assert "box values -1 -1 21 41" in cut
+    assert "select area metal3,ndiff,nwell" in cut
+    assert "erase mimcap,mimcapcontact" in cut and "paint metal4" in cut
+
+
+def test_measure_mim_shadows_refuses_a_plate_that_is_not_its_rectangle(
+        tmp_path, monkeypatch):
+    _fake_shadow_magic(monkeypatch, "0 0 20 41")
+    with pytest.raises(layoutlib.LayoutError, match="not one 20 x 40"):
+        layoutlib.measure_mim_shadows(tmp_path, ["load top"], [],
+                                      SHADOW_TECH, 60)
+    _fake_shadow_magic(monkeypatch, "0 0 20 40", left="mimcap")
+    with pytest.raises(layoutlib.LayoutError, match="left MIM top-plate"):
+        layoutlib.measure_mim_shadows(tmp_path, ["load top"], [],
+                                      SHADOW_TECH, 60)
+
+
+@pytest.mark.slow
+def test_wire_under_a_mim_plate_couples_to_its_bottom_plate(tmp_path):
+    # a metal3 wire under a 10 x 20 um MIM's top plate: magic puts its
+    # coupling on the top plate's net; the netlist must have it on B's
+    import gdsfactory as gf
+    import devicelib
+
+    mim = devicelib.build("cap_mim_2f0_m4m5_noshield", (20.0, 10.0), "m")
+    t = layoutlib.layer_boxes(mim, (81, 0))[0]
+    b = max(layoutlib.layer_boxes(mim, (46, 0)),
+            key=lambda x: (x[2] - x[0]) * (x[3] - x[1]))
+    top = gf.Component()
+    top.add_ref(mim)
+    top.add_polygon([(-4, 9), (8, 9), (8, 10), (-4, 10)],
+                    layer=layoutlib.GF180_LAYER["metal3"])
+    gds = tmp_path / "shadow.gds"
+    layoutlib.finalize(top, "shadow", [
+        ("T", (t[0] + t[2]) / 2, (t[1] + t[3]) / 2, (81, 10)),
+        ("B", (b[0] + t[0]) / 2, (b[1] + b[3]) / 2, (46, 10)),
+        ("W", -3.5, 9.5, (42, 10))]).write_gds(str(gds))
+    out, log = layoutlib.run_magic_extract(tmp_path, gds, "shadow",
+                                           parasitics=True)
+    text = out.read_text(encoding="utf-8")
+    shadow = [ln.split() for ln in text.splitlines()
+              if ln.startswith("Cmimshadow")]
+    assert len(shadow) == 1 and "Coupling under a MIM plate" in log
+    assert [layoutlib._pex_net(n) for n in shadow[0][1:3]] == ["W", "B"]
+    assert c_to(text, "W", "B") > 2 * c_to(text, "W", "T") > 0
 
 
 # ---- parallel devices in a fixed order before netgen compares them

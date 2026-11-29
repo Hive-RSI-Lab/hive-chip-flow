@@ -24,6 +24,13 @@ report's `extractor_crosscheck` has every row, and kpex's netlist and log
   (`layoutlib.add_poly_body_residuals`) and kpex's nets lose the model's
   share (`model_c_subtracted` in the report); check those numbers before
   suspecting the ladder.
+- a net with a wire under a MIM plate: the bottom plate shields that wire
+  from the top plate, so magic moves its coupling onto the bottom plate's
+  net (`layoutlib.move_mim_shadow_caps`, the `Cmimshadow` lines) and the
+  cross-check leaves those lines out (`mim_shadow_excluded` in the
+  report), as kpex counts no C under its MIM marker. If the move refused,
+  the magic log says why (a plate whose outline is not the device's W x L,
+  or a net under it magic would not name).
 
 **Trap:** never raise `kpexlib.TOLERANCE`, drop kpex, or skip the net
 until you know which extractor is wrong. A gap past the spread of two

@@ -447,6 +447,29 @@ def subtract_model_c(pk: dict, bodies: list[dict]) -> dict:
     return {x: round(v, 5) for x, v in sorted(taken.items())}
 
 
+def drop_mim_shadow(magic_text: str) -> tuple[str, dict]:
+    """magic's netlist without the coupling under MIM plates that
+    layoutlib.move_mim_shadow_caps put on each bottom plate's net
+    (Cmimshadow<i> lines), and {net: {other: fF dropped}} for both nets of
+    each line. kpex counts no C under a MIM's plate at all (its MIM
+    marker), and the share of that coupling magic files on the top plate's
+    net has already been taken off it there, so the two are compared on
+    the C both count."""
+    dropped: dict[str, dict] = {}
+    kept = []
+    for line in magic_text.splitlines(keepends=True):
+        parts = line.split()
+        if len(parts) >= 4 and parts[0].lower().startswith("cmimshadow"):
+            ff = (netlistlib.spice_number(parts[3]) or 0.0) * 1e15
+            a, b = _net_of(parts[1]), _net_of(parts[2])
+            for x, y in ((a, b), (b, a)):
+                to = dropped.setdefault(x, {})
+                to[y] = round(to.get(y, 0.0) + ff, 5)
+            continue
+        kept.append(line)
+    return "".join(kept), dropped
+
+
 def subtract_gate_poly(pk: dict, excluded: dict, substrate: str) -> dict:
     """Take the gate-poly C that magic's tech leaves out (kpex_runner's
     gate_poly_excluded.json, read by kpexlib.gate_poly_excluded) off kpex's
@@ -479,7 +502,9 @@ def extractor_crosscheck(ws: Path, gds_path: Path, topcell: str,
     net's total C and the coupling of each pair of probed nets. Returns the
     `pex_extractors_disagree` findings and the report's
     `extractor_crosscheck`. kpex failing is a refusal. `ext_path` is
-    magic's .ext of the same extraction (its substrate and well nets)."""
+    magic's .ext of the same extraction (its substrate and well nets).
+    The coupling under MIM plates magic's netlist moved onto bottom plates
+    is left out of magic's side (drop_mim_shadow): kpex counts none."""
     ext_text = Path(ext_path).read_text(encoding="utf-8", errors="replace")
     kdir = ws / "log" / "pex_sim" / "kpex"
     try:
@@ -510,7 +535,8 @@ def extractor_crosscheck(ws: Path, gds_path: Path, topcell: str,
                            "well's net")
     probed = probed_dut_nets(bench_text, topcell, ref_pins)
     want = labelled | probed
-    pm = net_parasitics(magic_text, want & magic_names)
+    shadow_text, shadowed = drop_mim_shadow(magic_text)
+    pm = net_parasitics(shadow_text, want & magic_names)
     pk = net_parasitics(kpex_text, want & kpex_names)
     tech_c, model_c = layoutlib.poly_body_caps(None)
     _, bodies = layoutlib.add_poly_body_residuals(magic_text, tech_c, model_c)
@@ -528,12 +554,16 @@ def extractor_crosscheck(ws: Path, gds_path: Path, topcell: str,
     result["gate_poly_excluded"] = {
         "release": excluded.get("release"), "rule": excluded.get("rule"),
         "per_net": gate_taken}
+    result["mim_shadow_excluded"] = shadowed
     for row in result["nets"]:
         row["kpex_gate_poly_excluded_ff"] = round(
             sum(gate_taken.get(row["net"], {}).values()), 5)
+        row["magic_mim_shadow_excluded_ff"] = round(
+            sum(shadowed.get(row["net"], {}).values()), 5)
     for row in result["couplings"]:
         a, b = row["nets"]
         row["kpex_gate_poly_excluded_ff"] = gate_taken.get(a, {}).get(b, 0.0)
+        row["magic_mim_shadow_excluded_ff"] = shadowed.get(a, {}).get(b, 0.0)
     tol = result["tolerance"]
     findings = []
     for row in result.pop("disagree"):
