@@ -1216,3 +1216,61 @@ def test_a_changed_input_discards_kept_results(tmp_path, monkeypatch, change):
     _, reused = check_bench_strength.score_all(state, ["a", "c"], 1, path)
     assert reused == 0 and sorted(runs) == ["a", "c"]
 
+
+
+# --- #501: an engine error is not a kill ----------------------------------
+
+def make_engine_ws(tmp_path: Path, monkeypatch, outcomes: dict) -> Path:
+    """outcomes: {mutant id: its run_mutant result}; every other mutant is
+    killed by an ordinary bound miss."""
+    ws = make_ruled_ws(tmp_path, monkeypatch, {}, None)
+
+    def fake_run_mutant(eda_bin, ws_, mutant, *args, **kw):
+        mid = mutant["id"]
+        if mid == "baseline":
+            return {"violations": [], "measures": dict(BASE), "deck": "d"}
+        if mid in outcomes:
+            return outcomes[mid]
+        return {"violations": [{"kind": "sim_bound_fail", "severity": "error",
+                                "refs": ["tt", "gain"]}],
+                "measures": {"gain": 99.0, "iout_ratio": 2.0}}
+
+    monkeypatch.setattr(check_bench_strength, "run_mutant", fake_run_mutant)
+    return ws
+
+
+def engine_violations(extra=()):
+    return ([{"kind": "sim_engine_error_timestep_too_small",
+              "severity": "error", "refs": ["tt"]}]
+            + [{"kind": "sim_measure_missing", "severity": "error",
+                "refs": [m, "tt"]} for m in BASE] + list(extra))
+
+
+def test_an_engine_error_alone_is_a_survivor_not_a_kill(tmp_path, monkeypatch, capsys):
+    ws = make_engine_ws(tmp_path, monkeypatch, {
+        "xmref_type_flipped": {"violations": engine_violations(),
+                               "measures": {}}})
+    code, out = run_gate(ws, capsys)
+    assert code == 1, out
+    fact = out["mutants"]["xmref_type_flipped"]
+    assert fact["killed"] is False and fact["killed_by_engine_error"] is True
+    assert fact["engine_errors"] == {
+        "mirror_tb.cir": ["sim_engine_error_timestep_too_small"]}
+    assert out["killed_by_engine_error"] == 1 and out["survived"] == 1
+    errs = errors(out)
+    assert len(errs) == 1 and errs[0]["kind"] == "survivor_type_flipped"
+    assert "xmref_type_flipped" in errs[0]["msg"]
+    assert "sim_engine_error_timestep_too_small" in errs[0]["msg"]
+
+
+def test_an_engine_error_with_a_printed_bound_miss_still_kills(tmp_path, monkeypatch, capsys):
+    miss = {"kind": "sim_bound_fail", "severity": "error",
+            "refs": ["tt", "gain"]}
+    ws = make_engine_ws(tmp_path, monkeypatch, {
+        "xmref_type_flipped": {"violations": engine_violations([miss]),
+                               "measures": {"gain": 99.0}}})
+    code, out = run_gate(ws, capsys)
+    fact = out["mutants"]["xmref_type_flipped"]
+    assert fact["killed"] is True and "killed_by_engine_error" not in fact
+    assert out["killed_by_engine_error"] == 0 and out["survived"] == 0
+    assert code == 0 and not errors(out), out

@@ -112,6 +112,17 @@ def test_parse_measures_ignores_the_waveform_table():
     assert "index" not in got and "time" not in got
 
 
+def test_parse_measures_skips_an_echo_with_no_value():
+    # an stb bench echoes "pm_deg = " when its .meas failed; the echoes
+    # after it are still results and must not be lost.
+    out = ("  Measurements for AC Analysis\n\n"
+           "pm_deg = \n"
+           "a0_db = -168.6\n"
+           "vos = -1.65\n")
+    assert simlib.parse_measures(out) == {
+        "a0_db": pytest.approx(-168.6), "vos": pytest.approx(-1.65)}
+
+
 def test_parse_measures_empty_when_no_header():
     assert simlib.parse_measures(CLEAN_STDOUT) == {}
 

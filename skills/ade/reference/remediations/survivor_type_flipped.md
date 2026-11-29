@@ -13,3 +13,8 @@ no sigma is known).
 **Trap:** don't add a measure that only exists to catch this mutant. Make
 the bench measure what the spec promises, and the mutant fails on its own.
 A bench may not score a measure the spec doesn't declare.
+
+**Engine error:** when the fact says `killed_by_engine_error`, ngspice
+failed on the mutant (its `engine_errors`) and printed nothing, so no
+bound saw the fault. That is not a kill: make a bound fail on a measure
+that still prints, or rule the mutant in `spec/mutant_rulings.yaml`.

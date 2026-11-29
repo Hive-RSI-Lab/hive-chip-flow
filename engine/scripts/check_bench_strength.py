@@ -14,9 +14,15 @@ margin - that is sim_pvt's job). A bound counts at tt when its `corners`
 list names that corner by any of its names (corners.names_of: `tt`, or
 `tt_27c` as a spec grid and so sim_pvt call it). A mutant is KILLED when that run produces
 at least one violation the baseline does not (a bound miss, a missing
-measure, or a real ngspice engine error - anything
-sim_run.run_bench_at_corner would report), or when it moves a tt measure
-past that measure's declared `sensitivity`; pass criteria (gates.yaml):
+measure - anything sim_run.run_bench_at_corner would report), or when it
+moves a tt measure past that measure's declared `sensitivity`. A run with
+an ngspice engine error (sim_engine_error_*) the baseline lacks kills only
+by a bound miss on a measure that printed, or by a sensitivity move: its
+engine errors and missing measures do not count, since a deck ngspice gave
+up on prints nothing at all. A mutant no bench kills that way but whose
+runs hit engine errors is a survivor marked `killed_by_engine_error`, with
+its error kinds per bench (the `killed_by_engine_error` fact counts them);
+a mutant_rulings.yaml entry can still accept it; pass criteria (gates.yaml):
 "Every mutant pushes a measure out of bounds" - i.e. every mutant must be
 killed, bar the per-mutant rulings below. A SURVIVOR (a mutant no bench
 catches) is the fault this gate exists to name: "bounds wide enough to
@@ -276,6 +282,12 @@ def run_pool(tasks: list, fn, jobs: int | None, *, cores=box_cores,
     return results
 
 
+ENGINE_ERROR = "sim_engine_error_"
+# Bumped when score_mutant's kill rule changes, so results kept under the old
+# rule (scored_digest) are scored again - 2: an engine error is not a kill.
+SCORE_RULES = 2
+
+
 def score_mutant(plan: list[tuple[str, dict]], ctx: dict, run_args: dict,
                  bench_names: list[str]) -> dict:
     """Run one mutant through its benches in `plan` order (cheapest
@@ -297,9 +309,22 @@ def score_mutant(plan: list[tuple[str, dict]], ctx: dict, run_args: dict,
             run_args["nominal_vdd"], run_args["out_dir"],
             run_args["timeout"], run_args["sizing"])
         entry["benches_tested"].append(name)
-        entry["measures"][name] = outcome.get("measures") or {}
-        if any(violation_key(v) not in c["base_keys"]
-               for v in outcome["violations"]):
+        measures = outcome.get("measures") or {}
+        entry["measures"][name] = measures
+        new = [v for v in outcome["violations"]
+               if violation_key(v) not in c["base_keys"]]
+        engine = sorted({str(v.get("kind")) for v in new
+                         if str(v.get("kind", "")).startswith(ENGINE_ERROR)})
+        if engine:
+            # "Its engine errors and sim_measure_missing findings do not
+            # count": a deck ngspice gave up on prints nothing, so every
+            # bound goes missing - that is the solver failing, not the
+            # bench noticing the fault. Only a bound miss on a measure that
+            # did print (or a sensitivity move below) still kills.
+            errors = entry.setdefault("engine_errors", {})
+            errors[name] = engine
+            new = [v for v in new if printed_bound_fail(v, measures)]
+        if new:
             entry["killed"], entry["killed_by"] = True, name
             break
         hit = sensitivity_kill(c["baseline"], outcome.get("measures") or {},
@@ -310,7 +335,30 @@ def score_mutant(plan: list[tuple[str, dict]], ctx: dict, run_args: dict,
             break
     entry["measures"] = {b: entry["measures"][b] for b in bench_names
                          if b in entry["measures"]}
+    if not entry["killed"] and entry.get("engine_errors"):
+        entry["killed_by_engine_error"] = True
     return entry
+
+
+def printed_bound_fail(v: dict, measures: dict) -> bool:
+    """A sim_bound_fail on a measure the run did print - the one finding
+    that still kills on a run with an engine error."""
+    # refs are [measure, corner] in either order (a condition sorts them)
+    printed = {str(k).lower() for k in measures}
+    return (v.get("kind") == "sim_bound_fail"
+            and any(str(r).lower() in printed for r in v.get("refs") or ()))
+
+
+def engine_note(m: dict) -> str:
+    """The survivor message's tail for a mutant only an engine error
+    'caught': a solver failure is not the bench seeing the fault."""
+    if not m.get("killed_by_engine_error"):
+        return ""
+    kinds = sorted({k for ks in m["engine_errors"].values() for k in ks})
+    return (" (its only catch was an ngspice engine error: "
+            + ", ".join(kinds) + " - an engine error does not count as a "
+            "kill; make a bench bound see the fault on a measure that "
+            "prints, or rule it in mutant_rulings.yaml)")
 
 
 def violation_key(v: dict) -> tuple:
@@ -746,9 +794,11 @@ def scored_digest(state: dict) -> str:
     """What a mutant's simulated result depends on. Rulings are not in it: they
     are read after the sims, so editing one re-simulates nothing. Each bench's
     baseline measures are in it, so a change in the models or the simulator
-    that moves a baseline discards the results too."""
+    that moves a baseline discards the results too, and so does a change in
+    the kill rule itself (SCORE_RULES)."""
     args = state["run_args"]
-    doc = {"netlist": state["netlist_text"], "sizing": args["sizing"],
+    doc = {"rules": SCORE_RULES,
+           "netlist": state["netlist_text"], "sizing": args["sizing"],
            "corner": args["corner"], "vdd": args["nominal_vdd"],
            "timeout": args["timeout"],
            "benches": {n: {"text": c["text"], "bounds": c["bounds"],
@@ -926,7 +976,7 @@ def run(argv=None):
                 f"survivor_{m['kind']}", [m["ref"]],
                 f"mutant {m['id']} ({m['describe']}) survived every bench's "
                 "bounds - the bench cannot tell this design apart from a "
-                "faulty one", "netlistlib"))
+                "faulty one" + engine_note(m), "netlistlib"))
 
     for u in unmutated:
         if u["declared"]:
@@ -957,6 +1007,9 @@ def run(argv=None):
             f["killed_by"] = m["killed_by"]
         if "sensitivity_kill" in m:
             f["sensitivity_kill"] = m["sensitivity_kill"]
+        if m.get("killed_by_engine_error"):
+            f["killed_by_engine_error"] = True
+            f["engine_errors"] = m["engine_errors"]
         return f
 
     payload = checklib.report(
@@ -968,6 +1021,8 @@ def run(argv=None):
         devices_mutated=devices_total - len(unmutated),
         unmutated=[{k: u[k] for k in ("device", "kind", "reason")}
                    for u in unmutated],
+        killed_by_engine_error=sum(1 for m in by_id.values()
+                                   if m.get("killed_by_engine_error")),
         killed_by_sensitivity=sum(1 for m in by_id.values()
                                   if "sensitivity_kill" in m),
         killed_by_sensitivity_kind={

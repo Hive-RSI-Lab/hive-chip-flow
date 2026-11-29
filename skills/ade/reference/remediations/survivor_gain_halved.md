@@ -15,3 +15,8 @@ mutant `equivalent` in `spec/mutant_rulings.yaml`.
 **Trap:** removing the source from `devices` makes the gate warn
 `device_undeclared` instead, which hides the weakness rather than fixing
 it.
+
+**Engine error:** when the fact says `killed_by_engine_error`, ngspice
+failed on the mutant (its `engine_errors`) and printed nothing, so no
+bound saw the fault. That is not a kill: make a bound fail on a measure
+that still prints, or rule the mutant in `spec/mutant_rulings.yaml`.
