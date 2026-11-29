@@ -64,6 +64,10 @@ from checklib import CheckError, load_json, violation
 _MEASURE_HEADER = re.compile(r"^\s*Measurements for\b", re.IGNORECASE)
 _MEASURE_LINE = re.compile(
     r"^\s*([A-Za-z_][\w.]*)\s*=\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)")
+# "pm_deg = " - a bench that echoes a measure whose .meas failed prints the
+# name with no value. It is not a result (the measure stays missing), but
+# it must not close the block: the echoes after it are still results.
+_EMPTY_LINE = re.compile(r"^\s*[A-Za-z_][\w.]*\s*=\s*$")
 # ".measure tran never_happens find v(d) when v(d)=99 failed!" (stderr) -
 # confirmed verbatim against this box's real ngspice output.
 _FAILED_LINE = re.compile(
@@ -85,7 +89,7 @@ def parse_measures(stdout_text: str) -> dict[str, float]:
         if m:
             measures[m.group(1).lower()] = float(m.group(2))
             continue
-        if line.strip():
+        if line.strip() and not _EMPTY_LINE.match(line):
             in_block = False
     return measures
 

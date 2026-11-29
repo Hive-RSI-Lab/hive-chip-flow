@@ -1232,7 +1232,7 @@ def make_engine_ws(tmp_path: Path, monkeypatch, outcomes: dict) -> Path:
         if mid in outcomes:
             return outcomes[mid]
         return {"violations": [{"kind": "sim_bound_fail", "severity": "error",
-                                "refs": ["gain", "tt"]}],
+                                "refs": ["tt", "gain"]}],
                 "measures": {"gain": 99.0, "iout_ratio": 2.0}}
 
     monkeypatch.setattr(check_bench_strength, "run_mutant", fake_run_mutant)
@@ -1265,7 +1265,7 @@ def test_an_engine_error_alone_is_a_survivor_not_a_kill(tmp_path, monkeypatch, c
 
 def test_an_engine_error_with_a_printed_bound_miss_still_kills(tmp_path, monkeypatch, capsys):
     miss = {"kind": "sim_bound_fail", "severity": "error",
-            "refs": ["gain", "tt"]}
+            "refs": ["tt", "gain"]}
     ws = make_engine_ws(tmp_path, monkeypatch, {
         "xmref_type_flipped": {"violations": engine_violations([miss]),
                                "measures": {"gain": 99.0}}})

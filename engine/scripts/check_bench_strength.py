@@ -343,9 +343,10 @@ def score_mutant(plan: list[tuple[str, dict]], ctx: dict, run_args: dict,
 def printed_bound_fail(v: dict, measures: dict) -> bool:
     """A sim_bound_fail on a measure the run did print - the one finding
     that still kills on a run with an engine error."""
-    refs = v.get("refs") or ()
-    return (v.get("kind") == "sim_bound_fail" and bool(refs)
-            and str(refs[0]).lower() in {str(k).lower() for k in measures})
+    # refs are [measure, corner] in either order (a condition sorts them)
+    printed = {str(k).lower() for k in measures}
+    return (v.get("kind") == "sim_bound_fail"
+            and any(str(r).lower() in printed for r in v.get("refs") or ()))
 
 
 def engine_note(m: dict) -> str:
