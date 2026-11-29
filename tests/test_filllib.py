@@ -76,6 +76,56 @@ def test_float_fill_is_the_exact_divider_of_a_star():
         assert caps[(x, y)] == pytest.approx(cx_cy / 6 * 1e-15, rel=1e-5)
 
 
+def test_float_fill_is_the_dense_kron_reduction_of_a_random_group():
+    # 3 real nets and 12 islands, all in one group: the sparse factoring
+    # gives the Schur complement the dense formula does
+    import numpy as np
+    rng = np.random.default_rng(7)
+    real, fill = ["a", "b", "c"], [f"f{i}" for i in range(12)]
+    names = real + fill
+    lines, lap = [], np.zeros((15, 15))
+    for k in range(11):                       # a chain keeps it one group
+        lines.append((fill[k], fill[k + 1], rng.uniform(1, 5)))
+    for _ in range(25):
+        i, j = rng.choice(15, 2, replace=False)
+        if i >= 3 or j >= 3:                  # every cap touches fill
+            lines.append((names[i], names[j], rng.uniform(1, 5)))
+    for a, b, v in lines:
+        i, j = names.index(a), names.index(b)
+        lap[i, i] += v
+        lap[j, j] += v
+        lap[i, j] -= v
+        lap[j, i] -= v
+    schur = lap[:3, :3] - lap[:3, 3:] @ np.linalg.solve(lap[3:, 3:], lap[3:, :3])
+    text = (".subckt s a b c\nm1 a b c c n\n"
+            + "".join(f"C{k} {a} {b} {v:.9g}f\n" for k, (a, b, v) in enumerate(lines))
+            + ".ends\n")
+    caps = _caps(filllib.float_fill(text, "s", set(fill)), "s")
+    for x, y in (("a", "b"), ("a", "c"), ("b", "c")):
+        assert caps.get((x, y), 0.0) == pytest.approx(-schur[real.index(x), real.index(y)] * 1e-15, rel=1e-5)
+
+
+def test_float_fill_keeps_a_long_island_chain_small():
+    # a -1f- f0 -1f- f1 ... f3999 -1f- b: 4001 caps in series. A dense
+    # Laplacian of the group is 128 MB and its solve copy as much again;
+    # a filled OTA tile joins 20 000 islands, which took pex_sim past its
+    # memory. Held sparse, the numpy arrays stay a few MB.
+    import tracemalloc
+    n = 4000
+    chain = ["a"] + [f"f{i}" for i in range(n)] + ["b"]
+    text = (".subckt s a b\nm1 a b a a n\n"
+            + "".join(f"C{k} {chain[k]} {chain[k + 1]} 1f\n" for k in range(n + 1))
+            + ".ends\n")
+    tracemalloc.start()
+    try:
+        out = filllib.float_fill(text, "s", set(chain[1:-1]))
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert _caps(out, "s") == {("a", "b"): pytest.approx(1e-15 / (n + 1), rel=1e-6)}
+    assert peak < 50e6
+
+
 def test_float_fill_refuses_a_cap_value_it_cannot_read():
     text = ".subckt s a\nm1 a a a a n\nC1 a f {cc}\n.ends\n"
     with pytest.raises(layoutlib.LayoutError, match="not a number"):

@@ -265,8 +265,15 @@ def float_fill(pex_text: str, subckt: str, nets: set[str]) -> str:
     took its AC sweep from a second to past ten minutes. A capacitor
     with a fill net on it is replaced by the reduced C between the
     real nets the fill couples (Cfill<i>); an island group that reaches
-    no real net couples nothing and drops out."""
+    no real net couples nothing and drops out.
+
+    The graph is held sparse and the fill block factored once (splu): a
+    filled OTA tile can join 20 000 islands into one group, whose dense
+    Laplacian alone is 3.4 GB, and its copy for the solve took pex_sim
+    past the memory the job had."""
     import numpy as np
+    import scipy.sparse as sp
+    import scipy.sparse.linalg as sla
 
     start, end = _in_subckt(pex_text, subckt)
     keep_lines: list[str] = []
@@ -313,18 +320,23 @@ def float_fill(pex_text: str, subckt: str, nets: set[str]) -> str:
                         real.append(n)
         if not real:
             continue
-        lap = np.zeros((len(names), len(names)))
+        rows: list[int] = []
+        cols: list[int] = []
+        vals: list[float] = []
         for a, b, v in group:
             i, j = names[a.lower()], names[b.lower()]
-            lap[i, i] += v
-            lap[j, j] += v
-            lap[i, j] -= v
-            lap[j, i] -= v
+            rows += [i, j, i, j]
+            cols += [i, j, j, i]
+            vals += [v, v, -v, -v]
+        # coo -> csr sums the repeated entries, as += did
+        lap = sp.coo_matrix((vals, (rows, cols)),
+                            shape=(len(names), len(names))).tocsr()
         r_ix = [names[n.lower()] for n in real]
         f_ix = [i for n, i in names.items() if n not in {r.lower() for r in real}]
-        l_rf = lap[np.ix_(r_ix, f_ix)]
-        schur = (lap[np.ix_(r_ix, r_ix)]
-                 - l_rf @ np.linalg.solve(lap[np.ix_(f_ix, f_ix)], l_rf.T))
+        l_rf = lap[r_ix][:, f_ix]
+        l_ff = lap[f_ix][:, f_ix].tocsc()
+        x = sla.splu(l_ff).solve(l_rf.T.toarray())
+        schur = lap[r_ix][:, r_ix].toarray() - l_rf @ x
         for x in range(len(real)):
             for y in range(x + 1, len(real)):
                 c = -schur[x, y]
