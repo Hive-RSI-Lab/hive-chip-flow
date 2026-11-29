@@ -28,6 +28,14 @@ the plate metal5 is the plate's strap, and counting its area over the metal4
 bottom plate as wiring counted the MIM's own capacitance a second time
 (the device already carries it), as magic does not.
 
+The deck splits via2-via5 at fusetop into a plate via (`via2_cap`, ...)
+and the rest, and connects only the rest below the top via. On this stack
+the MIM is metal4-metal5, so a via2 or via3 under fusetop is wiring: a
+poly resistor under the plate reaches its net through one, and kpex left
+the resistor's head and half-body on a floating stub, its C off the net
+(4.2 fF of 21.5 on a PLL's bias_ref). Both are joined to their metals; via4
+under fusetop stays the plate's own.
+
 Every edit is anchored on a line of the installed kpex; a line that is gone
 (a new kpex release) exits 3 with the anchor named, so the gate refuses
 rather than running an unpatched kpex.
@@ -199,6 +207,48 @@ def patched_tech(tech: dict) -> dict:
         c["sideoverlaps"].append({"in_layer_name": a, "out_layer_name": b,
                                   "capacitance": NONE})
     return t
+
+
+# kpex 0.4's GF180 deck edits (module docstring), each anchored on a line
+# of the installed deck: the gate poly split, metal5 off the MIM top plate,
+# and via2/via3 under fusetop joined to their metals
+DECK_EDITS = (
+    ("rule_decks/general_derivations.lvs",
+     "poly2_con       = poly2.not(res_mk).not(plfuse)\n",
+     "poly2_con       = poly2.not(res_mk).not(plfuse)\n"
+     "poly2_wire      = poly2_con.not(tgate)\n"
+     "poly2_gate      = poly2_con.and(tgate)\n"),
+    ("rule_decks/general_connections.lvs",
+     "connect(poly2_con, contact)\n",
+     "connect(poly2_con, contact)\nconnect(poly2_con, poly2_wire)\n"
+     "connect(poly2_con, poly2_gate)\n"),
+    ("gf180mcu.lvs", " poly2_con pgate_lv_base",
+     " poly2_con poly2_wire poly2_gate pgate_lv_base"),
+    ("rule_decks/general_derivations.lvs",
+     "  metal5_con = metal5.not(metal5_res)\n",
+     "  metal5_con = metal5.not(metal5_res)\n"
+     "  metal5_ncap = metal5_con.not(fusetop)\n"),
+    ("rule_decks/general_connections.lvs",
+     "  connect(via4_n_cap, metal5_con)\n",
+     "  connect(via4_n_cap, metal5_con)\n"
+     "  connect(metal5_con, metal5_ncap)\n"),
+    ("gf180mcu.lvs", " metal5_con via4_n_cap",
+     " metal5_con metal5_ncap via4_n_cap"),
+    # the MIM sits between metal4 and metal5 (via4 over fusetop is its top
+    # plate's via), so a via2 or via3 under fusetop is plain wiring below
+    # it; the deck connects neither, which cut a resistor's head under the
+    # plate off its net and left its C on a floating stub
+    ("rule_decks/general_connections.lvs",
+     "  connect(via2_n_cap, metal3_con)\n",
+     "  connect(via2_n_cap, metal3_con)\n"
+     "  connect(metal2_con, via2_cap)\n"
+     "  connect(via2_cap, metal3_con)\n"),
+    ("rule_decks/general_connections.lvs",
+     "  connect(via3_n_cap, metal4_con)\n",
+     "  connect(via3_n_cap, metal4_con)\n"
+     "  connect(metal3_con, via3_cap)\n"
+     "  connect(via3_cap, metal4_con)\n"),
+)
 
 
 EXCLUDED = "gate_poly_excluded.json"
@@ -390,27 +440,8 @@ def main() -> int:
         return rc
     shutil.rmtree(work, ignore_errors=True)
     shutil.copytree(os.path.dirname(cfg.pex_lvs_script_path), work)
-    patch(work, "rule_decks/general_derivations.lvs",
-          "poly2_con       = poly2.not(res_mk).not(plfuse)\n",
-          "poly2_con       = poly2.not(res_mk).not(plfuse)\n"
-          "poly2_wire      = poly2_con.not(tgate)\n"
-          "poly2_gate      = poly2_con.and(tgate)\n")
-    patch(work, "rule_decks/general_connections.lvs",
-          "connect(poly2_con, contact)\n",
-          "connect(poly2_con, contact)\nconnect(poly2_con, poly2_wire)\n"
-          "connect(poly2_con, poly2_gate)\n")
-    patch(work, "gf180mcu.lvs", " poly2_con pgate_lv_base",
-          " poly2_con poly2_wire poly2_gate pgate_lv_base")
-    patch(work, "rule_decks/general_derivations.lvs",
-          "  metal5_con = metal5.not(metal5_res)\n",
-          "  metal5_con = metal5.not(metal5_res)\n"
-          "  metal5_ncap = metal5_con.not(fusetop)\n")
-    patch(work, "rule_decks/general_connections.lvs",
-          "  connect(via4_n_cap, metal5_con)\n",
-          "  connect(via4_n_cap, metal5_con)\n"
-          "  connect(metal5_con, metal5_ncap)\n")
-    patch(work, "gf180mcu.lvs", " metal5_con via4_n_cap",
-          " metal5_con metal5_ncap via4_n_cap")
+    for rel, old, new in DECK_EDITS:
+        patch(work, rel, old, new)
     tech = patched_tech(tech)
     tech_path = os.path.join(work, "tech.pb.json")
     with open(tech_path, "w", encoding="utf-8") as f:

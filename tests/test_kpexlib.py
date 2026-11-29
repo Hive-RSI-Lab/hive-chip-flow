@@ -300,6 +300,48 @@ def test_kpex_runner_patch_refuses_an_anchor_not_there_once(tmp_path, text):
     assert (tmp_path / "d.lvs").read_text() == text
 
 
+def _deck_with_anchors(tmp_path):
+    import kpex_runner
+    files = {}
+    for rel, old, _ in kpex_runner.DECK_EDITS:
+        files.setdefault(rel, []).append(old)
+    for rel, olds in files.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text("x\n" + "y\n".join(olds) + "z\n")
+    return tmp_path
+
+
+def test_kpex_runner_joins_via2_and_via3_under_fusetop(tmp_path):
+    """a resistor head under the metal4-metal5 MIM reaches its net through
+    a via2 or via3 under fusetop: those are wiring, not the plate's via"""
+    import kpex_runner
+    work = _deck_with_anchors(tmp_path)
+    for rel, old, new in kpex_runner.DECK_EDITS:
+        kpex_runner.patch(str(work), rel, old, new)
+    con = (work / "rule_decks/general_connections.lvs").read_text()
+    for a, b in (("metal2_con", "via2_cap"), ("via2_cap", "metal3_con"),
+                 ("metal3_con", "via3_cap"), ("via3_cap", "metal4_con")):
+        assert f"connect({a}, {b})" in con
+    # via4 over fusetop is the top plate's via: never joined to metal4
+    assert "via4_cap" not in con
+
+
+def test_kpex_runner_deck_edits_anchor_once_on_the_installed_deck(tmp_path):
+    import kpex_runner
+    try:
+        from klayout_pex.pdk_config import PDK
+    except ImportError:
+        pytest.skip("klayout_pex is not installed here")
+    cfg = PDK.GF180MCUD.config
+    lvs = Path(cfg.pex_lvs_script_path)
+    if "poly2_con pgate_lv_base" not in lvs.read_text():
+        pytest.skip("the installed kpex is not 0.4")
+    import shutil
+    shutil.copytree(lvs.parent, tmp_path / "deck")
+    for rel, old, new in kpex_runner.DECK_EDITS:
+        kpex_runner.patch(str(tmp_path / "deck"), rel, old, new)
+
+
 def test_kpex_runner_leaves_mim_c_to_the_device_on_0_6():
     import kpex_runner
     args = ["--pdk", "gf180mcuD", "--2.5D"]
