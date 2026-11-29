@@ -1576,24 +1576,33 @@ def test_crosscheck_takes_off_the_gate_poly_share_and_reports_it(
     assert rows["a"]["kpex_gate_poly_excluded_ff"] == pytest.approx(0.15)
 
 
-def test_crosscheck_leaves_out_the_coupling_moved_under_a_mim_plate(
+def test_crosscheck_counts_the_coupling_moved_under_a_mim_plate(
         tmp_path, monkeypatch):
-    # kpex counts no C under a MIM plate: magic's Cmimshadow line is not
-    # compared, and is reported on both its nets
+    # kpex counts the C under a MIM plate (its deck joins via2/via3 there),
+    # so magic's Cmimshadow line stays in the compare and is reported on
+    # both its nets
     magic = XC_MAGIC.replace(".ends", "Cmimshadow0 a.n1 b 0.5f\n.ends")
-    kpex = "Cext_1 a b 0.21f\nCext_2 VSUBS a 1.05f\nCext_3 VSUBS b 1.0f\n"
+    kpex = "Cext_1 a b 0.71f\nCext_2 VSUBS a 1.05f\nCext_3 VSUBS b 1.0f\n"
     found, report = _xc_run(tmp_path, monkeypatch, kpex, magic=magic)
     assert found == []
-    assert report["mim_shadow_excluded"] == {"a": {"b": 0.5},
-                                             "b": {"a": 0.5}}
+    assert report["mim_shadow"] == {"a": {"b": 0.5}, "b": {"a": 0.5}}
     rows = {r["net"]: r for r in report["nets"]}
-    assert rows["a"]["magic_mim_shadow_excluded_ff"] == pytest.approx(0.5)
+    assert rows["a"]["magic_mim_shadow_ff"] == pytest.approx(0.5)
+    assert rows["a"]["magic_ff"] == pytest.approx(1.7)
     (pair,) = report["couplings"]
-    assert pair["magic_ff"] == pytest.approx(0.2)
-    assert pair["magic_mim_shadow_excluded_ff"] == pytest.approx(0.5)
-    # the same line kept would read 1.7 fF on a against kpex's 1.26
-    assert check_pex_sim.net_parasitics(magic, {"a"})["a"]["c_ff"] == \
-        pytest.approx(1.7)
+    assert pair["magic_ff"] == pytest.approx(0.7)
+    assert pair["magic_mim_shadow_ff"] == pytest.approx(0.5)
+
+
+def test_crosscheck_a_kpex_without_the_mim_shadow_is_a_finding(
+        tmp_path, monkeypatch):
+    # kpex's old deck left via2/via3 under the plate open and counted none
+    # of it: 1.7 fF on a against 1.26 is past tolerance, not hidden
+    magic = XC_MAGIC.replace(".ends", "Cmimshadow0 a.n1 b 0.5f\n.ends")
+    kpex = "Cext_1 a b 0.21f\nCext_2 VSUBS a 1.05f\nCext_3 VSUBS b 1.0f\n"
+    found, _ = _xc_run(tmp_path, monkeypatch, kpex, magic=magic)
+    assert "a" in [r for v in found for r in v["refs"]]
+
 
 def test_crosscheck_a_gap_past_the_gate_share_still_fails_and_says_so(
         tmp_path, monkeypatch):
