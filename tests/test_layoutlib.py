@@ -1266,6 +1266,16 @@ def test_move_mim_shadow_caps_refuses_a_pair_the_netlist_lacks():
         layoutlib.move_mim_shadow_caps(SHADOW_PEX, shadows)
 
 
+def test_move_mim_shadow_caps_leaves_a_pair_with_no_net_coupling():
+    # magic's .ext can give a pair a small negative C (its fringe
+    # correction past the overlap): nothing to move, not a refusal
+    shadows = [{"net": "w", "top": "t", "bottom": "b", "ff": 0.05,
+                "ref_ff": -0.04}]
+    out, moved = layoutlib.move_mim_shadow_caps(SHADOW_PEX, shadows)
+    assert out == SHADOW_PEX
+    assert moved == {"w-t": {"bottom": "b", "ff": 0.0}}
+
+
 def _fake_shadow_magic(monkeypatch, plate_box, left=""):
     """run_eda standing in for magic's two flat passes on SHADOW_*."""
     calls = []

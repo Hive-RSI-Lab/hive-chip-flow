@@ -1926,7 +1926,9 @@ def move_mim_shadow_caps(pex_text: str, shadows: list[dict],
     coupling (ff / ref_ff) and that much goes onto the bottom plate as one
     line, Cmimshadow<i>. A pair whose netlist C is under (1 - tolerance)
     of the flat .ext's is one this cannot place (a net named otherwise in
-    the netlist), so it is a refusal."""
+    the netlist), so it is a refusal. A pair the .ext gives no positive
+    coupling at all (magic's fringe correction outweighs the overlap under
+    the plate) has none to move: it is left as is, with 0 fF moved."""
     import netlistlib
 
     if not shadows:
@@ -1937,6 +1939,10 @@ def move_mim_shadow_caps(pex_text: str, shadows: list[dict],
              if line[:1].lower() in "cxrmdq"]
     moved, extra = {}, []
     for s in shadows:
+        if s["ref_ff"] <= 0:
+            moved[f"{s['net']}-{s['top']}"] = {"bottom": s["bottom"],
+                                               "ff": 0.0}
+            continue
         found = []
         for i, line in enumerate(lines):
             parts = line.split()
