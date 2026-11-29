@@ -1603,10 +1603,12 @@ def mim_plate_areacaps(tech_text: str, style: str,
 
 
 def move_mim_plate_caps(ext_text: str, pex_text: str,
-                        areacap: dict[str, float]) -> tuple[str, dict]:
+                        areacap: dict[str, float],
+                        measured: dict[str, float] | None = None,
+                        tolerance: float = 0.1) -> tuple[str, dict]:
     """pex_text with each MIM's bottom-plate C to the substrate moved from
     its top plate's net onto its bottom plate's, and {device: {top, bottom,
-    ff}}.
+    ff, area_ff}}.
 
     magic paints a MIM's top plate (mimcap) on the bottom plate's own
     plane (metal4), replacing the metal4 under it, so the plate's area C to
@@ -1617,10 +1619,17 @@ def move_mim_plate_caps(ext_text: str, pex_text: str,
     c_width= c_length=`), so the area times the style's area cap
     (mim_plate_areacaps) comes off the top net's C lines to the substrate,
     scaled together, and goes onto the bottom plate's node as one C line.
-    A top net that has less C to the substrate than that has something
-    under the plate taking it (an overlap, not substrate C), which this
-    cannot split, so it is a refusal. Couplings to a shape under the plate
-    stay on the top net here; the kpex cross-check compares each pair."""
+    A shape under the plate (metal1-3, poly, diffusion, well) takes the
+    area C over it as a coupling instead (move_mim_shadow_caps moves that
+    onto the bottom plate), so only the plate's unshielded area has C to
+    the substrate in magic. `measured` ({top net: fF}, mim_plate_sub_caps)
+    is that C as magic gave it: with it, each device moves its share of its
+    top net's measured C (by area, when MIMs share a top net), and a top
+    net it lacks, or one measured above its plates' area C by more than
+    `tolerance`, is a refusal. Without it the whole area moves, which is
+    right only with nothing under any plate. A top net that has less C to
+    the substrate than the C to move is one this cannot place, so it is a
+    refusal."""
     import netlistlib
 
     if not areacap:
@@ -1654,12 +1663,30 @@ def move_mim_plate_caps(ext_text: str, pex_text: str,
             f"the .ext names {len(subs)} substrate nets, not one - a MIM "
             "bottom plate's C to the substrate has nowhere to go")
     sub = subs[0]
+    shares: dict[str, float] = {}
+    for _dev, top, _bottom, area_ff in moves:
+        shares[_pex_net(top)] = shares.get(_pex_net(top), 0.0) + area_ff
     lines = pex_text.splitlines(keepends=True)
     moved, extra = {}, []
-    for dev, top, bottom, ff in moves:
+    for dev, top, bottom, area_ff in moves:
         net = _pex_net(top)
-        if net == _pex_net(bottom) or ff <= 0:
+        if net == _pex_net(bottom) or area_ff <= 0:
             continue
+        ff = area_ff
+        if measured is not None and net != sub:
+            if net not in measured:
+                raise LayoutError(
+                    f"MIM {dev}'s top-plate net {net} has no C to the "
+                    "substrate measured with its plate painted out, so the "
+                    "share of its plate's C that reaches the substrate "
+                    "cannot be told")
+            if measured[net] > shares[net] * (1.0 + tolerance):
+                raise LayoutError(
+                    f"MIM top-plate net {net} lost {measured[net]:.4g} fF "
+                    "to the substrate when its plates were painted out, "
+                    f"more than the {shares[net]:.4g} fF their area gives "
+                    "them - the edit took more than the plates")
+            ff = max(measured[net], 0.0) * area_ff / shares[net]
         found = []
         for i, line in enumerate(lines):
             parts = line.split()
@@ -1687,7 +1714,7 @@ def move_mim_plate_caps(ext_text: str, pex_text: str,
         if _pex_net(bottom) != sub:
             extra.append(f"Cmimplate{len(extra)} {bottom} {sub} {ff:.6g}f\n")
         moved[dev] = {"top": net, "bottom": _pex_net(bottom),
-                      "ff": round(ff, 5)}
+                      "ff": round(ff, 5), "area_ff": round(area_ff, 5)}
     if extra:
         end = next((i for i in range(len(lines) - 1, -1, -1)
                     if lines[i].strip().lower().startswith(".ends")), None)
@@ -1822,9 +1849,55 @@ def mim_shadow_deltas(ref_ext: str, cut_ext: str, plates: list[dict],
     return out
 
 
+def mim_plate_sub_caps(ref_ext: str, cut_ext: str,
+                       plates: list[dict]) -> dict[str, float]:
+    """{top net: fF} - for each MIM top-plate net (plates, ext_mim_plates),
+    the C to the substrate it loses when every top plate is painted back
+    as the bottom plate's metal: the flat .ext's node C `ref_ext` less the
+    edited copy's `cut_ext`. The plate sits inside its bottom plate's
+    metal, so the edit leaves the net's other C (straps, fringe) and the
+    area C over a shape under the plate (a coupling either way) as they
+    were: what goes is the area C magic gave the plate's unshielded part.
+    A top net the edited copy has no node of (the edit took its label) is
+    a refusal; a small negative difference is 0. Pure."""
+    subs = {_ext_net(m.group(1)) for m in map(
+        _EXT_SUBSTRATE_RE.match, ref_ext.splitlines()) if m}
+
+    def caps(text):
+        out: dict[str, float] = {}
+        for n in ext_nodes(text):
+            net = _ext_net(n["name"])
+            out[net] = out.get(net, 0.0) + n["cap"] / 1e3
+        return out
+
+    a, b = caps(ref_ext), caps(cut_ext)
+    out = {}
+    for net in sorted({p["top"] for p in plates} - subs):
+        if net not in a or net not in b:
+            where = "with the plates painted out " if net in a else ""
+            raise LayoutError(
+                f"magic's flat MIM pass {where}has no node of the "
+                f"top-plate net {net}, so the C its "
+                "plates give it to the substrate cannot be measured - put "
+                "the net's label off the MIM plate in the layout generator")
+        out[net] = round(max(a[net] - b[net], 0.0), 6)
+    return out
+
+
 def measure_mim_shadows(work_dir: Path, head: list[str], labels: list[str],
                         tech_text: str, timeout: float) -> list[dict]:
-    """mim_shadow_deltas for the GDS `head` loads: two flat magic
+    """mim_shadow_deltas for the GDS `head` loads (mim_plate_passes)."""
+    got = mim_plate_passes(work_dir, head, labels, tech_text, timeout)
+    if got is None:
+        return []
+    return mim_shadow_deltas(got["ref_ext"], got["cut_ext"], got["plates"],
+                             got["below"])
+
+
+def mim_plate_passes(work_dir: Path, head: list[str], labels: list[str],
+                     tech_text: str, timeout: float) -> dict | None:
+    """{ref_ext, cut_ext, plates, below} for the GDS `head` loads, or None
+    with no MIM: two flat magic
     extractions of the labelled top cell (`labels`, name_unlabelled_nets'),
     one as drawn and one with each MIM's top plate erased and painted back
     as the bottom plate's metal, with the nets each plate covers on the
@@ -1850,7 +1923,7 @@ def measure_mim_shadows(work_dir: Path, head: list[str], labels: list[str],
     ref_ext = ref_path.read_text(encoding="utf-8", errors="replace")
     plates = ext_mim_plates(ref_ext, layers)
     if not plates:
-        return []
+        return None
     cmds = head + labels + [c.replace("_mimref", "_mimcut") for c in flat]
     cmds.append("snap internal")
     for i, p in enumerate(plates):
@@ -1903,9 +1976,9 @@ def measure_mim_shadows(work_dir: Path, head: list[str], labels: list[str],
         if i not in below:
             raise LayoutError(f"magic did not report the nets under the MIM "
                               f"at ({p['x']}, {p['y']}): {log[-2000:]}")
-    return mim_shadow_deltas(
-        ref_ext, cut_path.read_text(encoding="utf-8", errors="replace"),
-        plates, below)
+    return {"ref_ext": ref_ext,
+            "cut_ext": cut_path.read_text(encoding="utf-8", errors="replace"),
+            "plates": plates, "below": below}
 
 
 def head_cell(head: list[str]) -> str:
@@ -2117,21 +2190,32 @@ def run_magic_extract(work_dir, gds_path, topcell: str, *, parasitics: bool,
                         for net, (a, b) in restored.items()) + "\n")
         tech_text = (tech or magic_tech_source()).read_text(
             encoding="utf-8", errors="replace")
-        moved = {}
+        moved, passes = {}, None
         if _has_mim(tech_text, pex_text):
             m = _EXT_STYLE_RE.search(ext_text)
             if m is None:
                 raise LayoutError(
                     f"{ext_path.name} has no style line, so the area cap "
                     "magic gave its MIM plates is unknown")
+            passes = mim_plate_passes(work_dir, labelled, [], tech_text,
+                                      timeout)
+            if passes is None:
+                raise LayoutError(
+                    f"{out_path.name} has a MIM but magic's flat pass found "
+                    "no MIM plate, so the C it gave the plates cannot be "
+                    "measured")
             pex_text, moved = move_mim_plate_caps(
                 ext_text, pex_text,
-                mim_plate_areacaps(tech_text, m.group(1), m.group(2)))
+                mim_plate_areacaps(tech_text, m.group(1), m.group(2)),
+                mim_plate_sub_caps(passes["ref_ext"], passes["cut_ext"],
+                                   passes["plates"]))
         if moved:
             out_path.write_text(pex_text, encoding="utf-8")
             out += ("\nMIM bottom-plate C to the substrate moved off the top "
-                    "plate's net (fF): " + ", ".join(
-                        f"{d} {v['top']} -> {v['bottom']} {v['ff']:g}"
+                    "plate's net (fF, of the plate's whole area C - the "
+                    "rest is over shapes under the plate): " + ", ".join(
+                        f"{d} {v['top']} -> {v['bottom']} {v['ff']:g} of "
+                        f"{v['area_ff']:g}"
                         for d, v in moved.items()) + "\n")
         lost = lost_couplings(ext_text, pex_text)
         if lost:
@@ -2146,9 +2230,9 @@ def run_magic_extract(work_dir, gds_path, topcell: str, *, parasitics: bool,
                 "optimistic layout. Put a text label on a drawing layer "
                 "(not a pin layer) on each of these nets in the layout "
                 "generator")
-        if _has_mim(tech_text, pex_text):
-            shadows = measure_mim_shadows(work_dir, labelled, [], tech_text,
-                                          timeout)
+        if passes is not None:
+            shadows = mim_shadow_deltas(passes["ref_ext"], passes["cut_ext"],
+                                        passes["plates"], passes["below"])
             pex_text, shadowed = move_mim_shadow_caps(pex_text, shadows)
             if shadowed:
                 out_path.write_text(pex_text, encoding="utf-8")
