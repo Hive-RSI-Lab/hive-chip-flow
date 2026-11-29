@@ -5,7 +5,12 @@ one, so at a large c1_w + c2_w the two MIM top plates met: they extracted
 as one cap, vfilt shorted to vctrl, and LVS (netgen) counted one cap_mim
 against two. These draw the block at the corners of the c1_w/c2_w bounds
 sizing.yaml allows and check the plates stay apart, and the slow one runs
-the real LVS at the largest sum."""
+the real LVS at the largest sum.
+
+C11k: below ~22 um C2's top plate could not reach the vctrl track the
+generator straps it on, so it refused c2_w = 20..26 (in the bounds) with
+"off the plate"; it now jogs up to the track on metal5. Every corner must
+draw, and the second slow test runs DRC and LVS at the smallest C2."""
 from __future__ import annotations
 
 import re
@@ -28,6 +33,7 @@ BLOCK = REPO / "blocks" / "pll" / "analog"
 GEN = "gen_pll_analog.py"
 FUSETOP = (75, 0)   # GF180 MIM top plate
 MIMTM_6 = 0.6       # top plate to top plate, um
+MIM_SIDE_MAX = 100.0  # MIMTM.8b: one MIM cap at most 10000 um2
 
 SIZING = optimise.load_sizing_yaml(BLOCK / "sizing" / "sizing.yaml")
 
@@ -82,15 +88,7 @@ def top_plates(ws: Path) -> list[tuple[float, float, float, float]]:
 
 @pytest.mark.parametrize("c1_um,c2_um", CORNERS)
 def test_mim_top_plates_stay_apart_over_the_bounds(tmp_path, c1_um, c2_um):
-    import layoutlib
-    try:
-        plates = top_plates(stage(tmp_path, c1_um, c2_um))
-    except layoutlib.LayoutError as exc:
-        # a refusal is never a short; below ~24 um C2's plate is too short
-        # for the vctrl track the generator straps it on (older than C11h)
-        if "off the plate" in str(exc):
-            pytest.xfail(f"generator refuses this sizing: {exc}")
-        raise
+    plates = top_plates(stage(tmp_path, c1_um, c2_um))
     assert len(plates) == 2, plates
     (a, b) = plates
     gap = max(b[0] - a[2], a[0] - b[2], b[1] - a[3], a[1] - b[3])
@@ -99,10 +97,7 @@ def test_mim_top_plates_stay_apart_over_the_bounds(tmp_path, c1_um, c2_um):
     assert sides == sorted([round(c1_um, 3), round(c2_um, 3)])
 
 
-@pytest.mark.slow
-def test_largest_caps_pass_netgen_lvs_with_two_mims(tmp_path):
-    c1_um, c2_um = CORNERS[0]
-    ws = stage(tmp_path, c1_um, c2_um)
+def netgen_lvs_two_mims(tmp_path: Path, ws: Path) -> None:
     out = tmp_path / "lvs.json"
     check_analog_lvs.main(["--workspace", str(ws), "--out", str(out)])
     import json
@@ -115,3 +110,26 @@ def test_largest_caps_pass_netgen_lvs_with_two_mims(tmp_path):
         encoding="utf-8")
     assert check_pex_sim.mim_count(ref, "pll_analog") == 2
     assert check_pex_sim.mim_count(ext, "pll_analog") == 2
+
+
+@pytest.mark.slow
+def test_largest_caps_pass_netgen_lvs_with_two_mims(tmp_path):
+    c1_um, c2_um = CORNERS[0]
+    netgen_lvs_two_mims(tmp_path, stage(tmp_path, c1_um, c2_um))
+
+
+@pytest.mark.slow
+def test_smallest_c2_passes_drc_and_netgen_lvs_with_two_mims(tmp_path):
+    """C11k: the metal5 jog from C2's plate up to vctrl is DRC clean and
+    leaves the two caps apart, at a large C1 beside the smallest C2."""
+    import check_analog_drc
+    import json
+    # C1 at 100 um, not the bound's 110: one MIM over 100x100 um is a
+    # MIMTM.8b/.11 error whatever C2 does, a finding of its own
+    c1_um, c2_um = min(CORNERS[2][0], MIM_SIDE_MAX), CORNERS[2][1]
+    ws = stage(tmp_path, c1_um, c2_um)
+    out = tmp_path / "drc.json"
+    code = check_analog_drc.main(["--workspace", str(ws), "--out", str(out)])
+    drc = json.loads(out.read_text(encoding="utf-8"))
+    assert (code, drc["status"]) == (0, "pass"), drc
+    netgen_lvs_two_mims(tmp_path, ws)
