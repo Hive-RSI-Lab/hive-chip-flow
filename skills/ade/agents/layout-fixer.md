@@ -72,6 +72,10 @@ setup) - a finding is never resolved by weakening what checks it.
    netlist uses global ground `0` and the layout never names it - add a
    non-pin text label `"0"` on the ground net's drawing layer; never a
    pin label, never a ground pin in `netlist/`.
+   **`pex_sim` `pex_devices_merged`** (`pex_devices_merged.md`): two MIM
+   top plates drawn touching extracted as one cap - space every pair of
+   plates apart at every size the sizing bounds allow, and refuse a sizing
+   that cannot fit; never merge the caps in `netlist/`.
    **`pex_sim` `symmetry_violated`** (`symmetry_violated.md`): a pair in
    spec.yaml's `symmetric_nets` extracted with different C or R - route
    the two nets as mirror images (same length, layers, vias, neighbours);

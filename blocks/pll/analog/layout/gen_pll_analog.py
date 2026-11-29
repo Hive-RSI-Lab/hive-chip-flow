@@ -827,6 +827,12 @@ CAP_PLACE = {
 BOT_LIFT = 0.4
 BOT_EXT = 2.0      # bottom plate widened right of the top plate, for via4
 MIM_ENC = 0.6      # draw_cap_mim's own bottom-plate margin
+# Top plate (FuseTop) to the top plate of the cap below it. A cap that
+# starts over a higher row is pushed up off a tall cap under it: MIMTM.6
+# wants 0.6 between unrelated top plates, MIMTM.1 1.2 from a bottom plate
+# to the other cap's virtual plate (its top plate + 1.06), so 0.6 + 1.06
+# + 1.2 = 2.86, rounded up. Plates that met shorted vfilt to vctrl.
+CAP_SP = 3.0
 
 
 def cap_box(name):
@@ -990,13 +996,26 @@ def generate():
     # through a via4 column on its widened right edge (MIMTM.2/.5); each
     # strap runs right at its own net's track height to a via4+via3 stack
     # on that track, beside the cap.
-    for cname, (ra, rb, x0, ct, cb) in CAP_PLACE.items():
+    placed = {}   # cap -> its top plate's (x0, y0, x1, y1)
+    for cname, (ra, rb, x0, ct, cb) in sorted(CAP_PLACE.items(),
+                                              key=lambda kv: kv[1][0]):
         tnet, bnet, side = CAPS[cname]
         fx0 = r5(x0 + MIM_ENC)
         fy0 = r5(row_y0[ra] + BOT_LIFT + MIM_ENC)
+        for ox0, _oy0, ox1, oy1 in placed.values():
+            if ox0 < fx0 + side and fx0 < ox1:
+                fy0 = max(fy0, r5(oy1 + CAP_SP))
         top.add_ref(draw_cap_mim(mim_option="MIM-B", metal_level="M5",
                                  lc=side, wc=side)).move((fx0, fy0))
         fx1, fy1 = fx0 + side, fy0 + side
+        for oname, (ox0, oy0, ox1, oy1) in placed.items():
+            gx = max(ox0 - fx1, fx0 - ox1)
+            gy = max(oy0 - fy1, fy0 - oy1)
+            if max(gx, gy) < CAP_SP - 1e-6:
+                raise layoutlib.LayoutError(
+                    f"{cname}'s top plate is {max(gx, gy):.2f} um from "
+                    f"{oname}'s (< {CAP_SP})")
+        placed[cname] = (fx0, fy0, fx1, fy1)
         cap_top = fy1 + MIM_ENC
         if rb is not None and cap_top + M4_KEEP > chan_y[rb + 1] - TRK_W:
             raise layoutlib.LayoutError(
