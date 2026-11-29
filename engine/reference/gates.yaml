@@ -235,9 +235,9 @@ gates:
       # warning until the corpus has been timed with it, then error.
       si_bound: warning
       # second-extractor cross-check, #77: severity of a pex_mismatch
-      # (magic against OpenRCX on the critical nets); warning until
-      # the thresholds are calibrated against a reference extraction.
-      pex_xcheck: warning
+      # (magic against OpenRCX on the critical nets); an error since
+      # #395 calibrated magic and the thresholds to a field solve.
+      pex_xcheck: error
       description: >-
         Setup and hold slack at or above 0 at every corner; no fanout or
         slew violations; check_setup clean (no unclocked register,

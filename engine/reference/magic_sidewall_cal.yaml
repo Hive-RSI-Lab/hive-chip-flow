@@ -1,0 +1,67 @@
+# magic sidewall-coupling calibration for gf180mcuD (issue #395).
+# Written by engine/scripts/calibrate_magic_sidewall.py --write; re-run it
+# rather than editing the figures by hand.
+#
+# magic applies about half of its tech file's `defaultsidewall c off`
+# coefficient (kappa below: magic's coupling is about kappa*c/(s+off)
+# aF/um where the rule reads c/(s+off)), so with the PDK's figures it
+# reads the coupling between two minimum-width wires well under a field
+# solve and 2x below OpenRCX - the gap #77 measured. pexlib.calibrated_tech()
+# writes a copy of the PDK's magic tech with each layer's first (nominal)
+# `defaultsidewall allmN metalN` line set to the c and offset below, and
+# the cross-check extracts with that copy.
+#
+# The reference is engine/lib/fieldsolve2d.py's solve of min-width pairs
+# at 1, 1.5, 2, 3, 4, 6 and 8x min spacing, fitted to A/(s+B); magic's
+# coupling on the same pairs is fitted the same way and c, offset moved
+# until magic's fit is the solver's (2 rounds). At these figures
+# magic's total C lands at 0.90-1.01x of the solve on every
+# case in `reference` and its coupling at 0.90-1.04x.
+# OpenRCX's nom rules read the same cases high (1.01-1.25x when this was
+# fitted; tests/test_pexlib.py's slow fixture test holds both).
+#
+# Units: c aF/um (per um of facing length), offset um, reference aF/um.
+# Metal5's reference leaves out the passivation above it (see
+# fieldsolve2d), so it is the least exact layer.
+
+pdk: gf180mcuD
+sidewall:
+  Metal1: {c: 74.321, offset: 0.093, pdk_c: 40.512, pdk_offset: -0.053}
+  Metal2: {c: 103.669, offset: 0.225, pdk_c: 46.736, pdk_offset: 0.289}
+  Metal3: {c: 122.336, offset: 0.324, pdk_c: 70.675, pdk_offset: 0.534}
+  Metal4: {c: 134.833, offset: 0.365, pdk_c: 77.388, pdk_offset: 0.611}
+  Metal5: {c: 229.411, offset: 0.486, pdk_c: 114.86, pdk_offset: 0.025}
+
+# the solver's figures for one min-width wire alone (iso) and beside a
+# second at 1, 2, 4 and 8x min spacing: total C and coupling, aF/um
+reference:
+  Metal1:
+    iso: {ctot: 86.35, cc: 0}
+    s1: {ctot: 180.15, cc: 127.41}
+    s2: {ctot: 128.82, cc: 72.29}
+    s4: {ctot: 102.45, cc: 39.65}
+    s8: {ctot: 90.72, cc: 19.4}
+  Metal2:
+    iso: {ctot: 72.04, cc: 0}
+    s1: {ctot: 158.24, cc: 115.11}
+    s2: {ctot: 113.82, cc: 67.95}
+    s4: {ctot: 89.91, cc: 39.56}
+    s8: {ctot: 78.02, cc: 21.35}
+  Metal3:
+    iso: {ctot: 64.34, cc: 0}
+    s1: {ctot: 155.27, cc: 117.53}
+    s2: {ctot: 110.43, cc: 70.59}
+    s4: {ctot: 85.78, cc: 42.51}
+    s8: {ctot: 72.72, cc: 24.51}
+  Metal4:
+    iso: {ctot: 59.59, cc: 0}
+    s1: {ctot: 153.55, cc: 119.04}
+    s2: {ctot: 108.5, cc: 72.23}
+    s4: {ctot: 83.48, cc: 44.35}
+    s8: {ctot: 69.8, cc: 26.57}
+  Metal5:
+    iso: {ctot: 65.52, cc: 0}
+    s1: {ctot: 178.46, cc: 140.67}
+    s2: {ctot: 122.45, cc: 82.7}
+    s4: {ctot: 92.13, cc: 49.1}
+    s8: {ctot: 76.19, cc: 28.33}

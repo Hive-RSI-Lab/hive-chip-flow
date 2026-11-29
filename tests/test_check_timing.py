@@ -1279,7 +1279,10 @@ def _xc_gate(tmp_path, monkeypatch, capsys, extract, halve=(),
         return subprocess.CompletedProcess(cmd, 0, stdout=sta_out, stderr="")
     calls = []
 
-    def fake_extract(*args):
+    def fake_extract(*args, **kwargs):
+        # the gate extracts with the PDK's magic tech, calibrated (#395)
+        assert str(kwargs.get("magic_tech", "")).endswith(
+            "/libs.tech/magic/gf180mcuD.tech"), kwargs
         calls.append(args)
         return extract(*args)
     monkeypatch.setattr(check_timing.checklib, "run_tool", fake_run)
@@ -1303,7 +1306,7 @@ def test_the_critical_nets_cross_check_clean_with_per_net_ratios(
     assert call[2].name == "tech.lef" and [p.name for p in call[3]] == [
         "cells.lef"], call
     x = out["pex_xcheck"]
-    assert x["severity"] == "warning" and x["corner"] == "nom_tt_025C_3v30"
+    assert x["severity"] == "error" and x["corner"] == "nom_tt_025C_3v30"
     assert x["extractor"] == "magic" and x["unmatched"] == []
     rows = {r["net"]: r for r in x["nets"]}
     # setup and hold taken in turn, each worst first; \n5 is unescaped
@@ -1316,15 +1319,15 @@ def test_the_critical_nets_cross_check_clean_with_per_net_ratios(
     assert x["thresholds"]["c_tol"] == pexlib.C_TOL
 
 
-def test_a_net_with_its_spef_caps_halved_is_a_pex_mismatch_warning(
+def test_a_net_with_its_spef_caps_halved_is_a_pex_mismatch_error(
         tmp_path, monkeypatch, capsys):
     code, out, _ = _xc_gate(tmp_path, monkeypatch, capsys, _magic_agrees,
                             halve=("n4",))
-    # a finding (exit 1), but a warning by default (gates.yaml's
-    # pex_xcheck): gate.py's fail_severities [error] does not count it
+    # a finding (exit 1) at gates.yaml's pex_xcheck severity, an error
+    # since #395: gate.py's fail_severities [error] counts it
     assert code == 1, out
     [v] = out["violations"]
-    assert v["kind"] == "pex_mismatch" and v["severity"] == "warning", v
+    assert v["kind"] == "pex_mismatch" and v["severity"] == "error", v
     assert v["refs"] == ["n4"] and "n4 (C x2.0" in v["msg"], v
     assert v["corner"] == "nom_tt_025C_3v30" and v["source"] == "magic", v
 
@@ -1462,8 +1465,16 @@ def test_xcheck_runs_on_the_nominal_corner():
     assert check_timing.xcheck_corner(["min_x"]) == "min_x"
 
 
-def test_the_shipped_gates_yaml_keeps_the_cross_check_a_warning():
-    assert check_timing.pex_xcheck_severity() == "warning"
+def test_the_shipped_gates_yaml_makes_the_cross_check_an_error():
+    assert check_timing.pex_xcheck_severity() == "error"
+
+
+def test_a_timing_row_naming_no_cross_check_severity_warns(tmp_path):
+    (tmp_path / "gates.yaml").write_text(
+        "gates:\n  vde:\n    timing:\n      tool: timing\n",
+        encoding="utf-8")
+    assert check_timing.pex_xcheck_severity(
+        tmp_path / "gates.yaml") == "warning"
 
 
 def test_only_the_xcheck_corner_lists_its_critical_paths(
@@ -1488,7 +1499,8 @@ def test_a_mismatch_with_no_ratio_names_both_figures():
     rather than `C xNone`."""
     x = {"corner": "nom_tt_025C_3v30", "unmatched": [], "nets": [
         {"net": "n7", "c_ratio": None, "r_ratio": 1.0, "rcx_c_ff": 0.0,
-         "magic_c_ff": 3.2, "rcx_r_ohm": 10.0, "magic_r_ohm": 10.0,
+         "magic_c_ff": 4.0, "pins": 2, "c_ratio_less_pins": None,
+         "magic_c_less_pins_ff": 3.2, "rcx_r_ohm": 10.0, "magic_r_ohm": 10.0,
          "c_mismatch": True, "r_mismatch": False}]}
     (v,) = check_timing.pex_violations(x, "t", "warning")
     assert "n7 (C 3.2 against 0.0 ff, R x1.0)" in v["msg"], v
