@@ -1374,7 +1374,9 @@ def _xc_gate(tmp_path, monkeypatch, capsys, extract, halve=(),
         assert str(kwargs.get("magic_tech", "")).endswith(
             "/libs.tech/magic/gf180mcuD.tech"), kwargs
         calls.append(args)
-        return extract(*args)
+        # the fixture DEF places no cell: none to extract alone (#581)
+        assert kwargs.get("cells") == [], kwargs
+        return (*extract(*args), {})
     monkeypatch.setattr(check_timing.checklib, "run_tool", fake_run)
     monkeypatch.setattr(check_timing.pexlib, "extract", fake_extract)
     code = check_timing.main(["--workspace", str(ws)])
