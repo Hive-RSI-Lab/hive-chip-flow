@@ -164,6 +164,29 @@ def gf180_cells():
     return draw_fet, draw_res
 
 
+def on_grid(v: float) -> float:
+    """`v` (um) rounded onto the 5 nm manufacturing grid."""
+    return round(round(v / 0.005) * 0.005, 3)
+
+
+def fet(draw_fet, kind: str, w: float, l: float, **kw):
+    """The PDK's draw_nfet() (kind "n") or draw_pfet() (kind "p") at gate
+    width `w` and length `l`, both first put on the 5 nm grid; any other
+    keyword goes to the PDK cell as it is.
+
+    Every generator draws its fets through here, because the PDK cell does
+    not snap its inputs as one: given a W that ends on a half step of the
+    grid (a sized 22.13 um over 4 units is 5.5325), it rounds the gate's
+    body down and its contact head up, leaving a 5 nm poly gap, and the
+    gate is open. That is what failed a PLL sweep sample's netgen LVS
+    (two pfet gates with nothing on them); a W off the grid by any other
+    amount draws a whole gate."""
+    if kind not in ("n", "p"):
+        raise LayoutError(f"fet kind {kind!r} is neither 'n' nor 'p'")
+    draw = draw_fet.draw_nfet if kind == "n" else draw_fet.draw_pfet
+    return draw(l_gate=on_grid(l), w_gate=on_grid(w), **kw)
+
+
 def psub_tap(size: float = 1.0):
     """A P+ substrate tap: COMP + PPLUS + one 0.22x0.22 contact (CO.1's own
     fixed size - GF180 contacts are not a min/max range) + a metal1 pad.
