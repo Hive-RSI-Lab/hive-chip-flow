@@ -78,6 +78,12 @@ verilator alone lets through SystemVerilog the rest of the flow cannot use:
   in all three, or it is `lint_ifdef_divergence` (source `slang-ifdef`,
   error, waivable by file and signal). An output port only the FORMAL view
   has is the harness's observation point: `lint_ifdef_formal_port`, info.
+
+A register block engine/scripts/regmap.py generated from spec.yaml's
+`regmap: rtl/<file>.rdl` (#95) carries the .rdl's hash and its own: an edit
+by hand is `regmap_hand_edited`, an .rdl changed since `regmap_stale`, no
+generated block `regmap_not_generated` (regmaplib.check_generated), all
+errors and never allowlist-able: change the .rdl and run regmap.py again.
 """
 from __future__ import annotations
 
@@ -92,6 +98,7 @@ ENGINE = SCRIPTS.parent
 REPO = ENGINE.parent
 sys.path.insert(0, str(ENGINE / "lib"))
 import checklib  # noqa: E402
+import regmaplib  # noqa: E402
 import speclib  # noqa: E402
 from checklib import CheckError  # noqa: E402
 
@@ -829,6 +836,9 @@ def run(argv=None):
     violations += run_ifdef_divergence(ws, top, files, allow)
     violations += run_iverilog(ws, top, files)
     violations += allow.findings()
+    # a register block regmap.py generated from rtl/<file>.rdl (#95):
+    # edited by hand, or older than its .rdl
+    violations += regmaplib.check_generated(ws, spec, "rtl", "lint")
     # stamp() hashes exactly this path as input_digest; gate.py's own
     # record_gate cross-checks that against invalidation.yaml's gate_inputs
     # kinds[0] for this gate ("rtl" for lint) - the whole workspace would
