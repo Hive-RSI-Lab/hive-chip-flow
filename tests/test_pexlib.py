@@ -395,6 +395,17 @@ def test_magic_script_loads_the_calibrated_tech_first(tmp_path):
     assert "tech load" not in plain
 
 
+def test_magic_script_builds_no_resistor_network(tmp_path):
+    """#579: `extract do resistance` is full R extraction since magic
+    8.3.597 and stalls on a big die's power nets; parse_ext_r() needs only
+    the .ext's area and perimeter, so the script must not ask for it."""
+    script = pexlib.magic_script(tmp_path / "t.tlef", [],
+                                 tmp_path / "d.def", "top")
+    assert "extract do resistance" not in script
+    assert "extract do capacitance" in script
+    assert "extract do coupling" in script
+
+
 def _magic_tech(pdk_root: Path) -> Path:
     return pdk_root / "gf180mcuD" / "libs.tech" / "magic" / "gf180mcuD.tech"
 
