@@ -1,0 +1,7 @@
+name: demo
+top: demo_regs
+regmap: rtl/demo_regs.rdl
+requirements:
+  - id: REQ-RESET
+    text: rst sets ctrl_en
+    check: sim

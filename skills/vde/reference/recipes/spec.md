@@ -27,3 +27,16 @@ should expect a wave of fix-loop cycles behind it, not a clean re-pass.
 Prefer `full-run` instead - it sequences P1 spec-writer, P2 architect, and
 P3 tb/formal correctly before any RTL exists. This `spec` verb assumes a
 workspace that already exists.
+
+## Registers: `regmap:`
+
+A block with software-visible registers describes them once, in SystemRDL
+(`rtl/<name>.rdl`), and names it with `regmap: rtl/<name>.rdl` in
+spec.yaml. Then `eda python engine/scripts/regmap.py --workspace <ws>`
+writes the register block (`rtl/<name>.v`), its cocotb tests
+(`tb/regmap/`, automatic requirement `REGMAP-<NAME>`, which sim runs and
+requires), the C header (`reports/<name>.h`) and `reports/regmap.md`.
+Never edit those files: lint and sim fail a hand edit and an .rdl changed
+since (`regmap_hand_edited`, `regmap_stale`). Change the .rdl and run
+regmap.py again. What the template takes is in
+`reference/remediations/regmap_unsupported.md`.

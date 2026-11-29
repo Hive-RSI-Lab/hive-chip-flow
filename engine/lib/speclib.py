@@ -30,6 +30,11 @@ exists, is the only artifact early enough):
                                  name a domain, and is required by harden
                                  when there is more than one
     must_keep: [str]             optional
+    regmap: rtl/<file>.rdl       optional (#95); the block's registers in
+                                 SystemRDL, which engine/scripts/regmap.py
+                                 turns into RTL, cocotb tests (auto
+                                 requirement REGMAP-<MAP>), a C header and
+                                 reports/regmap.md (regmaplib.py)
 
 Pass criteria (gates.yaml `spec_lint` row): "Every requirement has an id, a
 check kind and, for `measure`, bounds; tt_pins fit the tile." The tile-fit
@@ -1181,6 +1186,11 @@ def lint_spec(spec: dict, rel_path: str = "spec/spec.yaml") -> list[dict]:
                 bad("requirement_bad_cover",
                    f"{where} (id {rid!r}) 'cover' must be a non-empty list "
                    "of cover statement labels", refs=[rid] if rid else [])
+
+    import regmaplib
+    bad_regmap = regmaplib.lint_regmap_key(spec)
+    if bad_regmap:
+        bad("regmap_bad_path", bad_regmap)
 
     tt_pins = spec.get("tt_pins")
     if tt_pins is not None and (not isinstance(tt_pins, dict) or not tt_pins):

@@ -131,6 +131,14 @@ FIXER_HINTS: dict[str, str] = {
     "test_skipped": "testbench",
     "requirement_no_test": "testbench",
 
+    # register maps (#95, regmaplib.py) - lint and sim. The fix is always
+    # in the .rdl and a fresh regmap.py run, which the rtl writer owns.
+    "regmap_hand_edited": "rtl",
+    "regmap_stale": "rtl",
+    "regmap_not_generated": "rtl",
+    "regmap_missing_rdl": "rtl",
+    "regmap_unsupported": "rtl",
+
     # holdout (check_holdout.py) - "test_skipped" is shared with sim above.
     "holdout_failed": "rtl",
     "holdout_stimulus_fault": "holdout_stimulus",

@@ -1,0 +1,7 @@
+addrmap demo_regs {
+    default regwidth = 32;
+    reg { field { sw = rw; hw = r; } en[0:0] = 1; field { sw = rw; hw = r; } div[15:8] = 8'h10; } ctrl @ 0x0;
+    reg { field { sw = r; hw = w; } busy[0:0]; field { sw = r; hw = w; } count[11:4]; } status @ 0x4;
+    reg { field { sw = rw; hw = w; onwrite = woclr; hwset; } done[0:0] = 0; } irq @ 0x8;
+    reg { field { sw = rw; hw = r; } v[31:0] = 32'hCAFE0000; } scratch @ 0xC;
+};

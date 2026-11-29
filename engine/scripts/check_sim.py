@@ -47,6 +47,14 @@ edge after which an output reads otherwise than in its last passing run
 re-run's window reaches back that far). No
 earlier pass, or one from another bench version: no field. It never
 changes a verdict.
+
+Register maps (#95): when spec.yaml has `regmap: rtl/<file>.rdl`, the
+tests engine/scripts/regmap.py generated under tb/regmap/ run as a second
+regression with the register block itself as the top level, at the same
+seed, and their auto requirement REGMAP-<MAP> is required like any sim
+requirement. Those tests (and the register RTL, which check_lint checks)
+carry a hash: a hand edit is `regmap_hand_edited`, an .rdl changed since
+`regmap_stale`, no generated tests `regmap_not_generated` (regmaplib).
 """
 from __future__ import annotations
 
@@ -59,6 +67,7 @@ ENGINE = SCRIPTS.parent
 sys.path.insert(0, str(ENGINE / "lib"))
 import checklib  # noqa: E402
 import cocotblib  # noqa: E402
+import regmaplib  # noqa: E402
 import speclib  # noqa: E402
 import simrecord  # noqa: E402
 import ttlib  # noqa: E402
@@ -69,6 +78,7 @@ from checklib import CheckError  # noqa: E402
 SCRIPT = "check_sim"
 BUILD_SUBDIR = "log/sim_build"
 RESULTS_NAME = "sim_results.xml"
+REGMAP_RESULTS_NAME = "regmap_results.xml"
 WINDOW_CYCLES = 16      # clock edges in a failing test's waves window
 EXTRA_SIGNALS = 8       # signals the test reads, beyond the block's ports
 
@@ -115,8 +125,15 @@ def run(argv=None):
     tags = cocotblib.scan_requirement_tags(tb_dir)
     tagged_ids: set[str] = set().union(*tags.values()) if tags else set()
     required = cocotblib.required_ids(spec, checks=("sim", "both"))
+    regmap_tb = regmaplib.regmap_tb_module(ws, spec)
+    regmap_dir = ws / regmaplib.TB_SUBDIR
+    if regmap_tb:
+        rtags = cocotblib.scan_requirement_tags(regmap_dir)
+        tags = {**tags, **rtags}
+        tagged_ids |= set().union(*rtags.values()) if rtags else set()
+        required.add(regmaplib.auto_req_id(regmap_tb[1]))
 
-    violations = []
+    violations = regmaplib.check_generated(ws, spec, "tb", "sim")
     failing: list[tuple[int, str, dict, dict]] = []   # seed, test, finding, res
     for rid in sorted(required - tagged_ids):
         violations.append(checklib.violation(
@@ -193,6 +210,30 @@ def run(argv=None):
         failing.append((seed, name, v, res))
 
     violations += x_found
+
+    if regmap_tb:
+        rxml = cocotblib.run_cocotb(
+            build_dir / "regmap", regmap_dir, block_sources, regmap_tb[1],
+            [regmap_tb[0]], ws / "log" / REGMAP_RESULTS_NAME, seed=seed)
+        rres = cocotblib.parse_results_xml(rxml)
+        if not rres:
+            raise CheckError(f"cocotb produced no regmap test cases in {rxml}")
+        for name, res in sorted(rres.items()):
+            if res["passed"]:
+                continue
+            refs = sorted(tags.get(name, []))
+            kind = "test_skipped" if res.get("skipped") else "test_failed"
+            violations.append(checklib.violation(
+                "sim", "error", f"{regmaplib.TB_SUBDIR}/{regmap_tb[0]}.py",
+                name, kind, refs,
+                f"generated register test {name} "
+                + ("was skipped" if res.get("skipped") else
+                   f"failed at seed {seed}: "
+                   f"{res['message'] or 'see the sim log'}")
+                + f" - the register block {regmap_tb[1]} does not match its "
+                ".rdl: run engine/scripts/regmap.py again rather than "
+                "editing the RTL", "cocotb"))
+        results = {**results, **{f"regmap.{k}": v for k, v in rres.items()}}
 
     # multi-seed regression (#83, spec sim.seeds): the same build at K more
     # seeds. A test that passed at the pinned seed and fails at another is
