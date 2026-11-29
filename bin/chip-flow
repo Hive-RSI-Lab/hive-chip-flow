@@ -101,7 +101,16 @@ test)
 	# shellcheck source=tests/lib/scratch.sh
 	. "$here/tests/lib/scratch.sh"
 	test_scratch
-	if [ -n "$TEST_SCRATCH" ]; then trap 'rm -rf "$TEST_SCRATCH"' EXIT; fi
+	# A POSIX sh skips the EXIT trap when a signal kills it, so each signal
+	# exits with its own status instead and the EXIT trap removes the dir
+	# (#461). The rm stays on EXIT only: on a signal without the exit the
+	# script would go on into the next step with its TMPDIR gone.
+	if [ -n "$TEST_SCRATCH" ]; then
+		trap 'rm -rf "$TEST_SCRATCH"' EXIT
+		trap 'exit 129' HUP
+		trap 'exit 130' INT
+		trap 'exit 143' TERM
+	fi
 	cd "$here"
 	if [ -z "$shard" ] || [ "$shard" = engine ]; then
 		bash tests/check-engine.sh
