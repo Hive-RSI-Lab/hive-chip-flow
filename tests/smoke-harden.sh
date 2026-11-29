@@ -53,6 +53,21 @@ if bad or not v:
 print(", ".join(sorted({x.get("kind", "?") for x in v})))
 ' "$1"
 }
+# A failing gate's error-severity findings (kind and message, cut short),
+# so a CI log, whose workspace is gone with the runner, says what failed.
+show_findings() {
+  "$EDA" python3 -c '
+import json, sys
+try:
+    d = json.load(open(sys.argv[1]))
+except (OSError, ValueError) as exc:
+    sys.exit(f"  (no readable result: {exc})")
+for x in [v for v in d.get("violations") or []
+          if v.get("severity") == "error"][:10]:
+    kind, msg = x.get("kind", "?"), str(x.get("msg") or x.get("message") or "")
+    print(f"  {kind}: {msg[:400]}")
+' "$1"
+}
 run_gate() {
   local gate="$1" out="$WORK/log/${1}_result.json" rc kinds
   echo "== $gate =="
@@ -67,6 +82,7 @@ run_gate() {
     PASS=$((PASS + 1))
   else
     echo "$gate: FAIL (exit $rc) - see $out"
+    show_findings "$out"
     FAIL=$((FAIL + 1))
   fi
 }
