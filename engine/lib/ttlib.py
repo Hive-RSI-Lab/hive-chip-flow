@@ -1041,6 +1041,8 @@ def load_harden_override(path: Path) -> dict:
                       f"(got {type(data).__name__}) - e.g. "
                       '{"RUN_POST_GRT_RESIZER_TIMING": 1}')
     data.pop("//", None)
+    if LAYERS_RC_SCALE_KEY in data:
+        layers_rc_scale(data[LAYERS_RC_SCALE_KEY], str(path))
     bad = sorted(set(data) & forbidden_override_keys())
     if bad:
         raise TTError(
@@ -1293,9 +1295,10 @@ def harden_config(spec: dict, rtl_files: list[Path], wrapper_path: Path,
     (prepare_harden_sdc()'s result) becomes PNR_SDC_FILE and
     SIGNOFF_SDC_FILE; without one LibreLane's base SDC stands, and a spec
     naming more than one clock domain raises TTError. LAYERS_RC is
-    layers_rc()'s: the PDK's own, with res in ohm (issue #398). A forbidden key in
-    `override` raises TTError even when it did not come through
-    load_harden_override()."""
+    layers_rc()'s: the PDK's own, with res in ohm (issue #398), plus any
+    corners the override's LAYERS_RC_SCALE multiplies (issue #582). A
+    forbidden key in `override` raises TTError even when it did not come
+    through load_harden_override()."""
     override = dict(override or {})
     override.pop("//", None)
     bad = sorted(set(override) & forbidden_override_keys())
@@ -1346,7 +1349,10 @@ def harden_config(spec: dict, rtl_files: list[Path], wrapper_path: Path,
                       "one clock and no design SDC was given - harden "
                       "refuses rather than constrain the primary alone")
     config.update(tech.librelane_config)
-    config["LAYERS_RC"] = layers_rc(pdk_root / PDK_NAME)
+    config["LAYERS_RC"] = scale_layers_rc(
+        layers_rc(pdk_root / PDK_NAME),
+        layers_rc_scale(override.pop(LAYERS_RC_SCALE_KEY, None),
+                        "harden override"))
     config.update(SIGNOFF_REPAIR_CONFIG)
     macros = spec.get("macros") or []
     if macros:
@@ -1404,6 +1410,65 @@ def layers_rc(pdk_dir: Path) -> dict:
             if "res" in v:
                 v["res"] = float(f"{v['res'] * scale:.6g}")
     return rc
+
+
+# An override's per-corner multiplier on the PDK's own wire R and C
+# ({corner wildcard: {"res": f, "cap": f}}). The global-route estimate uses
+# one RC for every corner, so at the max-RC extraction corners it runs low:
+# on riscv two single-load nets were estimated at 1.7 ns and signed off at
+# 3.1-3.2 ns at max_ss_125C_3v00 (issue #582). The engine pops the key
+# before LibreLane sees it, and factors below 1 are refused: the scale can
+# only make repair more pessimistic, never relax what timing signs off.
+LAYERS_RC_SCALE_KEY = "LAYERS_RC_SCALE"
+_LAYERS_RC_SCALE_MAX = 3.0
+
+
+def layers_rc_scale(scale, where: str) -> dict:
+    """`scale` ({corner wildcard: {"res": f, "cap": f}}, either factor
+    optional) checked and returned; None is {}. A factor that is not a
+    number in 1.0..3.0, an unknown kind, or an empty corner raises TTError
+    naming `where`."""
+    if scale is None:
+        return {}
+    usage = (f'{where}: {LAYERS_RC_SCALE_KEY} must be an object like '
+             '{"max_*": {"res": 1.1, "cap": 1.4}}')
+    if not isinstance(scale, dict) or not scale:
+        raise TTError(usage)
+    out: dict = {}
+    for corner, factors in scale.items():
+        if not (isinstance(corner, str) and corner.strip()
+                and isinstance(factors, dict) and factors
+                and set(factors) <= {"res", "cap"}):
+            raise TTError(f"{usage} (got {corner!r}: {factors!r})")
+        for kind, f in factors.items():
+            ok = (isinstance(f, (int, float)) and not isinstance(f, bool)
+                  and 1.0 <= f <= _LAYERS_RC_SCALE_MAX)
+            if not ok:
+                raise TTError(
+                    f"{where}: {LAYERS_RC_SCALE_KEY} {corner} {kind} {f!r} "
+                    f"is outside 1.0..{_LAYERS_RC_SCALE_MAX} - it may only "
+                    "make the wire estimate more pessimistic")
+        out[corner] = {k: float(v) for k, v in factors.items()}
+    return out
+
+
+def scale_layers_rc(rc: dict, scale: dict) -> dict:
+    """`rc` (layers_rc()'s) with one more corner per `scale` entry: the
+    PDK's "*" layers with res and cap multiplied. LibreLane applies the
+    corner wildcards in order, so a scaled corner overrides "*"."""
+    if not scale:
+        return rc
+    base = rc.get("*")
+    if not base:
+        raise TTError(f"{LAYERS_RC_SCALE_KEY} needs the PDK's \"*\" "
+                      "LAYERS_RC to scale, and it has none")
+    out = dict(rc)
+    for corner, f in scale.items():
+        out[corner] = {
+            layer: {k: float(f"{v * f.get(k, 1.0):.6g}")
+                    for k, v in vals.items()}
+            for layer, vals in base.items()}
+    return out
 
 
 # gf180's 7-track standard-cell site width: the core's margins count in it
