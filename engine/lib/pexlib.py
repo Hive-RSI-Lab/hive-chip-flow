@@ -283,6 +283,11 @@ def magic_script(tech_lef: Path, lefs: list[Path], def_path: Path,
     """magic Tcl that reads the routed DEF over the LEFs, flattens it (a
     hierarchical extraction leaves each cell's pin metal in the cell,
     off the net) and writes one ext2spice netlist with every capacitor.
+    No `extract do resistance`: since magic 8.3.597 that builds a full
+    resistor network for every node, the chip-wide power nets with them
+    (a riscv-sized die stalls past the timeout on VGND alone, #579), and
+    nothing here reads it - parse_ext_r() takes R from each node's area
+    and perimeter in the .ext, which magic writes either way.
     With `tech`, that magic tech (calibrated_tech()'s copy) is loaded over
     the PDK's first."""
     lines = [f"tech load {_q(tech)}"] if tech else []
@@ -296,7 +301,6 @@ def magic_script(tech_lef: Path, lefs: list[Path], def_path: Path,
         "select top cell",
         "extract do capacitance",
         "extract do coupling",
-        "extract do resistance",
         "extract all",
         "ext2spice cthresh 0",
         "ext2spice rthresh 0",
