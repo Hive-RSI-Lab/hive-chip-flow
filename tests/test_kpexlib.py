@@ -308,6 +308,146 @@ def test_kpex_runner_leaves_mim_c_to_the_device_on_0_6():
     assert kpex_runner.upstream_args(chosen) == chosen
 
 
+
+def _netlist_with_caps(kdb, n_caps=4):
+    """A top circuit "blk" with N_CAPS capacitors, a resistor and a MOS4."""
+    nl = kdb.Netlist()
+    top = kdb.Circuit()
+    top.name = "blk"
+    nl.add(top)
+    a, b = top.create_net("a"), top.create_net("b")
+    classes = {}
+    for cls, name in ((kdb.DeviceClassCapacitor, "cap_mim"),
+                      (kdb.DeviceClassResistor, "res"),
+                      (kdb.DeviceClassMOS4Transistor, "nfet")):
+        c = cls()
+        c.name = name
+        nl.add(c)
+        classes[name] = c
+    for i in range(n_caps):
+        d = top.create_device(classes["cap_mim"], f"C{i}")
+        d.connect_terminal("A", a)
+        d.connect_terminal("B", b)
+    top.create_device(classes["res"], "R0")
+    top.create_device(classes["nfet"], "M0")
+    return nl
+
+
+def test_kpex_runner_drops_whitebox_caps_from_a_copy():
+    kdb = pytest.importorskip("klayout.db")
+    import kpex_runner
+    nl = _netlist_with_caps(kdb)
+    out, names = kpex_runner.drop_whitebox_caps(nl, "blk", kdb)
+    assert sorted(names) == ["C0", "C1", "C2", "C3"]
+    left = sorted(d.name for d in out.circuit_by_name("blk").each_device())
+    assert left == ["M0", "R0"]
+    # the netlist kpex extracted is left whole
+    assert len(list(nl.circuit_by_name("blk").each_device())) == 6
+
+
+def test_kpex_runner_whitebox_fix_hands_the_writer_a_netlist_without_caps():
+    """kpex 0.4's 2.5D writer removes capacitor devices mid-walk, which
+    segfaults: wrapped, its walk finds none to remove, and a blackboxed run
+    gets the netlist as it was."""
+    kdb = pytest.importorskip("klayout.db")
+    import kpex_runner
+    seen = []
+
+    class Writer:
+        @staticmethod
+        def expand(extracted_netlist, top_cell_name, extraction_results,
+                   blackbox_devices):
+            top = extracted_netlist.circuit_by_name(top_cell_name)
+            seen.append(sorted(d.name for d in top.each_device()))
+            return extraction_results
+
+    kpex_runner.install_whitebox_fix(Writer, kdb)
+    nl = _netlist_with_caps(kdb)
+    assert Writer().expand(extracted_netlist=nl, top_cell_name="blk",
+                           extraction_results="r",
+                           blackbox_devices=False) == "r"
+    Writer.expand(nl, "blk", "r", True)
+    assert seen == [["M0", "R0"], ["C0", "C1", "C2", "C3", "M0", "R0"]]
+
+
+WRITER_RUN = """
+import sys
+sys.path.insert(0, sys.argv[1])
+import klayout.db as kdb
+import kpex_runner
+from klayout_pex.rcx25.netlist_expander import RCX25NetlistExpander
+kpex_runner.whitebox_fix()
+nl = kdb.Netlist()
+top = kdb.Circuit()
+top.name = "blk"
+nl.add(top)
+a, b = top.create_net("a"), top.create_net("b")
+cap = kdb.DeviceClassCapacitor()
+cap.name = "cap_mim"
+nl.add(cap)
+mos = kdb.DeviceClassMOS4Transistor()
+mos.name = "nfet"
+nl.add(mos)
+for i in range(20):
+    top.create_device(mos, f"M{i}")
+    d = top.create_device(cap, f"C{i}")
+    d.connect_terminal("A", a)
+    d.connect_terminal("B", b)
+
+
+class Summary:
+    capacitances = {}
+    resistances = {}
+
+
+class Results:
+    def summarize(self):
+        return Summary()
+
+
+for _ in range(20):
+    out = RCX25NetlistExpander().expand(
+        extracted_netlist=nl, top_cell_name="blk",
+        extraction_results=Results(), blackbox_devices=False)
+names = [d.name for d in out.circuit_by_name("blk").each_device()]
+print(sum(n.startswith("C") for n in names), sum(n.startswith("M") for n in names))
+"""
+
+
+def test_kpex_runner_whitebox_fix_keeps_the_real_writer_alive(tmp_path):
+    """The installed kpex's own 2.5D writer on 20 MIM devices among 20
+    MOSFETs: unwrapped, its walk removes devices mid-walk and dies on
+    SIGSEGV (it did on klayout 0.30.12, kpex 0.4.4); wrapped, it runs and
+    keeps the MOSFETs. In a child process, so a crash fails the test rather
+    than the suite."""
+    pytest.importorskip("klayout_pex.rcx25.netlist_expander")
+    import subprocess
+    script = tmp_path / "writer.py"
+    script.write_text(WRITER_RUN, encoding="utf-8")
+    proc = subprocess.run([sys.executable, str(script),
+                           str(REPO / "engine" / "lib")],
+                          capture_output=True, text=True, timeout=120)
+    assert proc.returncode == 0, proc.stderr[-2000:]
+    assert proc.stdout.split()[-2:] == ["0", "20"]
+
+
+def test_kpex_runner_whitebox_fix_refuses_a_changed_writer():
+    kdb = pytest.importorskip("klayout.db")
+    import kpex_runner
+
+    class Gone:
+        pass
+
+    class Renamed:
+        @staticmethod
+        def expand(netlist, top, results, blackbox):
+            return None
+    for cls in (Gone, Renamed):
+        with pytest.raises(SystemExit) as e:
+            kpex_runner.install_whitebox_fix(cls, kdb)
+        assert e.value.code == 3
+
+
 # ---- the known answer --------------------------------------------------------
 EPS_OVER_T = 0.05903  # fF/um^2: GF180 metal2 over metal1, eps*A/t
 
