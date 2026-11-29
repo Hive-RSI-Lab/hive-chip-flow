@@ -1086,32 +1086,43 @@ def test_the_bound_never_stands_in_for_the_plain_slack(tmp_path, monkeypatch,
     kinds = [v["kind"] for v in out["violations"]]
     assert kinds == ["si_bound_violation"], out
     v = out["violations"][0]
-    # warning by default (gates.yaml's si_bound): gate.py's fail_severities
-    # [error] does not count it
-    assert v["severity"] == "warning", v
+    # an error by default since #476 (gates.yaml's si_bound): gate.py's
+    # fail_severities [error] counts it
+    assert v["severity"] == "error", v
     assert v["refs"] == ["f2/D"] and "b -> f2/D" in v["msg"], v
     assert "Miller factor 2" in v["msg"] and "1.9000ns" in v["msg"], v
-    assert out["si_bound"] == {"severity": "warning", "setup_factor": 2.0,
-                               "hold_factor": 0.0}, out
+    assert out["si_bound"] == {"severity": "error", "waived": {},
+                               "setup_factor": 2.0, "hold_factor": 0.0}, out
+    assert corner["si_bound_waived_hit"] == [], corner
     assert code == 1
 
 
 def _gates_with_si(tmp_path, value):
     text = (check_timing.GATES_YAML.read_text(encoding="utf-8")
-            .replace("si_bound: warning", f"si_bound: {value}"))
+            .replace("si_bound: error", f"si_bound: {value}"))
     path = tmp_path / "gates.yaml"
     path.write_text(text, encoding="utf-8")
     return path
 
 
-def test_the_shipped_gates_yaml_keeps_the_bound_a_warning():
-    assert check_timing.si_bound_severity() == "warning"
+def test_the_shipped_gates_yaml_makes_the_bound_an_error():
+    assert check_timing.si_bound_severity() == "error"
 
 
-def test_si_bound_error_in_gates_yaml_makes_a_negative_hold_bound_an_error(
+def test_si_bound_warning_in_gates_yaml_keeps_a_negative_bound_a_warning(
         tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(check_timing, "GATES_YAML",
-                        _gates_with_si(tmp_path, "error"))
+                        _gates_with_si(tmp_path, "warning"))
+    _, out = _gate(tmp_path, monkeypatch, capsys,
+                   "worst slack max 1.90\nworst slack min 0.84\n"
+                   + SIGNOFF_NO_SI + _si_section(-0.30, 0.10, (
+                       "chipflow_si_path max -0.30 b -> f2/D\n")))
+    [v] = out["violations"]
+    assert v["kind"] == "si_bound_violation" and v["severity"] == "warning"
+
+
+def test_a_negative_hold_bound_is_an_error_by_default(
+        tmp_path, monkeypatch, capsys):
     code, out = _gate(tmp_path, monkeypatch, capsys,
                       "worst slack max 1.90\nworst slack min 0.05\n"
                       + SIGNOFF_NO_SI + _si_section(1.20, -0.02, (
@@ -1120,6 +1131,82 @@ def test_si_bound_error_in_gates_yaml_makes_a_negative_hold_bound_an_error(
     [v] = out["violations"]
     assert v["kind"] == "si_bound_violation" and v["severity"] == "error", v
     assert "hold" in v["msg"] and "Miller factor 0" in v["msg"], v
+
+
+SI_TWO_PATHS = _si_section(-0.30, 0.10, (
+    "chipflow_si_path max -0.30 b -> f2/D\n"
+    "chipflow_si_path max -0.10 f0/CLK -> f1/D\n"))
+
+
+def test_si_bound_waived_excuses_only_the_named_endpoints(
+        tmp_path, monkeypatch, capsys):
+    # #476: a waiver with a reason on f2/D leaves f1/D failing
+    code, out = _gate(tmp_path, monkeypatch, capsys,
+                      "worst slack max 1.90\nworst slack min 0.84\n"
+                      + SIGNOFF_NO_SI + SI_TWO_PATHS,
+                      "timing: {si_bound_waived: "
+                      "{f2/D: 'scan input, timed at 1/4 speed'}}\n")
+    assert code == 1, out
+    [v] = out["violations"]
+    assert v["kind"] == "si_bound_violation" and v["severity"] == "error", v
+    assert v["refs"] == ["f1/D"] and "f2/D" not in v["msg"], v
+    assert out["corners"]["nom_tt_025C_3v30"]["si_bound_waived_hit"] == [
+        "f2/D"], out
+
+
+def test_si_bound_waived_on_every_failing_endpoint_passes(
+        tmp_path, monkeypatch, capsys):
+    code, out = _gate(tmp_path, monkeypatch, capsys,
+                      "worst slack max 1.90\nworst slack min 0.84\n"
+                      + SIGNOFF_NO_SI + SI_TWO_PATHS,
+                      "timing:\n  si_bound_waived:\n"
+                      "    f2/D: scan input, timed at 1/4 speed\n"
+                      "    f1/D: shielded by hand, see spec.md\n")
+    assert code == 0 and out["violations"] == [], out
+    assert out["si_bound"]["waived"] == {
+        "f2/D": "scan input, timed at 1/4 speed",
+        "f1/D": "shielded by hand, see spec.md"}, out
+    assert out["corners"]["nom_tt_025C_3v30"]["si_bound_waived_hit"] == [
+        "f1/D", "f2/D"], out
+
+
+def test_a_negative_bound_with_no_named_path_is_never_waived(
+        tmp_path, monkeypatch, capsys):
+    code, out = _gate(tmp_path, monkeypatch, capsys,
+                      "worst slack max 1.90\nworst slack min 0.84\n"
+                      + SIGNOFF_NO_SI + _si_section(-0.30, 0.10),
+                      "timing: {si_bound_waived: {f2/D: reason}}\n")
+    assert code == 1, out
+    [v] = out["violations"]
+    assert v["kind"] == "si_bound_violation", v
+
+
+@pytest.mark.parametrize("waived", [
+    "{f2/D: ''}", "{f2/D: '  '}", "{f2/D: null}", "[f2/D]", "f2/D"])
+def test_a_si_bound_waiver_without_a_reason_refuses(
+        tmp_path, monkeypatch, capsys, waived):
+    code, out = _gate(tmp_path, monkeypatch, capsys,
+                      "worst slack max 1.90\nworst slack min 0.84\n"
+                      + SIGNOFF_NO_SI + SI_TWO_PATHS,
+                      f"timing: {{si_bound_waived: {waived}}}\n")
+    assert code == 2 and "si_bound_waived" in out["error"], out
+
+
+def test_spec_lint_refuses_a_si_bound_waiver_without_a_reason():
+    import speclib
+    base = {"top": "t", "requirements": [], "ports": {}}
+    kinds = lambda spec: {f["kind"] for f in speclib.lint_spec(spec)}
+    assert "bad_si_bound_waived" in kinds(
+        {**base, "timing": {"si_bound_waived": {"f2/D": ""}}})
+    assert "bad_si_bound_waived" not in kinds(
+        {**base, "timing": {"si_bound_waived": {"f2/D": "why"}}})
+
+
+def test_the_bound_lists_every_failing_endpoint_not_just_the_shown_ones():
+    # a waiver can only be judged against the whole failing list
+    tcl = check_timing.si_bound_tcl(Path("x.spef"))
+    assert f"-group_path_count {check_timing.SI_LIST_PATHS} " in tcl
+    assert check_timing.SI_LIST_PATHS > 10000
 
 
 def test_a_bad_si_bound_value_refuses(tmp_path, monkeypatch, capsys):
@@ -1206,8 +1293,11 @@ def test_real_opensta_bound_is_monotone_and_catches_a_planted_coupling(
     assert r["si_hold_ws"] <= r["hold_ws"], r
     ends = {end for _, _, end in r["si_paths"]["max"]}
     assert "f1/D" in ends, r          # the planted victim, named
-    [v] = check_timing.si_bound_violations(r, "tt_um_si", "warning")
-    assert "f1/D" in v["msg"] and v["severity"] == "warning", v
+    [v] = check_timing.si_bound_violations(r, "tt_um_si", "error")
+    assert "f1/D" in v["msg"] and v["severity"] == "error", v
+    # #476: every failing endpoint waived with a reason, the side passes
+    assert check_timing.si_bound_violations(
+        r, "tt_um_si", "error", {end: "test" for end in ends}) == []
     # the hold side on its own: inputs arriving late and outputs with hold
     # margin to spare, so f1/D (the coupled victim) is the worst hold path
     # and dropping its coupling cap (factor 0) must lower the worst hold

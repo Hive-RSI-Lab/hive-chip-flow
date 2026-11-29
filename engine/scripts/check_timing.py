@@ -95,8 +95,11 @@ because a design can meet setup and hold everywhere and still fail them:
     with no timing windows. Each corner's `si_bound_setup_ws` and
     `si_bound_hold_ws` are facts; a negative one is `si_bound_violation`,
     naming up to 20 failing startpoint -> endpoint paths, at the severity
-    gates.yaml's timing row sets in `si_bound` (`warning`, the default,
-    until the corpus has been timed with it; `error` fails the gate).
+    gates.yaml's timing row sets in `si_bound` (`error` since #476 timed
+    the corpus with it; `warning` when the row names none). spec.yaml
+    `timing.si_bound_waived` ({endpoint: reason}, the reason non-empty)
+    excuses named endpoints: a side whose every failing path ends at one
+    passes, and the hits are in each corner's `si_bound_waived_hit`.
   - a second extractor on the critical nets (issue #77): the SPEF every
     corner reads is OpenRCX's alone, so on one nominal corner
     (nom_tt_025C_3v30, else the first nom_*) the 20 nets on the worst
@@ -169,6 +172,9 @@ SI_PATH_MARK = "chipflow_si_path"
 SI_SETUP_FACTOR = 2.0
 SI_HOLD_FACTOR = 0.0
 SI_MAX_PATHS = 20
+# every failing endpoint is listed (one path each), not just the shown
+# 20, so a si_bound_waived endpoint can be told from an unwaived one
+SI_LIST_PATHS = 100000
 SI_PATH_RE = re.compile(
     rf"^{SI_PATH_MARK} (max|min) (\S+) (.+?) -> (.+?)\s*$", re.MULTILINE)
 SI_SEVERITIES = ("warning", "error")
@@ -188,7 +194,7 @@ def si_bound_tcl(spef: Path) -> str:
         "foreach chipflow_si_side {max min} {\n"
         "    foreach chipflow_pe [find_timing_paths -path_delay "
         f"$chipflow_si_side -slack_max 0 -sort_by_slack "
-        f"-group_path_count {SI_MAX_PATHS} "
+        f"-group_path_count {SI_LIST_PATHS} "
         "-endpoint_path_count 1] {\n"
         f'        puts "{SI_PATH_MARK} $chipflow_si_side '
         "[get_property $chipflow_pe slack] "
@@ -970,9 +976,23 @@ def jitter_source_violations(ws: Path, budgets: dict, top: str) -> list[dict]:
         "`source`", "opensta")]
 
 
-def si_bound_violations(r: dict, top: str, severity: str) -> list[dict]:
+def si_bound_waivers(spec: dict) -> dict:
+    """spec.yaml `timing.si_bound_waived`: {endpoint: reason} excused from
+    a negative crosstalk bound (#476)."""
+    w = speclib.si_bound_waivers(spec)
+    if w is None:
+        raise CheckError("spec.yaml timing.si_bound_waived must map each "
+                         "endpoint to a non-empty reason")
+    return w
+
+
+def si_bound_violations(r: dict, top: str, severity: str,
+                        waived: dict | None = None) -> list[dict]:
     """A negative crosstalk bound on one corner's run_corner() result, one
-    finding per side, naming the failing paths."""
+    finding per side, naming the failing paths. A side whose every failing
+    path ends at a `si_bound_waived` endpoint passes; a negative bound
+    with no path listed still fails."""
+    waived = waived or {}
     out = []
     for side, key, plain_key, factor in (
             ("setup", "si_setup_ws", "setup_ws", SI_SETUP_FACTOR),
@@ -983,8 +1003,12 @@ def si_bound_violations(r: dict, top: str, severity: str) -> list[dict]:
         # worst first and at most SI_MAX_PATHS: OpenSTA's -group_path_count
         # is per path group, so a design with several clocks lists more,
         # in group order
-        paths = sorted(r.get("si_paths", {}).get(
-            "max" if side == "setup" else "min", []))[:SI_MAX_PATHS]
+        listed = r.get("si_paths", {}).get(
+            "max" if side == "setup" else "min", [])
+        if listed and all(end in waived for _, _, end in listed):
+            continue
+        paths = sorted(p for p in listed
+                       if p[2] not in waived)[:SI_MAX_PATHS]
         named = [f"{start} -> {end} ({slack:.4f}ns)"
                  for slack, start, end in paths]
         out.append(checklib.violation(
@@ -1153,6 +1177,7 @@ def run(argv=None):
     except clock_budget.ClockBudgetError as exc:
         raise CheckError(f"spec.yaml {exc}; spec_lint names it too") from exc
     si_severity = si_bound_severity()
+    si_waived = si_bound_waivers(spec)
     pex_severity = pex_xcheck_severity()
     pdk_root = _pdk_root()
     sdc, env_tcl = signoff_sdc(ws, final_dir.parent, pdk_root)
@@ -1197,7 +1222,8 @@ def run(argv=None):
                 [], f"corner {r['corner']}: {line}", "opensta",
                 corner=r["corner"]))
         violations.extend(signoff_violations(r, top, waived))
-        violations.extend(si_bound_violations(r, top, si_severity))
+        violations.extend(si_bound_violations(r, top, si_severity,
+                                              si_waived))
         violations.extend(uncertainty_violations(
             r["clock_uncertainty"], budgets, top, r["corner"],
             r.get("pin_uncertainty", ()), r.get("uncertainty_via_inter", ())))
@@ -1207,11 +1233,15 @@ def run(argv=None):
             "multiple_clock": r["check_setup"].get("multiple_clock", []),
             "clock_uncertainty_ns": r["clock_uncertainty"],
             "si_bound_setup_ws": _finite(r.get("si_setup_ws")),
-            "si_bound_hold_ws": _finite(r.get("si_hold_ws"))}
+            "si_bound_hold_ws": _finite(r.get("si_hold_ws")),
+            "si_bound_waived_hit": sorted(
+                {end for side in ("max", "min")
+                 for _, _, end in r.get("si_paths", {}).get(side, [])
+                 if end in si_waived})}
 
     violations.extend(jitter_source_violations(ws, budgets, top))
     violations.extend(pex_violations(xc, top, pex_severity))
-    extra = {"si_bound": {"severity": si_severity,
+    extra = {"si_bound": {"severity": si_severity, "waived": si_waived,
                           "setup_factor": SI_SETUP_FACTOR,
                           "hold_factor": SI_HOLD_FACTOR},
              "pex_xcheck": {"severity": pex_severity, **xc}}

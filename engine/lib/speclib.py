@@ -686,6 +686,21 @@ def harden_signoff(spec: dict) -> dict | None:
     return hs
 
 
+def si_bound_waivers(spec: dict) -> dict | None:
+    """spec.yaml `timing.si_bound_waived` ({} when absent), or None when
+    malformed: a mapping of timing endpoint (a pin or port name, as the
+    crosstalk-bound finding prints it) to a non-empty reason (#476)."""
+    timing = spec.get("timing", {}) if isinstance(spec, dict) else {}
+    if not isinstance(timing, dict):
+        return {}
+    w = timing.get("si_bound_waived", {})
+    if not isinstance(w, dict) or not all(
+            isinstance(k, str) and k.strip() and isinstance(r, str)
+            and r.strip() for k, r in w.items()):
+        return None
+    return w
+
+
 def matching_by_name(name) -> bool:
     """Does a measure's name say it is matching-sensitive? True when one
     of its `_`-separated tokens (case-insensitive) is in
@@ -1210,6 +1225,11 @@ def lint_spec(spec: dict, rel_path: str = "spec/spec.yaml") -> list[dict]:
             "floating_nets_waived ({net: non-empty reason}), "
             "drv_pins_waived ({pin: non-empty reason}) and qor_regressions "
             "(warning or error), nothing else")
+
+    if si_bound_waivers(spec) is None:
+        bad("bad_si_bound_waived",
+            "'timing.si_bound_waived' takes {endpoint: non-empty reason}: "
+            "each crosstalk-bound endpoint it excuses with why")
 
     clock = spec.get("clock")
     if clock is not None:
