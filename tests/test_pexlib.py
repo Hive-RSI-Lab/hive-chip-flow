@@ -15,6 +15,7 @@ ENGINE = REPO / "engine"
 sys.path.insert(0, str(ENGINE / "scripts"))
 sys.path.insert(0, str(ENGINE / "lib"))
 
+import calibrate_magic_sidewall  # noqa: E402
 import check_timing  # noqa: E402
 import checklib  # noqa: E402
 import pexlib  # noqa: E402
@@ -53,10 +54,13 @@ def test_parse_spef_reads_units_and_the_name_map():
     got = pexlib.parse_spef(spef({"*1": (0.012, [0.01, 0.005]),
                                   "*2": (0.003, []),
                                   "plain": (0.0005, [0.1])}))
-    assert got["a"] == pytest.approx({"c_ff": 12.0, "r_ohm": 15.0})
+    assert got["a"] == pytest.approx({"c_ff": 12.0, "r_ohm": 15.0,
+                                      "pins": 1})
     # escapes dropped, so the name matches magic's and OpenSTA's
-    assert got["b[0]"] == pytest.approx({"c_ff": 3.0, "r_ohm": 0.0})
-    assert got["plain"] == pytest.approx({"c_ff": 0.5, "r_ohm": 100.0})
+    assert got["b[0]"] == pytest.approx({"c_ff": 3.0, "r_ohm": 0.0,
+                                         "pins": 1})
+    assert got["plain"] == pytest.approx({"c_ff": 0.5, "r_ohm": 100.0,
+                                          "pins": 1})
 
 
 def test_parse_spef_refuses_an_unknown_unit_and_an_empty_file():
@@ -178,25 +182,41 @@ def _nets(*names):
     return [(n, 0.5 + i) for i, n in enumerate(names)]
 
 
-def test_compare_flags_only_past_both_tolerance_and_floor():
+def test_compare_flags_past_both_either_way_round_less_the_pin_offset():
     sp = {"ok": {"c_ff": 10.0, "r_ohm": 100.0},
           "hi_c": {"c_ff": 10.0, "r_ohm": 100.0},
+          "rcx_hi": {"c_ff": 10.0, "r_ohm": 100.0, "pins": 3},
+          "pinny": {"c_ff": 1.0, "r_ohm": 5.0, "pins": 3},
           "tiny": {"c_ff": 1.0, "r_ohm": 5.0},
-          "hi_r": {"c_ff": 10.0, "r_ohm": 100.0}}
-    mc = {"ok": 11.0, "hi_c": 13.0, "tiny": 1.9, "hi_r": 10.0}
-    mr = {"ok": 90.0, "hi_c": 100.0, "tiny": 12.0, "hi_r": 130.0}
-    out = pexlib.compare(_nets("ok", "hi_c", "tiny", "hi_r", "gone"),
-                         sp, mc, mr, {"hi_r": 15.0})
+          "hi_r": {"c_ff": 10.0, "r_ohm": 100.0},
+          "edge_r": {"c_ff": 10.0, "r_ohm": 100.0}}
+    mc = {"ok": 11.0, "hi_c": 15.5, "rcx_hi": 7.7, "pinny": 2.9,
+          "tiny": 1.9, "hi_r": 10.0, "edge_r": 10.0}
+    mr = {"ok": 90.0, "hi_c": 100.0, "rcx_hi": 100.0, "pinny": 5.0,
+          "tiny": 12.0, "hi_r": 140.0, "edge_r": 135.0}
+    out = pexlib.compare(_nets(*sp, "gone"), sp, mc, mr, {"hi_r": 15.0})
     rows = {r["net"]: r for r in out["nets"]}
-    assert not rows["ok"]["c_mismatch"] and not rows["ok"]["r_mismatch"]
-    assert rows["hi_c"]["c_mismatch"] and rows["hi_c"]["c_ratio"] == 1.3
-    # 90 % high but under the 1 fF / 10 ohm floors
-    assert not rows["tiny"]["c_mismatch"] and not rows["tiny"]["r_mismatch"]
-    # 130 ohm of wire plus 15 of vias against 100: x1.45
-    assert rows["hi_r"]["r_mismatch"] and rows["hi_r"]["r_ratio"] == 1.45
+    flagged = {n for n, r in rows.items() if r["c_mismatch"]}
+    assert flagged == {"hi_c", "rcx_hi"}, rows
+    assert rows["hi_c"]["c_ratio"] == 1.55
+    # OpenRCX reading high: magic's 7.7 fF less 3 pins x 0.4 is 6.5, so
+    # 10 against 6.5 is past x1.5 and 1 fF - though only 2.3 fF and
+    # 23 % below OpenRCX as magic read it
+    assert rows["rcx_hi"]["magic_c_less_pins_ff"] == 6.5
+    assert rows["rcx_hi"]["c_ratio_less_pins"] == pytest.approx(0.65)
+    # 2.9x as read, but 1.7 against 1.0 fF once the 3 pins are off:
+    # inside the floor; tiny is inside it as read
+    assert rows["pinny"]["c_ratio"] == 2.9
+    assert rows["pinny"]["magic_c_less_pins_ff"] == 1.7
+    # 140 ohm of wire plus 15 of vias against 100: x1.55, past 40 % and
+    # 10 ohm; 135 is not past 40 %; tiny's 12 against 5 is not past 10
+    assert {n for n, r in rows.items() if r["r_mismatch"]} == {"hi_r"}
+    assert rows["hi_r"]["r_ratio"] == 1.55
     assert out["unmatched"] == ["gone"]
-    assert out["c"]["worst_net"] == "tiny" and out["c"]["worst"] == 1.9
-    assert out["thresholds"]["c_tol"] == pexlib.C_TOL
+    assert out["c"]["worst_net"] == "pinny" and out["c"]["worst"] == 2.9
+    assert out["thresholds"] == {
+        "c_tol": 0.5, "r_tol": 0.4, "c_floor_ff": 1.0, "c_pin_ff": 0.4,
+        "r_floor_ohm": 10.0}
 
 
 def test_a_zero_openrcx_figure_is_judged_by_the_floor():
@@ -236,17 +256,144 @@ def test_halving_one_nets_caps_in_the_spef_flags_it_by_name():
     clean = pexlib.compare(crit, pexlib.parse_spef(spef(nets)),
                            magic_c, magic_r, {})
     assert check_timing.pex_violations(
-        {"corner": "nom_tt_025C_3v30", **clean}, "t", "warning") == []
+        {"corner": "nom_tt_025C_3v30", **clean}, "t", "error") == []
     halved = dict(nets, n7=(nets["n7"][0] / 2, nets["n7"][1]))
     out = pexlib.compare(crit, pexlib.parse_spef(spef(halved)),
                          magic_c, magic_r, {})
     [v] = check_timing.pex_violations(
-        {"corner": "nom_tt_025C_3v30", **out}, "t", "warning")
-    assert v["kind"] == "pex_mismatch" and v["severity"] == "warning"
-    assert v["refs"] == ["n7"] and "n7 (C x2.0" in v["msg"], v
+        {"corner": "nom_tt_025C_3v30", **out}, "t", "error")
+    assert v["kind"] == "pex_mismatch" and v["severity"] == "error"
+    # 11 fF halved to 5.5 against magic's 11 less its one pin's 0.4 fF
+    assert v["refs"] == ["n7"] and "n7 (C x1.9273" in v["msg"], v
+
+
+# counter8's 57 nets as calibrated magic and OpenRCX read them (#395),
+# recorded from one harden: OpenRCX fF, magic fF, pins on the net. The
+# slow tests run magic for real; this pins the rule to what it measured.
+COUNTER8_C = {
+    "_16_": (0.161, 1.394, 2), "net15": (0.218, 0.839, 2),
+    "_22_": (0.401, 1.604, 2), "net32": (0.441, 0.728, 2),
+    "net8": (0.485, 1.392, 2), "net2": (0.492, 1.682, 2),
+    "_01_": (0.629, 1.730, 2), "rst_n": (0.639, 0.944, 2),
+    "_23_": (0.693, 1.918, 2), "_06_": (0.696, 1.538, 2),
+    "rst_n_sync_q1": (0.955, 1.487, 2), "net5": (1.003, 1.701, 2),
+    "_07_": (1.038, 2.057, 2), "_19_": (1.075, 2.397, 2),
+    "net11": (1.208, 2.018, 2), "uo_out[5]": (1.344, 2.522, 3),
+    "net3": (1.349, 2.144, 2), "net4": (1.395, 2.665, 3),
+    "uo_out[6]": (1.472, 2.034, 3), "_15_": (1.549, 2.337, 2),
+    "net13": (1.658, 2.482, 2), "_02_": (1.677, 2.794, 2),
+    "uo_out[2]": (1.749, 2.894, 3), "uo_out[1]": (1.784, 2.918, 3),
+    "_00_": (1.809, 2.559, 2), "uo_out[3]": (1.819, 3.078, 3),
+    "uo_out[0]": (1.898, 3.122, 3), "uo_out[4]": (1.953, 3.065, 3),
+    "uo_out[7]": (2.038, 3.163, 3), "net1": (2.062, 2.943, 3),
+    "_03_": (2.084, 3.038, 2), "_17_": (2.168, 2.924, 2),
+    "_13_": (2.182, 3.697, 3), "_05_": (2.205, 2.860, 2),
+    "_09_": (2.324, 3.221, 2), "net10": (2.491, 3.657, 3),
+    "_04_": (2.511, 3.519, 2), "_21_": (2.789, 3.999, 2),
+    "_20_": (2.921, 3.872, 2), "_14_": (3.318, 5.826, 3),
+    "_24_": (3.335, 4.409, 2), "net7": (3.608, 6.372, 6),
+    "_08_": (3.651, 4.727, 2), "net9": (4.305, 5.197, 2),
+    "_18_": (4.506, 5.748, 2), "net6": (4.656, 5.803, 4),
+    "net12": (5.484, 6.827, 4), "_11_": (7.277, 8.369, 3),
+    "_12_": (7.829, 10.116, 7), "clknet_0_clk": (8.424, 10.710, 3),
+    "_10_": (8.701, 10.370, 4), "net16": (9.232, 11.570, 7),
+    "clk": (9.255, 8.407, 2), "clknet_1_0__leaf_clk": (9.419, 11.637, 7),
+    "net14": (9.882, 11.768, 6), "clknet_1_1__leaf_clk": (18.546, 19.529, 6),
+    "rst_n_sync_q2": (22.885, 24.162, 7)}
+
+
+def _counter8_flags(scale=1.0, at_least=0.0):
+    return [n for n, (rcx, mag, pins) in COUNTER8_C.items()
+            if rcx >= at_least and pexlib._off(
+                max(mag - pexlib.C_PIN_FF * pins, 0.0), rcx * scale,
+                pexlib.C_TOL, pexlib.C_FLOOR_FF)]
+
+
+def test_counter8_is_clean_and_its_scaled_spef_is_caught_both_ways():
+    """No counter8 net is a mismatch, while OpenRCX's C halved or doubled
+    is caught on nearly every net of 2 fF or more - the doubling being
+    the one that hides a hold failure."""
+    assert _counter8_flags() == []
+    big = [n for n, (rcx, _, _) in COUNTER8_C.items() if rcx >= 2.0]
+    assert len(big) == 29
+    assert len(_counter8_flags(0.5, 2.0)) >= 26
+    assert len(_counter8_flags(2.0, 2.0)) >= 28
+    assert len(_counter8_flags(1.5, 2.0)) >= 15
+    # a zero OpenRCX figure: the floor alone judges it
+    assert not pexlib._off(0.9, 0.0, pexlib.C_TOL, pexlib.C_FLOOR_FF)
+    assert pexlib._off(1.1, 0.0, pexlib.C_TOL, pexlib.C_FLOOR_FF)
 
 
 # ------------------------------------------------------------ real tools
+
+TECH = """tech
+  format 35
+end
+
+extract
+ style ngspice variant (1),(2)
+ defaultsidewall allm1 metal1 40.512 -0.053
+ defaultsidewall allm2 metal2 46.736 0.289
+ variant (2)
+ defaultsidewall allm2 metal2 50 0.3
+end
+"""
+CAL = {"Metal2": {"c": 103.67, "offset": 0.233, "pdk_c": 46.736,
+                  "pdk_offset": 0.289}}
+
+
+def test_calibrated_tech_sets_only_the_first_rule_of_each_layer(tmp_path):
+    (tmp_path / "pdk.tech").write_text(TECH, encoding="utf-8")
+    out = pexlib.calibrated_tech(tmp_path / "pdk.tech",
+                                 tmp_path / "cal.tech", CAL)
+    text = out.read_text(encoding="utf-8")
+    assert " defaultsidewall allm2 metal2 103.67 0.233\n" in text
+    assert " defaultsidewall allm2 metal2 50 0.3\n" in text   # variant
+    assert " defaultsidewall allm1 metal1 40.512 -0.053\n" in text
+    assert text.count("\n") == TECH.count("\n")
+
+
+def test_calibrated_tech_refuses_a_moved_pdk_rule_or_a_missing_one(tmp_path):
+    (tmp_path / "pdk.tech").write_text(
+        TECH.replace("46.736 0.289", "47 0.289"), encoding="utf-8")
+    with pytest.raises(pexlib.PexError, match="re-run"):
+        pexlib.calibrated_tech(tmp_path / "pdk.tech", tmp_path / "o", CAL)
+    cal3 = {"Metal3": dict(CAL["Metal2"])}
+    with pytest.raises(pexlib.PexError, match="allm3 metal3"):
+        pexlib.calibrated_tech(tmp_path / "pdk.tech", tmp_path / "o", cal3)
+    with pytest.raises(pexlib.PexError, match="cannot read"):
+        pexlib.calibrated_tech(tmp_path / "none.tech", tmp_path / "o", CAL)
+
+
+def test_the_shipped_calibration_fits_the_installed_pdk_tech():
+    cal = pexlib.load_sidewall_cal()
+    assert sorted(cal) == [f"Metal{i}" for i in range(1, 6)]
+    tech = _magic_tech(check_timing._pdk_root())
+    if not tech.is_file():
+        pytest.skip(f"no gf180mcuD magic tech at {tech}")
+    pexlib.calibrated_tech(tech, Path("/dev/null"), cal)
+
+
+def test_a_broken_calibration_file_refuses(tmp_path):
+    bad = tmp_path / "cal.yaml"
+    bad.write_text("sidewall:\n  Metal2: {c: 1}\n", encoding="utf-8")
+    with pytest.raises(pexlib.PexError, match="sidewall calibration"):
+        pexlib.load_sidewall_cal(bad)
+    bad.write_text("sidewall: [\n", encoding="utf-8")
+    with pytest.raises(pexlib.PexError):
+        pexlib.load_sidewall_cal(bad)
+
+
+def test_magic_script_loads_the_calibrated_tech_first(tmp_path):
+    lines = pexlib.magic_script(tmp_path / "t.tlef", [], tmp_path / "d.def",
+                                "top", tech=tmp_path / "cal.tech"
+                                ).splitlines()
+    assert lines[0].startswith("tech load ") and "cal.tech" in lines[0]
+    assert lines[1].startswith("lef read ")
+    plain = pexlib.magic_script(tmp_path / "t.tlef", [], tmp_path / "d.def",
+                                "top")
+    assert "tech load" not in plain
+
 
 def _magic_tech(pdk_root: Path) -> Path:
     return pdk_root / "gf180mcuD" / "libs.tech" / "magic" / "gf180mcuD.tech"
@@ -265,50 +412,57 @@ def _pdk_m2_ff(pdk_root: Path, width_um: float, length_um: float) -> float:
     return (area * width_um * length_um + per * 2 * length_um) / 1000
 
 
+def _wires_def(layer: str, wires: list[tuple[str, float, float]],
+               length_um: float) -> str:
+    return calibrate_magic_sidewall.wires_def(layer, wires, length_um)
+
+
 def _one_wire_def(width_um: float, length_um: float) -> str:
-    """One Metal2 net, min width, with a pin at one end named as the net
-    (as LibreLane names an I/O net; magic names a node by its label)."""
-    dbu = 2000
-    w = int(width_um * dbu)
-    h, x, y0, y1 = w // 2, 20000, 20000, 20000 + int(length_um * dbu)
-    pins = (f"- w + NET w + DIRECTION INPUT + USE SIGNAL + PORT + LAYER "
-            f"Metal2 ( -{h} -{h} ) ( {h} {h} ) + PLACED ( {x} {y0} ) N ;")
-    return (
-        'VERSION 5.8 ;\nDIVIDERCHAR "/" ;\nBUSBITCHARS "[]" ;\n'
-        f"DESIGN wire ;\nUNITS DISTANCE MICRONS {dbu} ;\n"
-        f"DIEAREA ( 0 0 ) ( 60000 {y1 + 20000} ) ;\n"
-        f"PINS 1 ;\n{pins}\nEND PINS\nNETS 1 ;\n"
-        f"- w ( PIN w ) + USE SIGNAL + ROUTED Metal2 "
-        f"( {x} {y0} ) ( * {y1} ) ;\nEND NETS\nEND DESIGN\n")
+    """One min-width Metal2 net, w."""
+    return _wires_def("Metal2", [("w", 10.0, width_um)], length_um)
 
 
-@pytest.fixture(scope="module")
-def m2_wire(tmp_path_factory):
-    """A 100 um min-width Metal2 wire, extracted by magic (pexlib, as the
-    gate runs it) and by OpenRCX (as LibreLane runs it), with the PDK's
-    own figure for it."""
+def _gf180_inputs():
+    """(PDK root, tech LEF, OpenRCX nom rules, magic tech), or a skip."""
     pdk_root = check_timing._pdk_root()
     pdk = pdk_root / "gf180mcuD"
     tlef = (pdk / "libs.ref" / "gf180mcu_fd_sc_mcu7t5v0" / "techlef"
             / "gf180mcu_fd_sc_mcu7t5v0__nom.tlef")
     rules = pdk / "libs.tech" / "librelane" / "rules.openrcx.gf180mcuD.nom"
-    if not tlef.is_file() or not rules.is_file():
-        pytest.skip(f"no gf180mcuD tech LEF / OpenRCX rules under {pdk}")
-    width, length = 0.28, 100.0
-    d = tmp_path_factory.mktemp("m2_wire")
-    (d / "wire.def").write_text(_one_wire_def(width, length),
-                                encoding="utf-8")
-    caps, _ = pexlib.extract(check_timing.EDA_BIN, checklib.run_tool, tlef,
-                             [], d / "wire.def", "wire", d / "magic", 300)
+    if not (tlef.is_file() and rules.is_file()
+            and _magic_tech(pdk_root).is_file()):
+        pytest.skip(f"no gf180mcuD tech LEF / OpenRCX rules / magic tech "
+                    f"under {pdk}")
+    return pdk_root, tlef, rules, _magic_tech(pdk_root)
+
+
+def _openrcx(d: Path, tlef: Path, rules: Path, def_path: Path) -> dict:
+    """OpenRCX on def_path as LibreLane runs it: parse_spef()'s nets."""
     (d / "rcx.tcl").write_text(
-        f"read_lef {tlef}\nread_def {d / 'wire.def'}\n"
+        f"read_lef {tlef}\nread_def {def_path}\n"
         "define_process_corner -ext_model_index 0 X\n"
         f"extract_parasitics -ext_model_file {rules} -lef_res\n"
         f"write_spef {d / 'wire.spef'}\nexit\n", encoding="utf-8")
     subprocess.run([str(check_timing.EDA_BIN), "openroad", "-exit",
                     str(d / "rcx.tcl")], cwd=d, capture_output=True,
                    stdin=subprocess.DEVNULL, timeout=300)
-    rcx = pexlib.parse_spef((d / "wire.spef").read_text(encoding="utf-8"))
+    return pexlib.parse_spef((d / "wire.spef").read_text(encoding="utf-8"))
+
+
+@pytest.fixture(scope="module")
+def m2_wire(tmp_path_factory):
+    """A 100 um min-width Metal2 wire, extracted by magic (pexlib, as the
+    gate runs it: calibrated) and by OpenRCX (as LibreLane runs it), with
+    the PDK's own figure for it."""
+    pdk_root, tlef, rules, mtech = _gf180_inputs()
+    width, length = 0.28, 100.0
+    d = tmp_path_factory.mktemp("m2_wire")
+    (d / "wire.def").write_text(_one_wire_def(width, length),
+                                encoding="utf-8")
+    caps, _ = pexlib.extract(check_timing.EDA_BIN, checklib.run_tool, tlef,
+                             [], d / "wire.def", "wire", d / "magic", 300,
+                             magic_tech=mtech)
+    rcx = _openrcx(d, tlef, rules, d / "wire.def")
     return {"pdk": _pdk_m2_ff(pdk_root, width, length),
             "magic": caps["w"], "rcx": rcx["w"]["c_ff"]}
 
@@ -321,10 +475,12 @@ def test_magic_lands_one_metal2_wire_within_10pct_of_the_pdk(m2_wire):
 
 @pytest.mark.slow
 @pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
-    "#77: OpenRCX's gf180mcuD nom rules put an isolated min-width Metal2 "
-    "wire 16 % over the PDK's area+fringe figure (8.23 fF against 7.08); "
-    "strict, so the day the rules agree this turns into a failure to "
-    "remove the mark"))
+    "#77/#395: OpenRCX's gf180mcuD nom rules put an isolated min-width "
+    "Metal2 wire 16 % over the PDK's area+fringe figure (8.23 fF against "
+    "7.08) and 14 % over the field solve's 72.0 aF/um (7.20 fF, "
+    "engine/reference/magic_sidewall_cal.yaml) - high, so conservative "
+    "for setup; strict, so the day the rules agree this turns into a "
+    "failure to remove the mark"))
 def test_openrcx_lands_one_metal2_wire_within_10pct_of_the_pdk(m2_wire):
     assert m2_wire["rcx"] == pytest.approx(m2_wire["pdk"], rel=0.10), m2_wire
 
@@ -335,3 +491,44 @@ def test_openrcx_reads_the_metal2_wire_at_most_25pct_high(m2_wire):
     move further from the PDK's the cross-check's 25 % C tolerance stops
     meaning anything on an isolated wire."""
     assert 1.0 < m2_wire["rcx"] / m2_wire["pdk"] < 1.25, m2_wire
+
+
+REF_CASES = [(m, c) for m in ("Metal1", "Metal2", "Metal3", "Metal4",
+                              "Metal5") for c in ("iso", "s1", "s4")]
+
+
+@pytest.fixture(scope="module")
+def ref_wires(tmp_path_factory):
+    """Each REF_CASES layout (a min-width wire alone, or a pair at 1x and
+    4x min spacing, 100 um long), extracted by calibrated magic and by
+    OpenRCX, against the field solve's figure for it (#395)."""
+    pdk_root, tlef, rules, mtech = _gf180_inputs()
+    import yaml
+    ref = yaml.safe_load(pexlib.SIDEWALL_CAL.read_text(encoding="utf-8")
+                         )["reference"]
+    length, out = 100.0, {}
+    for layer, case in REF_CASES:
+        wires = calibrate_magic_sidewall.pair(
+            layer, None if case == "iso" else int(case[1:]))
+        d = tmp_path_factory.mktemp(f"{layer}_{case}")
+        (d / "w.def").write_text(_wires_def(layer, wires, length),
+                                 encoding="utf-8")
+        caps, _ = pexlib.extract(check_timing.EDA_BIN, checklib.run_tool,
+                                 tlef, [], d / "w.def", "wire", d / "magic",
+                                 300, magic_tech=mtech)
+        rcx = _openrcx(d, tlef, rules, d / "w.def")
+        out[layer, case] = {"ref": ref[layer][case]["ctot"] * length / 1000,
+                            "magic": caps["a"], "rcx": rcx["a"]["c_ff"]}
+    return out
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("layer,case", REF_CASES)
+def test_both_extractors_hold_the_field_solve(ref_wires, layer, case):
+    """Calibrated magic lands each case within 12 % of the solve (0.90-
+    1.02x measured); OpenRCX reads it 0-30 % high (1.01-1.25x), and so
+    the two stay inside pexlib.C_TOL of each other on every case."""
+    r = ref_wires[layer, case]
+    assert r["magic"] == pytest.approx(r["ref"], rel=0.12), r
+    assert 0.95 < r["rcx"] / r["ref"] < 1.30, r
+    assert abs(r["magic"] / r["rcx"] - 1) <= pexlib.C_TOL, r

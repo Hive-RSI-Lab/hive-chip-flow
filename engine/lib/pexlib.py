@@ -16,12 +16,24 @@ SPEF's:
     plus the net's DEF vias at the tech LEF's per-cut RESISTANCE (magic's
     lumped figure has no vias; OpenRCX's -lef_res counts them).
 
-What the two figures mean against each other was measured on counter8
-(issue #77's comment) before this landed: magic counts the cell-pin metal
-OpenRCX leaves to the liberty, so a short net reads high, and OpenRCX's
-rules carry about twice magic's sidewall coupling, so a long net among
-neighbours reads low. So a mismatch is a warning until the thresholds are
-calibrated against a reference extraction, never yet an error.
+What the two figures mean against each other (issue #395): a 2D field
+solve of gf180's wires (fieldsolve2d) is the reference. magic's PDK
+sidewall rules carry about half the solver's coupling, so pexlib loads a
+copy of the tech with the sidewall rules fitted to the solver
+(reference/magic_sidewall_cal.yaml, calibrate_magic_sidewall.py); that
+magic reads the M1-M5 wire fixtures within 10 % of the solver, OpenRCX
+1 % to 25 % above it. On a routed block the two then differ by an offset
+more than a ratio: on counter8 calibrated magic reads nearly every net
+0.3 to 2.8 fF above OpenRCX, about 0.4 fF per pin on the net (0.15 to
+0.84 per pin over its 57 nets: the cell-pin metal OpenRCX leaves to the
+liberty, the via landings and rail crossings at each pin), so a long
+net agrees within 25 % and a short one reads up to 8x. pexlib takes
+C_PIN_FF per pin (the pins from the SPEF's *CONN) off magic's figure
+and then calls a net a C mismatch when the two differ past both
+C_TOL - the larger figure over the smaller, either way round - and
+C_FLOOR_FF. On counter8 no net is flagged, and scaling OpenRCX's C by
+0.5 or 2 flags 26 and 28 of its 29 nets of 2 fF or more. R is a
+mismatch past both R_TOL and R_FLOOR_OHM, the same way.
 """
 from __future__ import annotations
 
@@ -32,11 +44,19 @@ import statistics
 import subprocess
 from pathlib import Path
 
-C_TOL = 0.25          # |magic/OpenRCX - 1| above this is a C mismatch
-R_TOL = 0.40          # ... and above this an R mismatch
-# a difference this small cannot move a path's delay by anything STA
-# reports, whatever the ratio (a 0.3 fF net read at 1.3 fF)
-C_FLOOR_FF = 1.0
+import yaml
+
+SIDEWALL_CAL = (Path(__file__).resolve().parents[1] / "reference"
+                / "magic_sidewall_cal.yaml")
+# a C mismatch: magic (less C_PIN_FF per pin) and OpenRCX apart by more
+# than C_TOL of the smaller figure and by more than C_FLOOR_FF
+C_TOL = 0.50
+C_FLOOR_FF = 1.0      # a few ps at the weakest cell's drive
+# magic's offset over OpenRCX per pin on the net (pexlib's docstring):
+# counter8's median, 0.4 fF; its spread, 0.15-0.84, is what C_TOL and
+# C_FLOOR_FF still have to cover on a short net
+C_PIN_FF = 0.4
+R_TOL = 0.40          # ... and an R mismatch past both of these
 R_FLOOR_OHM = 10.0
 # magic's resistclasses are in milliohms per square; the routing metals sit
 # far below 1 ohm/sq, poly, diffusion and wells far above. Only metal is
@@ -152,8 +172,9 @@ _R_UNITS = {"OHM": 1.0, "KOHM": 1e3, "MOHM": 1e6}
 
 
 def parse_spef(text: str) -> dict[str, dict]:
-    """{net: {"c_ff": total C, "r_ohm": sum of *RES segments}} from a SPEF,
-    names through its *NAME_MAP and with escapes dropped."""
+    """{net: {"c_ff": total C, "r_ohm": sum of *RES segments, "pins":
+    *CONN entries}} from a SPEF, names through its *NAME_MAP and with
+    escapes dropped."""
     units = {"C": 1e3, "R": 1.0}   # the SPEF default would be PF / OHM
     for kind, mult, unit in _UNIT_RE.findall(text):
         table = _C_UNITS if kind == "C" else _R_UNITS
@@ -178,11 +199,16 @@ def parse_spef(text: str) -> dict[str, dict]:
             continue
         if head == "*D_NET" and len(t) >= 3:
             cur = unescape(names.get(t[1], t[1]))
-            nets[cur] = {"c_ff": float(t[2]) * units["C"], "r_ohm": 0.0}
+            nets[cur] = {"c_ff": float(t[2]) * units["C"], "r_ohm": 0.0,
+                         "pins": 0}
             section = None
             continue
-        if head in ("*P", "*I", "*N"):
-            continue                    # a *CONN entry or a node position
+        if head in ("*P", "*I"):
+            if section == "*CONN" and cur:
+                nets[cur]["pins"] += 1
+            continue                    # a *CONN entry
+        if head == "*N":
+            continue                    # a node position
         if head.startswith("*") and not re.fullmatch(r"\*\d+", head):
             # *CONN, *CAP, *RES, *INDUC, *END, *PORTS, a header keyword:
             # only *RES lines are R, and any header closes the name map
@@ -199,12 +225,68 @@ def parse_spef(text: str) -> dict[str, dict]:
 
 # --------------------------------------------------------------- magic side
 
+def load_sidewall_cal(path: Path = SIDEWALL_CAL) -> dict:
+    """{layer: {c, offset, pdk_c, pdk_offset}} from the calibration file."""
+    try:
+        data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+        cal = data["sidewall"]
+        for layer, v in cal.items():
+            for key in ("c", "offset", "pdk_c", "pdk_offset"):
+                float(v[key])
+    except (OSError, yaml.YAMLError, KeyError, TypeError, ValueError) as exc:
+        raise PexError(f"cannot read the sidewall calibration {path}: "
+                       f"{exc}") from exc
+    return cal
+
+
+def calibrated_tech(pdk_tech: Path, out: Path, cal: dict | None = None):
+    """Write to `out` a copy of the PDK's magic tech whose first (nominal)
+    `defaultsidewall allmN metalN c off` line per calibrated layer carries
+    the calibration's c and off (#395: magic applies about half the rule's
+    coupling). A line whose PDK figures are not the ones the calibration
+    was fitted from is a refusal: the PDK moved under it."""
+    cal = load_sidewall_cal() if cal is None else cal
+    try:
+        text = Path(pdk_tech).read_text(encoding="utf-8")
+    except OSError as exc:
+        raise PexError(f"cannot read the PDK's magic tech {pdk_tech}: "
+                       f"{exc}") from exc
+    for layer, v in cal.items():
+        n = re.fullmatch(r"Metal(\d)", layer)
+        if not n:
+            raise PexError(f"sidewall calibration names {layer!r}, not a "
+                           "MetalN layer")
+        i = n.group(1)
+        rule = re.compile(rf"^(\s*defaultsidewall\s+allm{i}\s+metal{i}\s+)"
+                          r"(\S+)\s+(\S+)", re.M)
+        m = rule.search(text)
+        if not m:
+            raise PexError(f"{pdk_tech} has no `defaultsidewall allm{i} "
+                           f"metal{i}` line to calibrate")
+        if (abs(float(m.group(2)) - float(v["pdk_c"])) > 1e-6
+                or abs(float(m.group(3)) - float(v["pdk_offset"])) > 1e-6):
+            raise PexError(
+                f"{pdk_tech}'s {layer} sidewall rule reads {m.group(2)} "
+                f"{m.group(3)}, not the {v['pdk_c']} {v['pdk_offset']} the "
+                f"calibration in {SIDEWALL_CAL.name} was fitted from - "
+                "re-run engine/scripts/calibrate_magic_sidewall.py")
+        text = (text[:m.start()] + m.group(1)
+                + f"{float(v['c']):g} {float(v['offset']):g}" + text[m.end():])
+    out = Path(out)
+    out.write_text(text, encoding="utf-8")
+    return out
+
+
 def magic_script(tech_lef: Path, lefs: list[Path], def_path: Path,
-                 top: str, out_name: str = "flat") -> str:
+                 top: str, out_name: str = "flat",
+                 tech: Path | None = None) -> str:
     """magic Tcl that reads the routed DEF over the LEFs, flattens it (a
     hierarchical extraction leaves each cell's pin metal in the cell,
-    off the net) and writes one ext2spice netlist with every capacitor."""
-    lines = [f"lef read {_q(tech_lef)}"]
+    off the net) and writes one ext2spice netlist with every capacitor.
+    With `tech`, that magic tech (calibrated_tech()'s copy) is loaded over
+    the PDK's first."""
+    lines = [f"tech load {_q(tech)}"] if tech else []
+    lines += [f"lef read {_q(tech_lef)}"]
     lines += [f"lef read {_q(p)}" for p in lefs]
     lines += [
         f"def read {_q(def_path)} -noblockage -labels",
@@ -339,12 +421,12 @@ def _ratio(a: float, b: float) -> float | None:
     return round(a / b, 4) if b > 0 else None
 
 
-def _off(ratio, a: float, b: float, tol: float, floor: float) -> bool:
-    """Past tolerance and floor both; a zero OpenRCX figure has no ratio,
-    so only the floor judges it."""
-    if abs(a - b) <= floor:
-        return False
-    return ratio is None or abs(ratio - 1) > tol
+def _off(a: float, b: float, tol: float, floor: float) -> bool:
+    """Apart by more than the floor and by more than tol of the smaller
+    figure, whichever of the two is the larger: an extraction that reads
+    high is caught as soon as one that reads low."""
+    lo, hi = sorted((a, b))
+    return hi - lo > floor and hi > (1 + tol) * lo
 
 
 def compare(nets, spef: dict[str, dict],
@@ -364,23 +446,27 @@ def compare(nets, spef: dict[str, dict],
             unmatched.append(name)
             continue
         mc = magic_c[name]
+        pins = s.get("pins", 0)
+        mc_adj = max(mc - C_PIN_FF * pins, 0.0)
         mr = magic_r.get(name, 0.0) + via_r.get(name, 0.0)
         row = {"net": name, "slack_ns": round(slack, 4),
                "rcx_c_ff": round(s["c_ff"], 4), "magic_c_ff": round(mc, 4),
-               "c_ratio": _ratio(mc, s["c_ff"]),
+               "c_ratio": _ratio(mc, s["c_ff"]), "pins": pins,
+               "magic_c_less_pins_ff": round(mc_adj, 4),
+               "c_ratio_less_pins": _ratio(mc_adj, s["c_ff"]),
                "rcx_r_ohm": round(s["r_ohm"], 3), "magic_r_ohm": round(mr, 3),
                "r_ratio": _ratio(mr, s["r_ohm"])}
         if side:
             row["side"] = side[0]
-        row["c_mismatch"] = _off(row["c_ratio"], mc, s["c_ff"], C_TOL,
-                                 C_FLOOR_FF)
-        row["r_mismatch"] = _off(row["r_ratio"], mr, s["r_ohm"], R_TOL,
+        row["c_mismatch"] = _off(mc_adj, s["c_ff"], C_TOL, C_FLOOR_FF)
+        row["r_mismatch"] = _off(mr, s["r_ohm"], R_TOL,
                                  R_FLOOR_OHM)
         rows.append(row)
     return {"nets": rows, "unmatched": unmatched,
             "c": _summary(rows, "c_ratio"), "r": _summary(rows, "r_ratio"),
             "thresholds": {"c_tol": C_TOL, "r_tol": R_TOL,
                            "c_floor_ff": C_FLOOR_FF,
+                           "c_pin_ff": C_PIN_FF,
                            "r_floor_ohm": R_FLOOR_OHM}}
 
 
@@ -397,9 +483,12 @@ def _summary(rows, key) -> dict:
 # ----------------------------------------------------------------------- run
 
 def extract(eda_bin: Path, run_tool, tech_lef: Path, lefs: list[Path],
-            def_path: Path, top: str, work_dir: Path, wall: float):
+            def_path: Path, top: str, work_dir: Path, wall: float,
+            magic_tech: Path | None = None, cal: dict | None = None):
     """Run magic on the DEF in work_dir: (C by node, lumped R by node).
-    run_tool is checklib.run_tool (a test fakes it)."""
+    run_tool is checklib.run_tool (a test fakes it). With magic_tech (the
+    PDK's magic tech file) magic extracts with calibrated_tech()'s copy of
+    it, at `cal`'s figures (the calibration file's when None)."""
     for label, p in [("tech LEF", tech_lef), ("DEF", def_path)] + [
             ("cell LEF", p) for p in lefs]:
         if not Path(p).is_file():
@@ -407,9 +496,12 @@ def extract(eda_bin: Path, run_tool, tech_lef: Path, lefs: list[Path],
     work_dir.mkdir(parents=True, exist_ok=True)
     for stale in ("flat.spice", "flat.ext"):
         (work_dir / stale).unlink(missing_ok=True)
+    tech = None
+    if magic_tech is not None:
+        tech = calibrated_tech(magic_tech, work_dir / "calibrated.tech", cal)
     script = work_dir / "xcheck.tcl"
-    script.write_text(magic_script(tech_lef, lefs, def_path, top),
-                      encoding="utf-8")
+    script.write_text(magic_script(tech_lef, lefs, def_path, top,
+                                   tech=tech), encoding="utf-8")
     try:
         proc = run_tool([str(eda_bin), "magic", "-noconsole", "-dnull",
                          str(script)], wall=wall, cwd=str(work_dir),

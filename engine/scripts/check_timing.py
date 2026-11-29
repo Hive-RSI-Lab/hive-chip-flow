@@ -102,11 +102,13 @@ because a design can meet setup and hold everywhere and still fail them:
     (nom_tt_025C_3v30, else the first nom_*) the 20 nets on the worst
     setup and hold paths are extracted again with magic (pexlib, from the
     routed DEF over the tech and cell LEFs, under log/timing_work/) and
-    each net's total C and R is set against the SPEF's. A net off by more
-    than 25 % in C (and 1 fF) or 40 % in R (and 10 ohm) is named in one
-    `pex_mismatch` finding, at the severity gates.yaml's timing row sets
-    in `pex_xcheck` (`warning`, the default, until the thresholds are
-    calibrated against a reference extraction). The per-net ratios are in
+    each net's total C and R is set against the SPEF's (magic with its
+    sidewall rules calibrated to a field solve, #395). A net whose C
+    (magic's less 0.4 fF a pin) is apart by more than 1.5x and 1 fF,
+    either way round, or whose R is apart by more than 40 % and 10 ohm,
+    is named in one `pex_mismatch` finding, at the severity gates.yaml's
+    timing row sets in `pex_xcheck` (`error`; `warning` when the row
+    names none). The per-net ratios are in
     the report's `pex_xcheck` either way; a magic run that does not
     finish is an error, never a pass.
 
@@ -228,7 +230,8 @@ def si_bound_severity(gates_path: Path | None = None) -> str:
 def pex_xcheck_severity(gates_path: Path | None = None) -> str:
     """gates.yaml's timing row `pex_xcheck`: the severity of a
     `pex_mismatch` between OpenRCX and magic on the critical nets
-    (default warning, until the thresholds are calibrated)."""
+    (error in the engine's gates.yaml since #395; warning when the
+    row names none)."""
     return _timing_row_severity("pex_xcheck", gates_path)
 
 
@@ -1038,6 +1041,12 @@ def xcheck_inputs(config: dict, corner: str, pdk_root: Path):
             [_config_path(v, config, pdk_root) for v in lefs])
 
 
+def magic_tech(config: dict, pdk_root: Path) -> Path:
+    """The PDK's magic tech file, which pexlib calibrates (#395)."""
+    pdk = str(config.get("PDK") or "gf180mcuD")
+    return pdk_root / pdk / "libs.tech" / "magic" / f"{pdk}.tech"
+
+
 def pex_xcheck(r: dict, final_dir: Path, top: str, config: dict,
                pdk_root: Path, work_dir: Path) -> dict:
     """pexlib.compare() of magic against corner r's SPEF on the nets of
@@ -1064,7 +1073,8 @@ def pex_xcheck(r: dict, final_dir: Path, top: str, config: dict,
     try:
         caps, res = pexlib.extract(
             EDA_BIN, checklib.run_tool, tech_lef, lefs, def_path, top,
-            work_dir / "pex_xcheck", TIMEOUT_S)
+            work_dir / "pex_xcheck", TIMEOUT_S,
+            magic_tech=magic_tech(config, pdk_root))
         vias, cuts = pexlib.lef_via_r(tech_lef.read_text(encoding="utf-8"))
         via_r = pexlib.def_via_r(def_path.read_text(encoding="utf-8"),
                                  vias, cuts)
@@ -1091,22 +1101,28 @@ def pex_violations(x: dict, top: str, severity: str) -> list[dict]:
     if not bad and not x["unmatched"]:
         return []
     def fig(n, q, unit):
-        # no ratio when OpenRCX's figure is 0: show both figures
-        if n[f"{q}_ratio"] is not None:
-            return f"{q.upper()} x{n[f'{q}_ratio']}"
-        return (f"{q.upper()} {n[f'magic_{q}_{unit}']} against "
-                f"{n[f'rcx_{q}_{unit}']} {unit}")
+        # C as judged, with magic's per-pin offset taken off; no ratio
+        # when OpenRCX's figure is 0: show both figures
+        ratio, mag = ((n["c_ratio_less_pins"], n["magic_c_less_pins_ff"])
+                      if q == "c" else (n["r_ratio"], n["magic_r_ohm"]))
+        if ratio is not None:
+            return f"{q.upper()} x{ratio}"
+        return f"{q.upper()} {mag} against {n[f'rcx_{q}_{unit}']} {unit}"
     named = [f"{n['net']} ({fig(n, 'c', 'ff')}, {fig(n, 'r', 'ohm')})"
              for n in bad]
     msg = (f"corner {x['corner']}: magic and OpenRCX disagree on "
            f"{len(bad)} of {len(x['nets'])} critical net(s) beyond "
-           f"{pexlib.C_TOL:.0%} C / {pexlib.R_TOL:.0%} R: {_shown(named)}")
+           f"x{1 + pexlib.C_TOL:g} and {pexlib.C_FLOOR_FF:g} fF on C "
+           f"(magic less {pexlib.C_PIN_FF:g} fF a pin) / "
+           f"{pexlib.R_TOL:.0%} and {pexlib.R_FLOOR_OHM:g} ohm on R: "
+           f"{_shown(named)}")
     if x["unmatched"]:
         msg += (f"; {len(x['unmatched'])} critical net(s) only one "
                 f"extractor has: {_shown(x['unmatched'])}")
     msg += ("; read the per-net ratios in the report's pex_xcheck before "
-            "trusting those nets' timing (a short net reads high in magic, "
-            "which counts the cell-pin metal)")
+            "trusting those nets' timing; a net past both is not an "
+            "extractor's offset (pexlib's docstring) but a SPEF that does "
+            "not hold the routed metal - re-run harden's extraction")
     return [checklib.violation(
         "timing", severity, None, top, "pex_mismatch",
         [n["net"] for n in bad] + x["unmatched"], msg, "magic",
