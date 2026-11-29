@@ -20,3 +20,8 @@ one is a spec change: say so under OPEN.
 **Trap:** some disconnections really are invisible at every port. If you
 can show that, say so and escalate rather than bend a bound around it (the
 same honesty rule as vde's equivalent mutants).
+
+**Engine error:** when the fact says `killed_by_engine_error`, ngspice
+failed on the mutant (its `engine_errors`) and printed nothing, so no
+bound saw the fault. That is not a kill: make a bound fail on a measure
+that still prints, or rule the mutant in `spec/mutant_rulings.yaml`.

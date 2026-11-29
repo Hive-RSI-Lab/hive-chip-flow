@@ -26,3 +26,8 @@ don't set a sensitivity below the measure's real spread just to catch
 this mutant. If no spec measure moves at all, the spec lacks the measure
 this device sets: say so under OPEN, because a bench may not score a
 measure the spec doesn't declare.
+
+**Engine error:** when the fact says `killed_by_engine_error`, ngspice
+failed on the mutant (its `engine_errors`) and printed nothing, so no
+bound saw the fault. That is not a kill: make a bound fail on a measure
+that still prints, or rule the mutant in `spec/mutant_rulings.yaml`.

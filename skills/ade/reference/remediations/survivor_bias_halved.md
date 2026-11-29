@@ -13,3 +13,8 @@ source drives, that is a spec change: say so under OPEN.
 
 **Trap:** removing the source from `devices` to spare it from mutation
 hides the weakness instead of fixing it.
+
+**Engine error:** when the fact says `killed_by_engine_error`, ngspice
+failed on the mutant (its `engine_errors`) and printed nothing, so no
+bound saw the fault. That is not a kill: make a bound fail on a measure
+that still prints, or rule the mutant in `spec/mutant_rulings.yaml`.
