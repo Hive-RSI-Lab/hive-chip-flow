@@ -1095,20 +1095,26 @@ def pex_xcheck(r: dict, final_dir: Path, top: str, config: dict,
     def_path = final_dir / "def" / f"{top}.def"
     tech_lef, lefs = xcheck_inputs(config, corner, pdk_root)
     try:
-        caps, res = pexlib.extract(
+        def_text = def_path.read_text(encoding="utf-8")
+        # the cell masters on the critical nets, extracted on their own
+        # too: their in-cell pin C is not OpenRCX's (pexlib, #581)
+        masters, conn = pexlib.def_net_pins(def_text)
+        cells = sorted({masters[i] for n, *_ in nets
+                        for i, _ in conn.get(n, []) if i in masters})
+        caps, res, pin_c = pexlib.extract(
             EDA_BIN, checklib.run_tool, tech_lef, lefs, def_path, top,
             work_dir / "pex_xcheck", TIMEOUT_S,
-            magic_tech=magic_tech(config, pdk_root))
+            magic_tech=magic_tech(config, pdk_root), cells=cells)
         vias, cuts = pexlib.lef_via_r(tech_lef.read_text(encoding="utf-8"))
-        via_r = pexlib.def_via_r(def_path.read_text(encoding="utf-8"),
-                                 vias, cuts)
+        via_r = pexlib.def_via_r(def_text, vias, cuts)
         rcx = pexlib.parse_spef(spef.read_text(encoding="utf-8"))
     except (pexlib.PexError, OSError, ValueError) as exc:
         # ValueError: a number pexlib cannot read (a min:typ:max
         # triplet) or a file that is not UTF-8
         raise CheckError(f"second-extractor cross-check (corner {corner}): "
                          f"{exc}") from exc
-    found = pexlib.compare(nets, rcx, caps, res, via_r)
+    found = pexlib.compare(nets, rcx, caps, res, via_r,
+                           pexlib.net_cell_c(masters, conn, pin_c))
     if not found["nets"]:
         raise CheckError(
             f"second-extractor cross-check (corner {corner}): none of the "
@@ -1125,7 +1131,8 @@ def pex_violations(x: dict, top: str, severity: str) -> list[dict]:
     if not bad and not x["unmatched"]:
         return []
     def fig(n, q, unit):
-        # C as judged, with magic's per-pin offset taken off; no ratio
+        # C as judged, with magic's in-cell pin C and per-pin offset
+        # taken off; no ratio
         # when OpenRCX's figure is 0: show both figures
         ratio, mag = ((n["c_ratio_less_pins"], n["magic_c_less_pins_ff"])
                       if q == "c" else (n["r_ratio"], n["magic_r_ohm"]))
@@ -1137,7 +1144,8 @@ def pex_violations(x: dict, top: str, severity: str) -> list[dict]:
     msg = (f"corner {x['corner']}: magic and OpenRCX disagree on "
            f"{len(bad)} of {len(x['nets'])} critical net(s) beyond "
            f"x{1 + pexlib.C_TOL:g} and {pexlib.C_FLOOR_FF:g} fF on C "
-           f"(magic less {pexlib.C_PIN_FF:g} fF a pin) / "
+           f"(magic less its in-cell pin C and {pexlib.C_PIN_FF:g} fF a "
+           "pin) / "
            f"{pexlib.R_TOL:.0%} and {pexlib.R_FLOOR_OHM:g} ohm on R: "
            f"{_shown(named)}")
     if x["unmatched"]:

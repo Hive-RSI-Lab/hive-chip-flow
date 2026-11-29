@@ -22,18 +22,25 @@ sidewall rules carry about half the solver's coupling, so pexlib loads a
 copy of the tech with the sidewall rules fitted to the solver
 (reference/magic_sidewall_cal.yaml, calibrate_magic_sidewall.py); that
 magic reads the M1-M5 wire fixtures within 10 % of the solver, OpenRCX
-1 % to 25 % above it. On a routed block the two then differ by an offset
-more than a ratio: on counter8 calibrated magic reads nearly every net
-0.3 to 2.8 fF above OpenRCX, about 0.4 fF per pin on the net (0.15 to
-0.84 per pin over its 57 nets: the cell-pin metal OpenRCX leaves to the
-liberty, the via landings and rail crossings at each pin), so a long
-net agrees within 25 % and a short one reads up to 8x. pexlib takes
-C_PIN_FF per pin (the pins from the SPEF's *CONN) off magic's figure
-and then calls a net a C mismatch when the two differ past both
-C_TOL - the larger figure over the smaller, either way round - and
-C_FLOOR_FF. On counter8 no net is flagged, and scaling OpenRCX's C by
-0.5 or 2 flags 26 and 28 of its 29 nets of 2 fF or more. R is a
-mismatch past both R_TOL and R_FLOOR_OHM, the same way.
+1 % to 25 % above it. On a routed block magic still reads each net above
+OpenRCX by what sits inside the cells it connects (issue #581): the
+flattened extraction counts every capacitor on the cell-pin metal - to
+the cell's own other pins, its rails and well, the substrate - which
+OpenRCX never extracts and the liberty's pin capacitance already holds.
+That is a property of the cell, up to 3.5 fF on an x4 cell's output, so
+a flat figure per pin cannot cover it: on riscv three short nets on x4
+cells read 2.5x to 3.7x OpenRCX less counter8's 0.4 fF a pin. pexlib
+extracts each cell master on the critical nets on its own with the same
+magic (cell_pin_c()) and takes the net's sum over its cell pins
+(net_cell_c()) off magic's figure, then C_PIN_FF per pin (the pins from
+the SPEF's *CONN) for the via landings: counter8's median of what is
+left, 0.02 fF a pin (-0.09 to 0.08 over its 57 nets; riscv's 8535 nets
+0.09, -0.10 to 0.27). A net is then a C mismatch when the two differ
+past both C_TOL - the larger figure over the smaller, either way round -
+and C_FLOOR_FF. On counter8 no net is flagged, and scaling OpenRCX's C
+by 0.5, 1.5 or 2 flags 26, 15 and 29 of its 29 nets of 2 fF or more; on
+riscv 32 of 8535 nets are flagged, against 1324 with the flat 0.4 fF.
+R is a mismatch past both R_TOL and R_FLOOR_OHM, the same way.
 """
 from __future__ import annotations
 
@@ -48,14 +55,15 @@ import yaml
 
 SIDEWALL_CAL = (Path(__file__).resolve().parents[1] / "reference"
                 / "magic_sidewall_cal.yaml")
-# a C mismatch: magic (less C_PIN_FF per pin) and OpenRCX apart by more
-# than C_TOL of the smaller figure and by more than C_FLOOR_FF
+# a C mismatch: magic (less its in-cell pin C and C_PIN_FF per pin) and
+# OpenRCX apart by more than C_TOL of the smaller figure and by more than
+# C_FLOOR_FF
 C_TOL = 0.50
 C_FLOOR_FF = 1.0      # a few ps at the weakest cell's drive
-# magic's offset over OpenRCX per pin on the net (pexlib's docstring):
-# counter8's median, 0.4 fF; its spread, 0.15-0.84, is what C_TOL and
-# C_FLOOR_FF still have to cover on a short net
-C_PIN_FF = 0.4
+# magic's offset over OpenRCX per pin once the in-cell C is off (pexlib's
+# docstring): counter8's median, 0.02 fF; its spread, -0.09 to 0.08, is
+# what C_TOL and C_FLOOR_FF still have to cover on a short net
+C_PIN_FF = 0.02
 R_TOL = 0.40          # ... and an R mismatch past both of these
 R_FLOOR_OHM = 10.0
 # magic's resistclasses are in milliohms per square; the routing metals sit
@@ -279,7 +287,8 @@ def calibrated_tech(pdk_tech: Path, out: Path, cal: dict | None = None):
 
 def magic_script(tech_lef: Path, lefs: list[Path], def_path: Path,
                  top: str, out_name: str = "flat",
-                 tech: Path | None = None) -> str:
+                 tech: Path | None = None,
+                 cells: list[str] | None = None) -> str:
     """magic Tcl that reads the routed DEF over the LEFs, flattens it (a
     hierarchical extraction leaves each cell's pin metal in the cell,
     off the net) and writes one ext2spice netlist with every capacitor.
@@ -289,7 +298,9 @@ def magic_script(tech_lef: Path, lefs: list[Path], def_path: Path,
     nothing here reads it - parse_ext_r() takes R from each node's area
     and perimeter in the .ext, which magic writes either way.
     With `tech`, that magic tech (calibrated_tech()'s copy) is loaded over
-    the PDK's first."""
+    the PDK's first. With `cells`, each of those cell LEF masters is then
+    extracted on its own too, to cells/<master>.spice: what magic puts on
+    each pin inside the cell (cell_pin_c())."""
     lines = [f"tech load {_q(tech)}"] if tech else []
     lines += [f"lef read {_q(tech_lef)}"]
     lines += [f"lef read {_q(p)}" for p in lefs]
@@ -305,8 +316,11 @@ def magic_script(tech_lef: Path, lefs: list[Path], def_path: Path,
         "ext2spice cthresh 0",
         "ext2spice rthresh 0",
         f"ext2spice -o {out_name}.spice",
-        "quit -noprompt",
     ]
+    for cell in cells or []:
+        lines += [f"load {_q(cell)}", "select top cell", "extract all",
+                  f"ext2spice -o {_q('cells/' + cell + '.spice')}"]
+    lines += ["quit -noprompt"]
     return "\n".join(lines) + "\n"
 
 
@@ -419,6 +433,49 @@ def def_via_r(def_text: str, vias: dict[str, float],
     return out
 
 
+# ------------------------------------------------------------ cell pins
+
+def def_net_pins(def_text: str) -> tuple[dict[str, str],
+                                          dict[str, list[tuple[str, str]]]]:
+    """({instance: cell master} from COMPONENTS, {net: [(instance, pin)]}
+    from NETS - a net's connection list, ports (`( PIN x )`) left out),
+    names unescaped."""
+    csec = re.search(r"^COMPONENTS\b.*?^END COMPONENTS", def_text,
+                     re.M | re.S)
+    masters = {unescape(i): m for i, m in re.findall(
+        r"^\s*-\s+(\S+)\s+(\S+)", csec.group(0) if csec else "", re.M)}
+    nsec = re.search(r"^NETS\b.*?^END NETS", def_text, re.M | re.S)
+    conn: dict[str, list[tuple[str, str]]] = {}
+    pair = re.compile(r"\(\s*(\S+)\s+(\S+)\s*\)")
+    for blk in (nsec.group(0) if nsec else "").split(";"):
+        m = re.search(r"^\s*-\s+(\S+)", blk, re.M)
+        if not m:
+            continue
+        # the connection list ends where the routing (+ ROUTED ...) starts
+        head = blk[m.end():].split("+", 1)[0]
+        conn[unescape(m.group(1))] = [(unescape(i), pin) for i, pin
+                                      in pair.findall(head) if i != "PIN"]
+    return masters, conn
+
+
+def cell_pin_c(cell_spice: dict[str, str]) -> dict[str, dict[str, float]]:
+    """{master: {pin: fF}} from each master's own ext2spice netlist: every
+    capacitor magic hangs on the pin inside the cell - to the cell's other
+    pins, its rails and well, its obstructions and the substrate."""
+    return {m: parse_spice_caps(text) for m, text in cell_spice.items()}
+
+
+def net_cell_c(masters: dict[str, str],
+               conn: dict[str, list[tuple[str, str]]],
+               pin_c: dict[str, dict[str, float]]) -> dict[str, float]:
+    """{net: the sum of cell_pin_c() over the cell pins it connects}. A
+    pin with no figure counts 0, so magic reads that net high: a false
+    alarm, never a hidden mismatch."""
+    return {net: sum(pin_c.get(masters.get(i, ""), {}).get(p, 0.0)
+                     for i, p in pins)
+            for net, pins in conn.items()}
+
+
 # ---------------------------------------------------------------- comparison
 
 def _ratio(a: float, b: float) -> float | None:
@@ -435,14 +492,17 @@ def _off(a: float, b: float, tol: float, floor: float) -> bool:
 
 def compare(nets, spef: dict[str, dict],
             magic_c: dict[str, float], magic_r: dict[str, float],
-            via_r: dict[str, float]) -> dict:
+            via_r: dict[str, float],
+            cell_c: dict[str, float] | None = None) -> dict:
     """Per-net magic/OpenRCX ratios for the named nets ((net, slack) or
     (net, slack, side)) and what is out of tolerance. A net either
     extractor has no figure for is `unmatched`. magic keeps a DEF name's
     escapes (`cnt\\[3\\]`); OpenSTA and the SPEF side drop them, so
-    magic's names are unescaped here."""
+    magic's names are unescaped here. C is judged with the net's in-cell
+    pin C (cell_c, net_cell_c()) and C_PIN_FF per pin off magic's figure."""
     magic_c = {unescape(k): v for k, v in magic_c.items()}
     magic_r = {unescape(k): v for k, v in magic_r.items()}
+    cell_c = cell_c or {}
     rows, unmatched = [], []
     for name, slack, *side in nets:
         s = spef.get(name)
@@ -451,11 +511,13 @@ def compare(nets, spef: dict[str, dict],
             continue
         mc = magic_c[name]
         pins = s.get("pins", 0)
-        mc_adj = max(mc - C_PIN_FF * pins, 0.0)
+        in_cell = cell_c.get(name, 0.0)
+        mc_adj = max(mc - in_cell - C_PIN_FF * pins, 0.0)
         mr = magic_r.get(name, 0.0) + via_r.get(name, 0.0)
         row = {"net": name, "slack_ns": round(slack, 4),
                "rcx_c_ff": round(s["c_ff"], 4), "magic_c_ff": round(mc, 4),
                "c_ratio": _ratio(mc, s["c_ff"]), "pins": pins,
+               "magic_in_cell_c_ff": round(in_cell, 4),
                "magic_c_less_pins_ff": round(mc_adj, 4),
                "c_ratio_less_pins": _ratio(mc_adj, s["c_ff"]),
                "rcx_r_ohm": round(s["r_ohm"], 3), "magic_r_ohm": round(mr, 3),
@@ -488,8 +550,10 @@ def _summary(rows, key) -> dict:
 
 def extract(eda_bin: Path, run_tool, tech_lef: Path, lefs: list[Path],
             def_path: Path, top: str, work_dir: Path, wall: float,
-            magic_tech: Path | None = None, cal: dict | None = None):
-    """Run magic on the DEF in work_dir: (C by node, lumped R by node).
+            magic_tech: Path | None = None, cal: dict | None = None,
+            cells: list[str] | None = None):
+    """Run magic on the DEF in work_dir: (C by node, lumped R by node),
+    and with `cells` (cell LEF masters) a third, cell_pin_c() of each.
     run_tool is checklib.run_tool (a test fakes it). With magic_tech (the
     PDK's magic tech file) magic extracts with calibrated_tech()'s copy of
     it, at `cal`'s figures (the calibration file's when None)."""
@@ -500,12 +564,18 @@ def extract(eda_bin: Path, run_tool, tech_lef: Path, lefs: list[Path],
     work_dir.mkdir(parents=True, exist_ok=True)
     for stale in ("flat.spice", "flat.ext"):
         (work_dir / stale).unlink(missing_ok=True)
+    cell_dir = work_dir / "cells"
+    if cells:
+        cell_dir.mkdir(exist_ok=True)
+        for old in cell_dir.glob("*.spice"):
+            old.unlink()
     tech = None
     if magic_tech is not None:
         tech = calibrated_tech(magic_tech, work_dir / "calibrated.tech", cal)
     script = work_dir / "xcheck.tcl"
     script.write_text(magic_script(tech_lef, lefs, def_path, top,
-                                   tech=tech), encoding="utf-8")
+                                   tech=tech, cells=cells),
+                      encoding="utf-8")
     try:
         proc = run_tool([str(eda_bin), "magic", "-noconsole", "-dnull",
                          str(script)], wall=wall, cwd=str(work_dir),
@@ -525,4 +595,14 @@ def extract(eda_bin: Path, run_tool, tech_lef: Path, lefs: list[Path],
     if not caps:
         raise PexError(f"magic's netlist {spice} has no capacitor - "
                        "the extraction did not run with capacitance on")
-    return caps, res
+    if cells is None:
+        return caps, res
+    missing = [c for c in cells if not (cell_dir / f"{c}.spice").is_file()]
+    if missing:
+        raise PexError(f"eda magic wrote no netlist for {len(missing)} "
+                       f"cell master(s) ({', '.join(missing[:5])}): "
+                       f"{log[-1500:]}")
+    return caps, res, cell_pin_c({
+        c: (cell_dir / f"{c}.spice").read_text(encoding="utf-8",
+                                               errors="replace")
+        for c in cells})
