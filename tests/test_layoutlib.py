@@ -1304,6 +1304,16 @@ def test_mim_shadow_deltas_takes_the_cut_from_the_reference():
                     "ref_ff": 0.3}]
 
 
+def test_mim_shadow_deltas_reads_a_pair_the_reference_lacks_as_zero():
+    # the cut gives w a negative C to t that the drawn layout has none of:
+    # ref_ff is 0, which move_mim_shadow_caps then refuses, not a KeyError
+    got = layoutlib.mim_shadow_deltas('cap "w" "b" 50\n',
+                                      'cap "w" "t#" -60\n', [SHADOW_PLATE],
+                                      {0: ["w"]})
+    assert got == [{"net": "w", "top": "t", "bottom": "b", "ff": 0.06,
+                    "ref_ff": 0.0}]
+
+
 def test_mim_shadow_deltas_refuses_two_bottom_plates_for_one_pair():
     other = dict(SHADOW_PLATE, x=100, bottom="b2")
     with pytest.raises(layoutlib.LayoutError, match="bottom plates differ"):
