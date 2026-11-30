@@ -86,7 +86,10 @@ baseline" / "baseline has no QoR" / "nothing compared" when nothing could
 be. Only a passing record is a baseline: a failed one carries forward the
 baseline it was judged against (qor_diff.qor_baseline). Each regression of a
 finished flow is a `qor_regression` warning; `harden_signoff.qor_regressions:
-error` makes it fail the gate.
+error` makes it fail the gate. A baseline that passed but holds no QoR
+(recorded before #65) is a `qor_baseline_missing` error (#556), and so is
+a failed run judged against one; a record this run writes with no tool or
+PDK version or no config hash is a `qor_record_missing` error.
 
 Floating nets carry their names in the log of the step that counted them.
 TT's repair step counts the power nets, so every TT harden records at least
@@ -683,6 +686,15 @@ def run(argv=None):
                             env=qorlib.env_versions(EDA_BIN),
                             pdk=statelib.pdk_version())
         qor["wall_s"] = wall_s
+        # #556: a record with no versions or config hash cannot be
+        # replayed or fairly compared, so it is never a clean harden
+        gaps = qorlib.record_gaps(qor)
+        if gaps:
+            violations.append(checklib.violation(
+                "harden", "error", None, top, "qor_record_missing", gaps,
+                "the QoR record this harden writes lacks "
+                + ", ".join(gaps) + ": `qor diff` and `qor repro` cannot "
+                "use it", "check_harden"))
 
     # Judged only when the flow finished: a failed flow already has its
     # finding, and an unfinished run's metrics say nothing about a design.
@@ -722,6 +734,16 @@ def run(argv=None):
         except (OSError, ValueError):
             prev = "unreadable"
         qor_diff = qorlib.baseline_diff(prev, qor)
+        if qor_diff["baseline"] == "no_qor":
+            # #556: a passing baseline from before #65 holds no QoR, so
+            # this run was compared with nothing; a first run is "none"
+            violations.append(checklib.violation(
+                "harden", "error", None, top, "qor_baseline_missing",
+                [str(prev_path.name)],
+                f"the recorded {recorded} this run replaces has no QoR "
+                "record, so nothing was compared: delete "
+                f"reports/recorded/{prev_path.name} and re-run, so this "
+                "run records the first baseline", "check_harden"))
         # a failed flow's partial metrics are not a design's QoR: it already
         # has its finding, and is compared but never flagged
         sev = signoff.get("qor_regressions", "warning")

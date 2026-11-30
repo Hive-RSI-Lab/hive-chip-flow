@@ -100,6 +100,25 @@ def record_glsim(ws: Path, sha: str | None) -> None:
         json.dumps({"facts": {"netlists": {"pnl_sha256": sha}}}))
 
 
+# a whole QoR record (#65), as a passing harden records it (#556)
+WHOLE_QOR = {
+    "metrics": {"die_area": 1.0}, "corners": {}, "missing": [],
+    "versions": {"librelane": "3.0.0", "yosys": "0.50", "openroad": "abc",
+                 "pdk": {"name": "gf180mcuD", "open_pdks": "abc",
+                         "ciel": None}},
+    "config_sha256": "0" * 64}
+
+
+def record_harden_qor(ws: Path, gate: str = "harden", qor=WHOLE_QOR) -> Path:
+    """reports/recorded/gate-<gate>.json of a passing harden holding `qor`
+    (no qor block when None), as gate.py writes it."""
+    rec = ws / "reports" / "recorded" / f"gate-{gate}.json"
+    rec.parent.mkdir(parents=True, exist_ok=True)
+    facts = {} if qor is None else {"qor": qor}
+    rec.write_text(json.dumps({"status": "pass", "facts": facts}))
+    return rec
+
+
 def pdk_hash(pdk=LL_PDK):
     return lambda version, _pdk: pdk if version == SIGNOFF_LL else None
 
@@ -118,6 +137,8 @@ def pass_every_gate(ws: Path) -> None:
     for g in imap["gate_inputs"]["vde"]:
         st.record_gate(g, {"status": "pass"})
         statelib.write_harden_records(ws.resolve(), "vde", g, imap)
+        if g == "harden":
+            record_harden_qor(ws)
     st.save()
 
 
