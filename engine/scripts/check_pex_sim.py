@@ -500,6 +500,14 @@ def extractor_crosscheck(ws: Path, gds_path: Path, topcell: str,
     magic's .ext of the same extraction (its substrate and well nets).
     The coupling under MIM plates magic's netlist moved onto bottom plates
     stays on magic's side and is reported (mim_shadow): kpex counts it."""
+    other_mim = sorted(set(re.findall(r"\bcap_mim_\w+", magic_text))
+                       - set(re.findall(r"\bcap_mim_\w*m4m5\w*", magic_text)))
+    if other_mim:
+        raise CheckError(
+            f"{rel_gds} has a MIM cap that is not metal4-metal5 "
+            f"({', '.join(other_mim)}): kpex_runner's deck joins via2/via3 "
+            "under every MIM plate as plain wiring, which is right only for "
+            "the m4m5 stack and would short this cap's plates in kpex")
     ext_text = Path(ext_path).read_text(encoding="utf-8", errors="replace")
     kdir = ws / "log" / "pex_sim" / "kpex"
     try:

@@ -1818,7 +1818,7 @@ def mim_shadow_deltas(ref_ext: str, cut_ext: str, plates: list[dict],
         ff = a.get(k, 0.0) - b.get(k, 0.0)
         if ff > 1e-6:
             out.append({"net": net, "top": top, "bottom": bottom,
-                        "ff": round(ff, 6), "ref_ff": round(a[k], 6)})
+                        "ff": round(ff, 6), "ref_ff": round(a.get(k, 0.0), 6)})
     return out
 
 

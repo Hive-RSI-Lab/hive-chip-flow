@@ -1632,6 +1632,23 @@ def test_crosscheck_without_the_gate_share_file_is_a_refusal(
                         ext)
 
 
+@pytest.mark.parametrize("model", ["cap_mim_2f0_m2m3_noshield",
+                                   "cap_mim_1f5_m3m4_noshield"])
+def test_crosscheck_refuses_a_mim_off_the_m4m5_stack(tmp_path, monkeypatch,
+                                                     model):
+    # kpex_runner's deck joins via2/via3 under every MIM plate, right only
+    # for metal4-metal5: a lower MIM's plates would be shorted in kpex
+    ext = tmp_path / "blk.ext"
+    ext.write_text(XC_EXT, encoding="utf-8")
+    monkeypatch.setattr(check_pex_sim.kpexlib, "run_kpex",
+                        _xc_kpex("Cext_1 a b 0.21f\n"))
+    magic = XC_MAGIC.replace(".ends", f"X9 a b {model} c_width=5u "
+                             "c_length=5u\n.ends")
+    with pytest.raises(CheckError, match="not metal4-metal5"):
+        REAL_CROSSCHECK(tmp_path, tmp_path / "blk.gds", "blk", "layout/blk.gds",
+                        XC_REF, ["a", "b", "vdd", "vss"], XC_BENCH, magic, ext)
+
+
 def test_crosscheck_kpex_failing_is_a_refusal(tmp_path, monkeypatch):
     ext = tmp_path / "blk.ext"
     ext.write_text(XC_EXT, encoding="utf-8")
