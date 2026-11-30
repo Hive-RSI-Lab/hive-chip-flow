@@ -332,3 +332,73 @@ def test_two_ua_ports_on_one_node_meet_on_the_board_through_two_pads():
     assert "xuapad_xdut_inn out__ua_die_xdut_inn out tt_ua_pad" in text
     assert "xuapad_xdut_out out__ua_die_xdut_out out tt_ua_pad" in text
     assert len(pads) == 2
+
+
+# ---- the padded deck read back (#549) --------------------------------------
+
+def _drop_pad(monkeypatch, when):
+    """padlib._pad_line with the pad whose tag `when` picks left out, as a
+    change that loses one would."""
+    real = padlib._pad_line
+
+    def line(tag, die, node):
+        return "* pad dropped" if when(tag) else real(tag, die, node)
+    monkeypatch.setattr(padlib, "_pad_line", line)
+
+
+TWO_PIN_PORTS = ["inp", "inn", "out", "vdd", "vss", "ibias"]
+
+
+def test_a_good_padded_deck_reads_back_clean():
+    text, _pads = padlib.insert_pads(
+        "xa inp inn out vdd vss ibias ota\n"
+        "xb inp inn o2 vdd vss ibias ota\n", "ota", TWO_PIN_PORTS,
+        ["inn", "out"], "")
+    padlib.check_pads(text, "ota", TWO_PIN_PORTS, ["inn", "out"])
+    wrapped, block, _i = padlib.wrap_subckt_pads(
+        ".subckt blk a vout\nr1 a vout 1k\n.ends blk\n", ["vout"], "")
+    padlib.check_pads(wrapped, block + padlib.CORE_SUFFIX, ["a", "vout"],
+                      ["vout"], within=block)
+
+
+def test_a_bench_that_loses_the_last_pins_pad_is_refused(monkeypatch):
+    _drop_pad(monkeypatch, lambda tag: tag.endswith("_out"))
+    with pytest.raises(padlib.PadRefused) as exc:
+        padlib.insert_pads("xa inp inn out vdd vss ibias ota\n", "ota",
+                           TWO_PIN_PORTS, ["inn", "out"], "")
+    assert exc.value.kind == "ua_pad_not_inserted"
+    assert str(exc.value).endswith(": xa out")
+
+
+def test_two_instances_losing_a_pad_only_on_the_second_is_refused(
+        monkeypatch):
+    _drop_pad(monkeypatch, lambda tag: tag.startswith("xb_"))
+    with pytest.raises(padlib.PadRefused) as exc:
+        padlib.insert_pads(
+            "xa inp inn out vdd vss ibias ota\n"
+            "xb inp inn o2 vdd vss ibias ota\n", "ota", TWO_PIN_PORTS,
+            ["inn"], "")
+    assert exc.value.kind == "ua_pad_not_inserted"
+    assert str(exc.value).endswith(": xb inn")
+
+
+def test_a_cosim_wrapper_that_loses_its_pad_is_refused(monkeypatch):
+    _drop_pad(monkeypatch, lambda tag: tag == "vout")
+    with pytest.raises(padlib.PadRefused) as exc:
+        padlib.wrap_subckt_pads(
+            ".subckt blk a b vout\nr1 a vout 1k\n.ends blk\n",
+            ["b", "vout"], "")
+    assert exc.value.kind == "ua_pad_not_inserted"
+    assert str(exc.value).endswith(": xcore vout")
+
+
+def test_a_pad_that_shorts_or_doubles_is_refused():
+    deck = ("xa p q ota\nxuapad_xa_q q__die q tt_ua_pad\n")
+    with pytest.raises(padlib.PadRefused, match="xa q"):
+        padlib.check_pads(deck, "ota", ["p", "q"], ["q"])
+    deck = ("xa p d ota\nxuapad_1 d q tt_ua_pad\nxuapad_2 d q2 tt_ua_pad\n")
+    with pytest.raises(padlib.PadRefused, match="xa q"):
+        padlib.check_pads(deck, "ota", ["p", "q"], ["q"])
+    deck = "xa p d ota\nxuapad_1 d d tt_ua_pad\n"
+    with pytest.raises(padlib.PadRefused, match="xa q"):
+        padlib.check_pads(deck, "ota", ["p", "q"], ["q"])
