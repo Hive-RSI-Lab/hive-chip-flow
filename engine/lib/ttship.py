@@ -122,6 +122,10 @@ class AuthorError(ShipError):
     """The spec asks for a blank author."""
 
 
+class AuthorUnsetError(AuthorError):
+    """info.yaml names an author the spec never chose."""
+
+
 class WorkflowEditedError(ShipError):
     """A person edited a workflow release staged from an older template."""
 
@@ -436,7 +440,8 @@ def _project_author(doc) -> str:
 def stamped_info(ws: Path, text: str) -> str:
     """info.yaml `text` with its author set, by line so its comments stay: the
     author in spec/spec.yaml when that has the key (blank is refused), else
-    the file's own, else DEFAULT_AUTHOR. harden/info.yaml itself is a gate's
+    DEFAULT_AUTHOR (a file author other than that is refused, as nobody
+    chose it in the spec). harden/info.yaml itself is a gate's
     input and stays as it is; only the staged copy carries this."""
     spec_path = Path(ws) / "spec" / "spec.yaml"
     try:
@@ -453,6 +458,11 @@ def stamped_info(ws: Path, text: str) -> str:
                               "name one, or remove the key to use the default")
     else:
         author = _project_author(doc) or DEFAULT_AUTHOR
+        if author != DEFAULT_AUTHOR:
+            raise AuthorUnsetError(
+                f"info.yaml names the author {author!r} but "
+                "spec/spec.yaml has no author: set it there, or remove "
+                "it from info.yaml to use the default")
     if doc["project"].get("author") == author:
         return text
     lines = text.splitlines(keepends=True)
@@ -1006,6 +1016,8 @@ def release_check(ws: Path, repo: Path | None = None, pdk_hash=None,
     try:
         sign = signoff(ws, pdk_hash=pdk_hash, harden=HARDEN_DIR[skill])
         staged = (stage_analog if skill == "msde" else stage)(ws, repo, sign, sources)
+    except AuthorUnsetError as exc:
+        return [f"tt_author_unset: {exc}"], {}
     except AuthorError as exc:
         return [f"tt_author_blank: {exc}"], {}
     except WorkflowEditedError as exc:
