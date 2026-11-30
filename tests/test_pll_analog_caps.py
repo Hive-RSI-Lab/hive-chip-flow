@@ -10,7 +10,12 @@ the real LVS at the largest sum.
 C11k: below ~22 um C2's top plate could not reach the vctrl track the
 generator straps it on, so it refused c2_w = 20..26 (in the bounds) with
 "off the plate"; it now jogs up to the track on metal5. Every corner must
-draw, and the second slow test runs DRC and LVS at the smallest C2."""
+draw, and the second slow test runs DRC and LVS at the smallest C2.
+
+C11m: one MIM over 100 x 100 um breaks MIMTM.8b/.11, and the bounds let
+c1_w reach 110 um, so every layout past 100 failed DRC. c1_w now stops at
+100 um and the generator refuses a bigger cap; the largest caps in bounds
+pass DRC and LVS."""
 from __future__ import annotations
 
 import re
@@ -112,26 +117,50 @@ def netgen_lvs_two_mims(tmp_path: Path, ws: Path) -> None:
     assert check_pex_sim.mim_count(ext, "pll_analog") == 2
 
 
+def test_c1_bound_fits_one_mim():
+    # a C1 side the optimiser may pick must be one legal MIM
+    assert _bound("c1_w", "max") <= MIM_SIDE_MAX + 1e-6
+    assert _bound("c2_w", "max") <= MIM_SIDE_MAX + 1e-6
+
+
+def test_generator_refuses_a_mim_over_the_area_limit(tmp_path):
+    import importlib.util
+    import layoutlib
+    ws = stage(tmp_path, MIM_SIDE_MAX + 10.0, _bound("c2_w", "min"))
+    spec = importlib.util.spec_from_file_location(
+        f"gen_pll_{id(ws)}", ws / "layout" / GEN)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    with pytest.raises(layoutlib.LayoutError, match="MIMTM.8b"):
+        mod.generate()
+
+
+def drc_clean(tmp_path: Path, ws: Path) -> None:
+    import check_analog_drc
+    import json
+    out = tmp_path / "drc.json"
+    code = check_analog_drc.main(["--workspace", str(ws), "--out", str(out)])
+    drc = json.loads(out.read_text(encoding="utf-8"))
+    assert (code, drc["status"]) == (0, "pass"), drc
+
+
 @pytest.mark.slow
-def test_largest_caps_pass_netgen_lvs_with_two_mims(tmp_path):
+def test_largest_caps_pass_drc_and_netgen_lvs_with_two_mims(tmp_path):
+    """C11m: C1 and C2 at their largest in bounds are DRC clean (no
+    MIMTM.8b/.11) and LVS matches."""
     c1_um, c2_um = CORNERS[0]
-    netgen_lvs_two_mims(tmp_path, stage(tmp_path, c1_um, c2_um))
+    ws = stage(tmp_path, c1_um, c2_um)
+    drc_clean(tmp_path, ws)
+    netgen_lvs_two_mims(tmp_path, ws)
 
 
 @pytest.mark.slow
 def test_smallest_c2_passes_drc_and_netgen_lvs_with_two_mims(tmp_path):
     """C11k: the metal5 jog from C2's plate up to vctrl is DRC clean and
     leaves the two caps apart, at a large C1 beside the smallest C2."""
-    import check_analog_drc
-    import json
-    # C1 at 100 um, not the bound's 110: one MIM over 100x100 um is a
-    # MIMTM.8b/.11 error whatever C2 does, a finding of its own
-    c1_um, c2_um = min(CORNERS[2][0], MIM_SIDE_MAX), CORNERS[2][1]
+    c1_um, c2_um = CORNERS[2]
     ws = stage(tmp_path, c1_um, c2_um)
-    out = tmp_path / "drc.json"
-    code = check_analog_drc.main(["--workspace", str(ws), "--out", str(out)])
-    drc = json.loads(out.read_text(encoding="utf-8"))
-    assert (code, drc["status"]) == (0, "pass"), drc
+    drc_clean(tmp_path, ws)
     netgen_lvs_two_mims(tmp_path, ws)
 
 

@@ -864,6 +864,10 @@ MIM_ENC = 0.6      # draw_cap_mim's own bottom-plate margin
 # to the other cap's virtual plate (its top plate + 1.06), so 0.6 + 1.06
 # + 1.2 = 2.86, rounded up. Plates that met shorted vfilt to vctrl.
 CAP_SP = 3.0
+# GF180 MIMTM.8b/.11: one MIM cap, and the bottom plate it sits on, at
+# most 10000 um2. A larger side is refused, not drawn: it fails DRC, and
+# splitting it would need the schematic's C1 split the same way.
+MIM_SIDE_MAX = 100.0
 # A metal5 strap jog to another net's metal5 (a strap, or a cap counted
 # with the MIM_ENC its cell's metal5 may run past FuseTop): metal5 space
 # is under 0.5 (MT.2); 1.2 leaves room for a via landing beside it.
@@ -1052,6 +1056,11 @@ def generate():
     for cname, (ra, rb, x0, ct, cb) in sorted(CAP_PLACE.items(),
                                               key=lambda kv: kv[1][0]):
         tnet, bnet, side = CAPS[cname]
+        if side > MIM_SIDE_MAX + 1e-6:
+            raise layoutlib.LayoutError(
+                f"{cname}: a {side:g} um square MIM is over "
+                f"{MIM_SIDE_MAX:g} um a side (GF180 MIMTM.8b: at most "
+                "10000 um2 a cap)")
         fx0 = r5(x0 + MIM_ENC)
         fy0 = r5(row_y0[ra] + BOT_LIFT + MIM_ENC)
         for ox0, _oy0, ox1, oy1 in placed.values():
