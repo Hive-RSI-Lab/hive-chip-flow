@@ -61,7 +61,18 @@ area on one. That share is written per net pair to
 DECK_DIR/gate_poly_excluded.json, and the crosscheck subtracts it from
 kpex's nets. kpex's own netlist is left as it is. A hook point that is
 missing, or a cap with no geometry to measure, exits 3, so the share is
-never quietly zero. 0.4 writes the same file with no pairs."""
+never quietly zero. 0.4 writes the same file with no pairs.
+
+kpex 0.4's 2.5D netlist writer (`RCX25NetlistExpander.expand`), when it
+does not blackbox the devices, removes each capacitor device from the top
+circuit while it is still walking `each_device()`. Removing the device the
+walk stands on frees it, so kpex can die on SIGSEGV after writing its CSV
+and before writing its SPICE netlist. Whether it does is luck: on one OTA
+layout with a single MIM device it died on 29 of 30 runs of the same GDS.
+kpex's FasterCap writer lists the devices before removing them. On every
+release the 2.5D writer is handed a copy of the netlist with those capacitor
+devices already taken out, listed first, so its own walk finds none to
+remove. The netlist it writes is the same. A writer that is gone exits 3."""
 import copy
 import json
 import os
@@ -124,6 +135,64 @@ def upstream_args(args: list[str]) -> list[str]:
     if any(a.startswith("--blackbox") for a in args):
         return list(args)
     return [*args, "--blackbox", "true"]
+
+
+def drop_whitebox_caps(netlist, top: str, kdb):
+    """A copy of NETLIST whose circuit TOP has none of the capacitor devices
+    kpex's 2.5D writer removes when it does not blackbox them (the same
+    device classes, matched exactly), listed before any is removed. Returns
+    (the copy, the removed devices' names)."""
+    out = netlist.dup()
+    circuit = out.circuit_by_name(top)
+    if circuit is None:
+        return out, []
+    caps = (kdb.DeviceClassCapacitor, kdb.DeviceClassCapacitorWithBulk)
+    doomed = [d for d in circuit.each_device()
+              if type(d.device_class()) in caps]
+    names = [d.name or d.expanded_name() for d in doomed]
+    for d in doomed:
+        circuit.remove_device(d)
+    return out, names
+
+
+def install_whitebox_fix(cls, kdb, log=None) -> None:
+    """Wrap CLS.expand (kpex's RCX25NetlistExpander) so that, when it does
+    not blackbox the devices, it gets the netlist from drop_whitebox_caps
+    and never removes a device mid-walk (module docstring)."""
+    import inspect
+
+    orig = getattr(cls, "expand", None)
+    if not callable(orig):
+        fail(f"{getattr(cls, '__name__', cls)}.expand is gone - the installed "
+             "kpex changed its 2.5D netlist writer")
+    sig = inspect.signature(orig)
+    for name in ("extracted_netlist", "top_cell_name", "blackbox_devices"):
+        if name not in sig.parameters:
+            fail(f"{cls.__name__}.expand has no {name} argument - the "
+                 "installed kpex changed its 2.5D netlist writer")
+
+    def expand(*a, **k):
+        bound = sig.bind(*a, **k)
+        args = bound.arguments
+        if not args["blackbox_devices"]:
+            args["extracted_netlist"], names = drop_whitebox_caps(
+                args["extracted_netlist"], args["top_cell_name"], kdb)
+            for n in names:
+                if log:
+                    log(f"Removing whiteboxed device {n} (before the walk)")
+        return orig(*bound.args, **bound.kwargs)
+    cls.expand = staticmethod(expand)
+
+
+def whitebox_fix() -> None:
+    """install_whitebox_fix on the installed kpex's 2.5D netlist writer."""
+    try:
+        import klayout.db as kdb
+        from klayout_pex.rcx25.netlist_expander import RCX25NetlistExpander
+        from klayout_pex.log import info
+    except ImportError as exc:
+        fail(f"kpex 2.5D netlist writer: {exc}")
+    install_whitebox_fix(RCX25NetlistExpander, kdb, info)
 
 
 def patched_tech(tech: dict) -> dict:
@@ -380,6 +449,7 @@ def main() -> int:
         shutil.rmtree(work, ignore_errors=True)
         share = GatePolyShare()
         share.install()
+        whitebox_fix()
         rc = kpex_main()
         if share.errors:
             fail("kpex 0.6 hook: " + "; ".join(share.errors[:5]))
@@ -423,6 +493,7 @@ def main() -> int:
     write_excluded(work, {"release": "0.4", "gate_layer": "PolyGate",
                           "rule": "none: the patched tech's PolyGate",
                           "pairs": []})
+    whitebox_fix()
     sys.argv = ["kpex", *sys.argv[2:]]
     return kpex_main()
 
