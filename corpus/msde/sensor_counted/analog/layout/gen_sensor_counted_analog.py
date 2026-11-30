@@ -156,10 +156,10 @@ def generate():
         excess = max(pw, nw, WIDE) - WIDE
         cx += PITCH + ((last if last is not None else excess) + excess) / 2
         last = excess
-        pcell = draw_fet.draw_pfet(l_gate=pl, w_gate=pw,
-                                   bulk="Bulk Tie" if ptie else "None")
-        ncell = draw_fet.draw_nfet(l_gate=nl, w_gate=nw,
-                                   bulk="Bulk Tie" if ntie else "None")
+        pcell = layoutlib.fet(draw_fet, "p", pw, pl,
+                               bulk="Bulk Tie" if ptie else "None")
+        ncell = layoutlib.fet(draw_fet, "n", nw, nl,
+                               bulk="Bulk Tie" if ntie else "None")
         p = place(top, pcell, ptie, 90, cx, y_pd)
         n = place(top, ncell, ntie, -90, cx, y_nd)
         cols[name] = {"cx": cx, "p": p, "n": n}

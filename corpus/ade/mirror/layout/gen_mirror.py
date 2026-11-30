@@ -64,7 +64,7 @@ def generate():
     top = gf.Component()
 
     width = {"A": MREF_W, "B": MOUT_W / 2, "D": MREF_W}
-    cells = {k: draw_fet.draw_nfet(l_gate=GATE_L, w_gate=w)
+    cells = {k: layoutlib.fet(draw_fet, "n", w, GATE_L)
              for k, w in width.items()}
     units = []
     for i, kind in enumerate(ROW):
