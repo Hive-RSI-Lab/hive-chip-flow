@@ -133,6 +133,36 @@ def _private_names() -> list[str]:
                   key=len, reverse=True)
 
 
+# the GitHub Actions runner's home, which a staged workflow names (ttship)
+_PUBLIC_HOMES = frozenset({"/home/runner"})
+
+
+def _private_name_rx():
+    """The whole-word match record_safe replaces with `<host>`, or None."""
+    names = _private_names()
+    return re.compile(
+        r"(?<![\w./-])(?:" + "|".join(re.escape(n) for n in names)
+        + r")(?![\w/-]|:[0-9a-f])", re.IGNORECASE) if names else None
+
+
+def private_lines(text: str) -> list[tuple[int, str]]:
+    """(line number, the line with each private value masked) for each line
+    of text holding a user-home path or a private machine name, with the
+    boundaries record_safe uses (#509). The value itself is never returned:
+    a home path reads `~`, a machine name `<host>`."""
+    name_rx = _private_name_rx()
+    hits = []
+    for n, line in enumerate(text.splitlines(), 1):
+        masked = _HOME_RX.sub(
+            lambda m: m.group(0) if m.group(0) in _PUBLIC_HOMES else "~",
+            line)
+        if name_rx:
+            masked = name_rx.sub("<host>", masked)
+        if masked != line:
+            hits.append((n, masked.strip()))
+    return hits
+
+
 def record_safe(obj, ws):
     """obj (any JSON value) as a committed record may hold it: paths under
     the workspace relative (workspace_relative), a home directory `~`, the
@@ -153,10 +183,7 @@ def record_safe(obj, ws):
     path_rx = re.compile(
         r"(?<![\w./~-])(" + "|".join(re.escape(p) for p, _ in subs)
         + r")(?=/|(?![\w.+-]))") if subs else None
-    names = _private_names()
-    name_rx = re.compile(
-        r"(?<![\w./-])(?:" + "|".join(re.escape(n) for n in names)
-        + r")(?![\w/-]|:[0-9a-f])", re.IGNORECASE) if names else None
+    name_rx = _private_name_rx()
 
     def sub(v):
         if isinstance(v, str):

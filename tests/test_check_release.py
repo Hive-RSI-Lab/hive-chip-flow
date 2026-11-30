@@ -600,3 +600,75 @@ def test_release_without_an_opt_out_has_no_pad_reset_warning(tmp_path, capsys):
     captured = capsys.readouterr()
     assert not json.loads(captured.out).get("warnings")
     assert "pad_reset_sync_off" not in captured.err
+
+
+# ------------------------------------------- committed private values (#509)
+
+# built at run time, so this file itself commits no home path
+HOME_PATH = "/" + "/".join(["home", "someone", "blocks", "x", "run.log"])
+NAME = "bench-box-7"
+
+
+def git_track(ws: Path, *rels: str) -> None:
+    import subprocess
+    subprocess.run(["git", "init", "-q", str(ws)], check=True)
+    subprocess.run(["git", "-C", str(ws), "add", "--", *rels], check=True)
+
+
+def private_hits(out: dict) -> list[tuple[str, int]]:
+    return sorted((v["file"], v["line"]) for v in out["violations"]
+                  if v["kind"] == "committed_private_value")
+
+
+def plant_private(ws: Path, home: str, name: str) -> None:
+    (ws / "known.json").write_text(
+        json.dumps({"log": home}, indent=1), encoding="utf-8")
+    (ws / "reports").mkdir(exist_ok=True)
+    (ws / "reports" / "sim.json").write_text(
+        f'{{\n "note": "ran on {name} overnight"\n}}\n', encoding="utf-8")
+
+
+def test_tracked_home_path_and_host_name_refuse_release(
+        tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("CHIP_FLOW_PRIVATE_NAMES", NAME)
+    ws = make_vde_ws(tmp_path)
+    pass_every_gate(ws)
+    plant_private(ws, HOME_PATH, NAME)
+    git_track(ws, "known.json", "reports/sim.json", "spec/spec.yaml")
+    code, out = release(ws, capsys)
+    assert code == 1, out
+    assert private_hits(out) == [("known.json", 2), ("reports/sim.json", 2)]
+    msgs = " ".join(v["msg"] for v in out["violations"])
+    assert "someone" not in msgs and NAME not in msgs
+    assert "~" in msgs and "<host>" in msgs
+    assert not (ws / "reports" / "checks.json").exists()
+
+
+def test_masked_values_pass_release(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("CHIP_FLOW_PRIVATE_NAMES", NAME)
+    ws = make_vde_ws(tmp_path)
+    pass_every_gate(ws)
+    plant_private(ws, "~/x", "<host>")
+    git_track(ws, "known.json", "reports/sim.json")
+    code, out = release(ws, capsys)
+    assert code == 0, out
+    assert out["private_scan"] == {"tracked_files": 2}
+
+
+def test_untracked_and_binary_files_are_not_scanned(
+        tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("CHIP_FLOW_PRIVATE_NAMES", NAME)
+    ws = make_vde_ws(tmp_path)
+    pass_every_gate(ws)
+    plant_private(ws, HOME_PATH, NAME)
+    (ws / "layout.gds").write_bytes(b"\0\x06" + HOME_PATH.encode())
+    git_track(ws, "spec/spec.yaml", "layout.gds")
+    code, out = release(ws, capsys)
+    assert code == 0, out
+    assert private_hits(out) == []
+
+
+def test_runner_home_in_a_staged_workflow_is_not_private():
+    text = "  pdk_root: /home/runner/pdk\n"
+    assert checklib.private_lines(text) == []
+    assert checklib.private_lines(HOME_PATH) == [(1, "~/blocks/x/run.log")]
