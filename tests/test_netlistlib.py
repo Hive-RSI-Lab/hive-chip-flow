@@ -118,6 +118,72 @@ def test_device_mutants_size_doubled_applies_to_netlist():
     assert "w=1.6e-05" in out or "w=1.6e-5" in out
 
 
+# a MOSFET w whose doubling passes the model's largest PDK wmax
+
+WIDE_NETLIST = """\
+* a diode-connected PMOS as wide as the bins go
+XMP_WIDE d1 d1 vdd vdd pfet_03v3 w=w_cpp l=4e-6
+xmp_wide_par d2 d1 vdd vdd pfet_03v3 w=4e-6 l=4e-6
+"""
+WIDE_BENCH = (".include '{{PDK}}/design.spice'\n"
+              ".lib '{{PDK}}/models.spice' {{CORNER}}\n"
+              ".include '{{NETLIST}}'\n")
+
+
+def _wide_pdk(tmp_path, cards: str) -> Path:
+    (tmp_path / "design.spice").write_text("* no models\n")
+    (tmp_path / "models.spice").write_text(cards)
+    return tmp_path
+
+
+TWO_BINS = (".model pfet_03v3.0 pmos\n+ wmin=1e-6\n+ wmax=1e-5\n"
+            ".model pfet_03v3.1 pmos\n+ wmin=1e-5\n+ wmax=0.000100001\n"
+            ".model pfet_03v3_x.0 pmos\n+ wmax=1\n")
+
+
+def _wide_size_mutant(pdk, w_cpp):
+    return next(m for m in netlistlib.device_mutants(
+        WIDE_NETLIST, ["xMP_WIDE"], WIDE_BENCH, {"w_cpp": {"value": w_cpp}},
+        pdk) if m["kind"] == "size_doubled")
+
+
+def test_size_doubled_over_wmax_is_two_parallel_devices(tmp_path):
+    m = _wide_size_mutant(_wide_pdk(tmp_path, TWO_BINS), 1e-4)
+    assert m["id"] == "xMP_WIDE_size_doubled_w"
+    assert m["describe"] == ("xMP_WIDE: w doubled as two parallel devices "
+                             "(2w over the model's wmax)")
+    lines = m["apply"](WIDE_NETLIST).splitlines()
+    assert lines[1] == "XMP_WIDE d1 d1 vdd vdd pfet_03v3 w=w_cpp l=4e-6"
+    # the copy's ref steps past the netlist's own xmp_wide_par (any case)
+    assert lines[2] == "xMP_WIDE_par2 d1 d1 vdd vdd pfet_03v3 w=w_cpp l=4e-6"
+    assert lines[3] == WIDE_NETLIST.splitlines()[2]
+
+
+def test_size_doubled_within_wmax_is_unchanged(tmp_path):
+    # 2w = 100 um is under the largest bin's wmax, over the first bin's
+    m = _wide_size_mutant(_wide_pdk(tmp_path, TWO_BINS), 5e-5)
+    assert m["describe"] == "xMP_WIDE: w doubled"
+    out = m["apply"](WIDE_NETLIST)
+    assert "w={(w_cpp)*2}" in out
+    assert len(out.splitlines()) == len(WIDE_NETLIST.splitlines())
+
+
+@pytest.mark.parametrize("cards", [
+    ".model nfet_03v3.0 nmos\n+ wmax=1e-4\n",         # no card of this model
+    TWO_BINS + ".model pfet_03v3.2 pmos\n+ wmin=1\n",  # a bin without wmax
+    TWO_BINS + ".model pfet_03v3.2 pmos\n+ wmax='x'\n",
+    None,                                              # no model file
+])
+def test_size_doubled_keeps_plain_doubling_when_wmax_unreadable(tmp_path,
+                                                                cards):
+    pdk = _wide_pdk(tmp_path, cards or "")
+    if cards is None:
+        (pdk / "models.spice").unlink()
+    m = _wide_size_mutant(pdk, 1e-4)
+    assert m["describe"] == "xMP_WIDE: w doubled"
+    assert "w={(w_cpp)*2}" in m["apply"](WIDE_NETLIST)
+
+
 def test_device_mutants_connection_removed():
     mutants = netlistlib.device_mutants(MIRROR_NETLIST, ["xmref"])
     m = next(m for m in mutants if m["kind"] == "connection_removed")

@@ -17,6 +17,7 @@ and comment/control lines are not devices.
 """
 from __future__ import annotations
 
+import functools
 import re
 from pathlib import Path
 
@@ -305,12 +306,16 @@ def parse_sources(bench_text: str) -> dict[str, dict]:
 
 
 def device_mutants(netlist_text: str, device_refs: list[str],
-                   bench_text: str | None = None) -> list[dict]:
+                   bench_text: str | None = None, sizing: dict | None = None,
+                   pdk_root: Path | None = None) -> list[dict]:
     """[{id, ref, kind, target: netlist|bench, describe, apply(text) ->
     text}] - one entry per (declared device ref, mutation kind) combination.
     `kind` is one of gates.yaml's four named classes for bench_strength:
     size_doubled/connection_removed (a device's own W or a terminal, from
-    netlist_text's `x...` lines), type_flipped (an nfet<->pfet swap at the
+    netlist_text's `x...` lines; a MOSFET `w` that would pass its model's
+    largest PDK `wmax` once doubled is doubled as a second parallel device
+    instead - wmax read from the PDK files bench_text includes under
+    pdk_root, sizing resolving a named w), type_flipped (an nfet<->pfet swap at the
     same voltage rating, netlist_text), bias_halved (a plain `i`/`v` source
     declared in bench_text, e.g. a mirror's reference current). A
     behavioural `b...` source in netlist_text gets two: output_stuck (its
@@ -348,7 +353,12 @@ def device_mutants(netlist_text: str, device_refs: list[str],
             w_key = next((k for k in ("w", "r_width") if k in dev["params"]), None)
             l_key = next((k for k in ("l", "r_length") if k in dev["params"]), None)
             if w_key or l_key:
-                mutants.append(_size_mutant(ref, dev, w_key or l_key))
+                over = (_doubled_w_over_wmax(netlist_text, dev, bench_text,
+                                             sizing, pdk_root)
+                        if w_key == "w" else False)
+                mutants.append(_parallel_w_mutant(ref, dev, netlist_text)
+                               if over
+                               else _size_mutant(ref, dev, w_key or l_key))
             if len(dev["nodes"]) >= 2:
                 mutants.append(_disconnect_mutant(ref, dev))
             flip = _flip_target(model)
@@ -446,6 +456,114 @@ def _rebuild_device_line(dev: dict, model: str, nodes: list[str],
     parts = [dev["ref"], *nodes, model,
             *(f"{k}={v}" for k, v in params.items())]
     return " ".join(parts)
+
+
+PDK_FILE_RE = re.compile(
+    r"""^\s*\.(?:include|inc|lib)\s+['"]?\{\{PDK\}\}/([^'"\s]+)""",
+    re.IGNORECASE)
+MODEL_RE = re.compile(r"^\s*\.model\s+(\S+)", re.IGNORECASE)
+WMAX_RE = re.compile(r"(?<![\w.])wmax\s*=\s*([^\s)]+)", re.IGNORECASE)
+
+
+@functools.lru_cache(maxsize=None)
+def _model_cards(path: Path) -> tuple[tuple[str, str], ...]:
+    """((model name, the whole card as one line), ...) of one model file."""
+    cards = []
+    for line in join_continuations(
+            path.read_text(encoding="utf-8", errors="replace")):
+        m = MODEL_RE.match(line)
+        if m:
+            cards.append((m.group(1).lower(), line))
+    return tuple(cards)
+
+
+def model_wmax(bench_text: str, model: str, pdk_root: Path) -> float | None:
+    """The largest wmax among `model`'s bins (`.model <model>` and
+    `.model <model>.N`) in the PDK files bench_text includes as
+    `{{PDK}}/...`. None when it cannot be read: no such file or card, or any
+    one of those cards without a plain-number wmax."""
+    paths = []
+    for line in join_continuations(bench_text):
+        m = PDK_FILE_RE.match(line)
+        if m:
+            path = Path(pdk_root) / m.group(1)
+            if path not in paths:
+                paths.append(path)
+    name_re = re.compile(re.escape(model.lower()) + r"(?:\.\d+)?")
+    values = []
+    for path in paths:
+        if not path.is_file():
+            return None
+        for name, card in _model_cards(path):
+            if not name_re.fullmatch(name):
+                continue
+            m = WMAX_RE.search(card)
+            value = spice_number(m.group(1)) if m else None
+            if value is None:
+                return None
+            values.append(value)
+    return max(values) if values else None
+
+
+def _device_w(value: str, sizing: dict | None) -> float | None:
+    """A device's w in metres: a SPICE number, or one name (bare, '...' or
+    {...}) that sizing gives a number. None for anything else."""
+    num = spice_number(value)
+    if num is not None:
+        return num
+    name = value.strip().strip("'{}").strip().lower()
+    for key, entry in (sizing or {}).items():
+        if str(key).lower() == name:
+            val = entry.get("value") if isinstance(entry, dict) else entry
+            return None if val is None else spice_number(str(val))
+    return None
+
+
+def _continued(netlist_text: str, lineno: int) -> bool:
+    """Whether line `lineno` carries on in a later `+` line."""
+    for raw in netlist_text.splitlines()[lineno:]:
+        line = strip_comment(raw).lstrip()
+        if line:
+            return line.startswith("+")
+    return False
+
+
+def _doubled_w_over_wmax(netlist_text: str, dev: dict, bench_text: str | None,
+                         sizing: dict | None, pdk_root: Path | None) -> bool:
+    """True only for a MOSFET whose doubled w is known to exceed its model's
+    known wmax. Anything unread is False: the plain doubling stays, so a
+    deck ngspice cannot load is an unkilled survivor, not a quiet pass."""
+    if bench_text is None or pdk_root is None:
+        return False
+    if not dev["model"].startswith(("nfet_", "pfet_")):
+        return False
+    if _continued(netlist_text, dev["line"]):
+        return False  # a copy of the first line alone would lose parameters
+    w = _device_w(dev["params"]["w"], sizing)
+    if w is None:
+        return False
+    wmax = model_wmax(bench_text, dev["model"], pdk_root)
+    return wmax is not None and 2.0 * w > wmax
+
+
+def _parallel_w_mutant(ref: str, dev: dict, netlist_text: str) -> dict:
+    taken = {e["ref"].lower() for e in parse_elements(netlist_text)}
+    copy_ref, n = f"{dev['ref']}_par", 1
+    while copy_ref.lower() in taken:
+        n += 1
+        copy_ref = f"{dev['ref']}_par{n}"
+
+    def apply(text: str) -> str:
+        lines = text.splitlines(keepends=True)
+        original = lines[dev["line"] - 1].rstrip("\r\n")
+        copy = _rebuild_device_line(dict(dev, ref=copy_ref), dev["model"],
+                                    dev["nodes"], dev["params"])
+        return _replace_line(text, dev["line"], f"{original}\n{copy}")
+    return {"id": f"{ref}_size_doubled_w", "ref": ref, "kind": "size_doubled",
+            "target": "netlist",
+            "describe": f"{ref}: w doubled as two parallel devices (2w over "
+                        "the model's wmax)",
+            "apply": apply}
 
 
 def _size_mutant(ref: str, dev: dict, key: str) -> dict:
