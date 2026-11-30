@@ -219,6 +219,24 @@ def test_pex_corners_field(tmp_path, capsys, field, ok):
         assert code == 1 and "bad_pex_corners" in out, out
 
 
+@pytest.mark.parametrize("extra, ok", [
+    ("pex_corners: [tt]\npex_corners_reason: typical-only bench\n", True),
+    ("pex_corners: [tt]\npex_corners_reason: ''\n", False),
+    ("pex_corners: [tt]\npex_corners_reason: [a]\n", False),
+    ("pex_corners: all\npex_corners_reason: why\n", False),
+    ("pex_corners_reason: why\n", False),
+])
+def test_pex_corners_reason_field(tmp_path, capsys, extra, ok):
+    # a reason explains what a pex_corners list leaves out (#545)
+    ws = make_ws(tmp_path, GOOD_YAML + extra)
+    code = check_spec_lint_ade.main(["--workspace", str(ws)])
+    out = capsys.readouterr().out
+    if ok:
+        assert code == 0, out
+    else:
+        assert code == 1 and "bad_pex_corners_reason" in out, out
+
+
 @pytest.mark.parametrize("field, ok", [
     ("all", True), ("[c_high]", True), ("[rc_high, rc_low]", True),
     ("c_high", False), ("[]", False), ("[1]", False), ("[nope]", False),

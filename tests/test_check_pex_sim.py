@@ -478,16 +478,38 @@ def test_a_fault_only_slow_hot_shows_fails_and_names_the_corner(tmp_path):
 
 
 @pytest.mark.slow
-def test_typical_only_pass_on_that_fault_is_what_the_sweep_catches(tmp_path):
-    # what the gate did before corners: typical alone passes this layout
+def test_typical_only_list_without_a_reason_is_refused(tmp_path):
+    # typical alone passes this layout: a list that drops the slow corner
+    # the sweep holds must say why, or the gate refuses (#545)
     ws = make_ws(tmp_path, "mirror")
     _plant(ws, "plant_pex_line_slow_corner_only.py")
     spec = ws / "spec" / "spec.yaml"
     spec.write_text(spec.read_text(encoding="utf-8") + "pex_corners: [tt]\n",
                     encoding="utf-8")
     code, out = run_json(["--workspace", str(ws)], tmp_path)
+    assert code == 1, out
+    hits = [v for v in out["violations"]
+            if v["kind"] == "pex_corners_dropped_corners"]
+    assert hits and "ss" in hits[0]["refs"], out["violations"]
+    assert "ss" in [d["corner"] for d in out["pex_corners_dropped"]]
+    assert gate.evaluate("pex_sim", _pex_sim_gate_row(), out)["status"] \
+        == "fail"
+
+
+@pytest.mark.slow
+def test_typical_only_with_a_reason_passes_and_reports_the_drop(tmp_path):
+    # what the gate did before corners, now said out loud in the report
+    ws = make_ws(tmp_path, "mirror")
+    _plant(ws, "plant_pex_line_slow_corner_only.py")
+    spec = ws / "spec" / "spec.yaml"
+    spec.write_text(spec.read_text(encoding="utf-8") + "pex_corners: [tt]\n"
+                    "pex_corners_reason: bench is typical-only\n",
+                    encoding="utf-8")
+    code, out = run_json(["--workspace", str(ws)], tmp_path)
     assert code == 0, out
     assert out["corners"] == ["tt"]
+    assert "ss" in [d["corner"] for d in out["pex_corners_dropped"]]
+    assert out["pex_corners_reason"] == "bench is typical-only"
 
 
 @pytest.mark.slow
@@ -570,6 +592,33 @@ def test_a_bounds_own_corner_joins_the_set_or_is_unswept():
     outside = {"measure": "f", "min": 0.0, "corners": ["tt_pss"]}
     _, _, unswept = check_pex_sim.select_corners(["tt"], SWEEP, [outside], None)
     assert unswept == [outside]
+
+
+def _dropped(field, results):
+    bounds = [{"measure": "f", "min": 100.0}]
+    picked, _, _ = check_pex_sim.select_corners(field, SWEEP, bounds, None)
+    return check_pex_sim.dropped_corners(field, SWEEP, bounds, results,
+                                         picked)
+
+
+def test_a_list_leaving_out_the_slow_corner_names_it():
+    assert _dropped(["tt"], None) == [{"corner": "ss",
+                                       "for": ["slow/hot corner"]}]
+
+
+def test_a_list_leaving_out_sim_pvts_worst_corner_names_it_and_why():
+    # sf is the least margin to f's bound: the list must say why it is out
+    results = [{"corner": "tt", "measures": {"f": 150.0}},
+               {"corner": "ss", "measures": {"f": 120.0}},
+               {"corner": "sf", "measures": {"f": 90.0}}]
+    assert _dropped(["tt", "ss"], results) == [{"corner": "sf",
+                                                "for": ["worst for f"]}]
+    assert _dropped(["tt", "ss", "sf"], results) == []
+
+
+@pytest.mark.parametrize("field", [None, "all"])
+def test_no_list_drops_nothing(field):
+    assert _dropped(field, [{"corner": "sf", "measures": {"f": 1.0}}]) == []
 
 
 @pytest.mark.parametrize("field", ["ss", [], [1], ["nope"], {"grid": 1}])
@@ -983,6 +1032,7 @@ def test_knob_corner_needs_its_tokens_even_when_outside_pex_corners(
     ws = unlaunchable_eda
     _rc_extract(monkeypatch)
     _spec(ws, "top: blk\nsupply: {vdd: 3.3}\npex_corners: [tt]\n"
+              "pex_corners_reason: not what this test is about\n"
               "pex_rc_knobs: [c_high]\n")
     (ws / "netlist" / "blk.cir").write_text(
         ".subckt blk a b\nR1 a b 1k\n.ends\n", encoding="utf-8")
@@ -1359,6 +1409,10 @@ def test_pinned_knobs_bound_the_pdk_files_they_cite():
         assert pick(extreme, knobs[knob]["c"]) == knobs[knob]["c"], extreme
 
 
+# these specs pick typical alone to keep one run; corners are not the point
+_NO_CORNERS_HERE = "pex_corners_reason: not what this test is about\n"
+
+
 # brief: "let a block's spec set the simulation time limit in a place the
 # gate reads ... the CLI --timeout flag overrides it. Keep the current
 # defaults when the spec says nothing."
@@ -1378,7 +1432,8 @@ def test_pex_sim_timeout_comes_from_spec_then_flag(unlaunchable_eda, tmp_path,
     ws = unlaunchable_eda
     if spec is not None:
         (ws / "spec").mkdir()
-        (ws / "spec" / "spec.yaml").write_text(spec, encoding="utf-8")
+        (ws / "spec" / "spec.yaml").write_text(spec + _NO_CORNERS_HERE,
+                                               encoding="utf-8")
     _rc_extract(monkeypatch)
     seen = []
 
@@ -1406,7 +1461,8 @@ def test_pex_sim_timeout_is_a_refusal_naming_the_spec_knob(unlaunchable_eda,
     ws = unlaunchable_eda
     (ws / "spec").mkdir()
     (ws / "spec" / "spec.yaml").write_text(
-        "top: blk\npex_corners: [tt]\nsim_timeout_s: {pex_sim: 0.3}\n", encoding="utf-8")
+        "top: blk\npex_corners: [tt]\nsim_timeout_s: {pex_sim: 0.3}\n"
+        + _NO_CORNERS_HERE, encoding="utf-8")
     _rc_extract(monkeypatch)
     slow = ws.parent / "slow_eda"
     slow.write_text("#!/usr/bin/env bash\nexec sleep 5\n", encoding="utf-8")
@@ -1873,7 +1929,7 @@ def test_clean_ota_post_fill_view_passes(tmp_path):
 def _pad_ws(ws, monkeypatch, bench_line="xd a b blk", bounds=None):
     _rc_extract(monkeypatch)
     _spec(ws, "top: blk\nsupply: {vdd: 3.3}\npex_corners: [tt]\n"
-          "ua_pins: [b]\n")
+          "pex_corners_reason: not what this test is about\nua_pins: [b]\n")
     (ws / "netlist" / "blk.cir").write_text(
         ".subckt blk a b\nR1 a b 1k\n.ends\n", encoding="utf-8")
     (ws / "layout_ref" / "blk_pex_tb.cir").write_text(
