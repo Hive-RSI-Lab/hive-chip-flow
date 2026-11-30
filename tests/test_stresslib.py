@@ -781,3 +781,125 @@ def test_a_watched_device_is_held_to_its_own_bound(tmp_path, monkeypatch,
     assert w["corner"] == "tt" and w["deck"] == "d"
     if label == "X0":
         assert w["peak_v"] == pytest.approx(3.88)
+
+
+# --- disable_sweep: one fixed disable time samples one oscillation phase ---
+
+SWEEP_BENCH = """* stress {corner} {temp_c} {extracted}
+* dis {t_dis}
+xdut out in vdd 0 top
+.tran 1n 1u
+.end
+"""
+
+
+def sweep_stage(tmp_path, monkeypatch, bad_phase, sweep_yaml):
+    """A stage whose run overstresses the gate (0.8 V over) only when the
+    bench's disable time falls in `bad_phase` (a (lo, hi) span), as a ring
+    stage node with no DC path does at one phase of the ring (issue #563)."""
+    ws = tmp_path / "ws"
+    (ws / "layout_ref").mkdir(parents=True)
+    work = ws / "log" / "pex_sim"
+    work.mkdir(parents=True)
+    extracted = work / "top.spice"
+    extracted.write_text(TOP)
+    (ws / "layout_ref" / "b.cir").write_text(SWEEP_BENCH)
+    side = ws / "layout_ref" / "top_stress.yaml"
+    side.write_text("decks:\n- {name: d, bench: b.cir, corners: [tt]"
+                    + sweep_yaml + "}\n")
+    corner = {"name": "tt", "process": "typical", "temp_c": 27}
+    monkeypatch.setattr(check_pex_sim.sim_run, "spec_sweep",
+                        lambda _ws: ([corner], []))
+    monkeypatch.setattr(check_pex_sim, "_named",
+                        lambda sweep, name: corner if name == "tt" else None)
+    monkeypatch.setattr(check_pex_sim, "corner_tokens", lambda c, v: {
+        "corner": "typical", "res_corner": "r", "mim_corner": "m",
+        "temp_c": 27, "vdd": "3.3"})
+    seen = []
+
+    def fake(bench, cwd, timeout):
+        text = Path(bench).read_text()
+        t_dis = float(next(l.split()[2] for l in text.splitlines()
+                           if l.startswith("* dis ")))
+        seen.append(t_dis)
+        raw = next(l.split()[1] for l in text.splitlines()
+                   if l.startswith("write "))
+        wave = 0.8 if bad_phase[0] <= t_dis < bad_phase[1] else 0.4
+        t = np.array([0.0, 1e-7, 1e-7 + 1e-15, 2e-7, 2e-7 + 1e-15, 1e-6])
+        write_raw(Path(cwd) / raw, t, {
+            "out": np.zeros(6), "in": wave * np.array([0, 0, 1, 1, 0, 0]) + 3.3,
+            "vdd": np.full(6, 3.3)})
+        return ""
+
+    monkeypatch.setattr(check_pex_sim.layoutlib, "run_ngspice", fake)
+    violations: list = []
+    facts = check_pex_sim.stress_stage(
+        ws, side, "top", work, extracted, TOP, "top", "top", "layout/top.gds",
+        "/pdk", 3.3, 60, violations)
+    return facts, violations, seen
+
+
+SWEEP = (", disable_sweep: {token: t_dis, start_s: 3.3e-6, period_s: 4.8e-9,"
+         " points: 8}")
+
+
+def test_a_disable_sweep_finds_the_one_bad_phase(tmp_path, monkeypatch):
+    # bad only at the 5th of 8 phases (3.3 us + 4 x 0.6 ns)
+    bad = (3.3e-6 + 2.3e-9, 3.3e-6 + 2.5e-9)
+    facts, violations, seen = sweep_stage(tmp_path, monkeypatch, bad, SWEEP)
+    assert len(seen) == 8 + 4          # 8 coarse, 2 fine each side
+    assert seen[:8] == pytest.approx(
+        [3.3e-6 + k * 0.6e-9 for k in range(8)], rel=1e-9)
+    assert all(abs(t - (3.3e-6 + 2.4e-9)) < 0.6e-9 for t in seen[8:])
+    assert {v["kind"] for v in violations} == {"device_overstress"}
+    assert all("disable 3.302e-06 s" in v["msg"] for v in violations)
+    (sw,) = facts["disable_sweeps"]
+    assert sw["worst_disable_s"] == pytest.approx(3.3e-6 + 2.4e-9, rel=1e-9)
+    assert sw["worst_over_v"] == pytest.approx(4.1 - 3.63, abs=1e-6)  # gate peak - limit
+    assert facts["runs"] == 12
+
+
+def test_one_fixed_disable_time_would_have_missed_it(tmp_path, monkeypatch):
+    """The lesson itself: the same bench at the deck's one fixed time
+    (the first phase) scores clean."""
+    bad = (3.3e-6 + 2.3e-9, 3.3e-6 + 2.5e-9)
+    one = SWEEP.replace("points: 8", "points: 8, fine_each_side: 0")
+    facts, violations, seen = sweep_stage(
+        tmp_path / "a", monkeypatch, (0, 0), one)
+    assert len(seen) == 8 and violations == []
+    assert facts["disable_sweeps"][0]["fine_s"] == []
+    _, violations, _ = sweep_stage(tmp_path / "b", monkeypatch, bad, one)
+    assert violations
+
+
+def test_fine_times_wrap_into_the_swept_period():
+    sw = {"start_s": 1.0, "period_s": 8.0, "points": 8, "fine_each_side": 1}
+    assert stresslib.sweep_times(sw) == [1.0 + k for k in range(8)]
+    # around the first phase the fine point below it wraps to the period's end
+    assert stresslib.fine_times(sw, 1.0) == pytest.approx([1.5, 8.5])
+
+
+def test_sidecar_disable_sweep_is_checked(tmp_path):
+    def side(sweep, bench="x {t_dis}\n"):
+        s = _sidecar(tmp_path, disable_sweep=sweep)
+        (tmp_path / "b.cir").write_text(bench)
+        return s
+    good = {"token": "t_dis", "start_s": 3.3e-6, "period_s": 4.8e-9}
+    deck = stresslib.load_sidecar(side(good))[0]
+    assert deck["disable_sweep"] == {**good, "points": 8, "fine_each_side": 2}
+    assert stresslib.load_sidecar(_sidecar(tmp_path))[0]["disable_sweep"] is None
+    for bad, msg in (({**good, "points": 4}, "at least 8"),
+                     ({**good, "token": "1x"}, "needs a token"),
+                     ({**good, "period_s": 0}, "positive"),
+                     ({**good, "fine_each_side": -1}, "at least 0")):
+        with pytest.raises(CheckError, match=msg):
+            stresslib.load_sidecar(side(bad))
+    with pytest.raises(CheckError, match="never uses"):
+        stresslib.load_sidecar(side(good, bench="x\n"))
+
+
+def test_run_severity_takes_the_worst_pair():
+    found = [{"limit_v": 3.3, "rows": [{"peak_v": 3.7}, {"peak_v": 3.9}]},
+             {"limit_v": 5.0, "peak_v": 5.2}]
+    assert stresslib.run_severity(found) == pytest.approx(0.6)
+    assert stresslib.run_severity([]) is None
