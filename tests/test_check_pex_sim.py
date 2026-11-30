@@ -703,6 +703,48 @@ def test_a_stale_sim_pvt_record_is_no_record(tmp_path, monkeypatch):
     assert check_pex_sim.fresh_sim_pvt_results(ws) is None
 
 
+
+def test_a_sim_pvt_record_from_before_588_is_judged_on_the_whole_spec(
+        tmp_path):
+    """A record from before #588 hashed spec_yaml; the row names
+    spec_yaml_sans_macro_timing now. Comparing only the kinds both hold
+    would skip the spec, so a bounds edit would leave the old corners
+    trusted: the record is judged on spec_yaml (superseded_hashes)."""
+    import statelib
+    ws = tmp_path
+    spec = ws / "spec" / "spec.yaml"
+    spec.parent.mkdir(parents=True)
+    spec.write_text("top: blk\nmacro_timing: {period_margin: 0.2}\n",
+                    encoding="utf-8")
+    imap = statelib.load_map()
+    current = statelib.gate_input_hashes(ws, "ade", "sim_pvt", imap)
+    assert "spec_yaml_sans_macro_timing" in current
+    old = dict(current)
+    del old["spec_yaml_sans_macro_timing"]
+    old["spec_yaml"] = statelib.hash_kind(ws, "spec_yaml", imap)[1]
+    rec = ws / "reports" / "recorded" / "gate-sim_pvt.json"
+    rec.parent.mkdir(parents=True)
+    results = [{"corner": "ff", "measures": {"f": 1.0}}]
+
+    def record(inputs):
+        rec.write_text(json.dumps({"inputs_at_start": inputs,
+                                   "facts": {"results": results}}),
+                       encoding="utf-8")
+    record(old)
+    assert check_pex_sim.fresh_sim_pvt_results(ws) == results
+    spec.write_text("top: blk\nmacro_timing: {period_margin: 0.3}\n",
+                    encoding="utf-8")
+    assert check_pex_sim.fresh_sim_pvt_results(ws) is None
+    # a record made after #588 does not move on a macro_timing edit ...
+    record(statelib.gate_input_hashes(ws, "ade", "sim_pvt", imap))
+    spec.write_text("top: blk\nmacro_timing: {period_margin: 0.4}\n",
+                    encoding="utf-8")
+    assert check_pex_sim.fresh_sim_pvt_results(ws) == results
+    # ... and does on any other spec edit
+    spec.write_text("top: blk2\nmacro_timing: {period_margin: 0.4}\n",
+                    encoding="utf-8")
+    assert check_pex_sim.fresh_sim_pvt_results(ws) is None
+
 def _unlabelled_mirror(tmp_path):
     """The mirror with iref_node's label taken out: magic names that net
     itself (a_638_n132#), which extresist used to strip of its couplings."""

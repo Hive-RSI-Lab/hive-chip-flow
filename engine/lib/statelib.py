@@ -1139,6 +1139,25 @@ def superseded_hashes(ws: Path, recorded: dict, current: dict, imap: dict,
     return out
 
 
+
+def as_recorded_view(current: dict, recorded: dict,
+                     superseded: dict[str, tuple[str, str | None]] | None
+                     ) -> dict:
+    """`current` with each kind the record predates swapped for the kind it
+    supersedes and that kind's current hash (superseded_hashes' answer), so
+    a pre-#588 record is compared on the kinds it actually hashed. Every
+    reader that compares a record's inputs to the current ones goes through
+    here: one that compared only the kinds both sides hold would skip the
+    spec outright on an old record."""
+    if not superseded:
+        return current
+    out = dict(current)
+    for new, (old, old_hash) in superseded.items():
+        if new in out and new not in recorded and old in recorded:
+            del out[new]
+            out[old] = old_hash
+    return out
+
 def optional_kinds(imap: dict) -> frozenset[str]:
     """The artifact kinds invalidation.yaml marks `optional: true`: a gate
     input that may be absent (gate_freshness)."""
@@ -1178,12 +1197,7 @@ def gate_freshness(gate_entry: dict, current: dict[str, str | None],
     if not isinstance(recorded, dict) or not recorded:
         return {"hash_valid": None, "changed_inputs": [],
                 "stale_marks": marks, "fresh": False}
-    if superseded:
-        current = dict(current)
-        for new, (old, old_hash) in superseded.items():
-            if new in current and new not in recorded and old in recorded:
-                del current[new]
-                current[old] = old_hash
+    current = as_recorded_view(current, recorded, superseded)
     # an input the map names now but the record never hashed (a kind added
     # to the gate's row after it ran - the PDK, a side spec) is unvouched
     # for: stale, not fresh (#113/#138)

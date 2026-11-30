@@ -192,6 +192,11 @@ On gate fail (exit 1, `failing` findings with `kind`/`file`/`module`):
    | testbench | layout_ref/ | `layout_code_edit` (the hash stales pex_sim and em_ir too) | pex_sim, em_ir |
    | layout | layout/gen_<block>.py | `layout_code_edit` | drc, lvs, erc, layout_match, pex_sim, em_ir |
 
+   An edit to spec.yaml's `macro_timing:` block alone (the macro's clock
+   figures, written for /msde) is `macro_timing_edit`, not `spec_edit`: it
+   stales only spec_lint and release, since no other analog gate reads that
+   block (#588).
+
 6. Re-run the gate that failed with `--workspace` - every attempt records.
 7. A fixer that regressed: `state.py restore --workspace <ws> --label
    pre-fix-<gate>-a<attempt>`, mark the issue `escalated`, continue.
