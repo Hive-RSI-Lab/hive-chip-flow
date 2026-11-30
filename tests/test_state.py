@@ -558,7 +558,84 @@ def test_ade_spec_yaml_footprint_edit_stales_drc(tmp_path):
     (ws / "spec" / "spec.yaml").write_text(
         "top: mirror\nfootprint_um: {width: 40, height: 60}\n",
         encoding="utf-8")
-    assert "drc" in _stale_by_hash(ws, "spec_yaml")
+    assert "drc" in _stale_by_hash(ws, "spec_yaml_sans_macro_timing")
+
+
+ADE_SPEC_READERS = ADE_GATES + ["spec_lint", "erc", "layout_match"]
+ADE_SPEC = "top: mirror\nfootprint_um: {width: 60, height: 60}\n"
+MACRO_TIMING = ("macro_timing:\n  clocks:\n    clk_out: {period_margin: %s}\n")
+
+
+def test_ade_macro_timing_edit_stales_only_spec_lint_and_release(tmp_path):
+    """#588: no ade gate but spec_lint and release can read spec.yaml's
+    `macro_timing:` (msde's macro_lib reads it), so a period_margin edit
+    leaves the sims, Monte Carlo and layout gates fresh."""
+    ws = _ade_ws_with_passes(tmp_path, ADE_SPEC_READERS)
+    spec = ws / "spec" / "spec.yaml"
+    spec.write_text(ADE_SPEC + MACRO_TIMING % "0.25", encoding="utf-8")
+    assert _not_fresh(ws) == {"spec_lint", "release"}
+    assert _stale_by_hash(ws, "spec_yaml") == {"spec_lint", "release"}
+    for g in ("spec_lint", "release"):
+        state_mod.run(["record-gate", "--workspace", str(ws), "--gate", g,
+                      "--result", str(ws / "result.json")])
+    spec.write_text(ADE_SPEC + MACRO_TIMING % "0.30", encoding="utf-8")
+    assert _not_fresh(ws) == {"spec_lint", "release"}
+
+
+@pytest.mark.parametrize("edit", [
+    "top: mirror\nfootprint_um: {width: 40, height: 60}\n",
+    ADE_SPEC + "supply: {vdd: 3.3}\n",
+    # a requirement's source is dropped by sans_formal, not here
+    ADE_SPEC + "requirements:\n- {id: R1, check: measure, bounds: "
+               "{gain: {min: 1, source: tb}}}\n",
+    "- not a mapping\n",
+])
+def test_ade_other_spec_edits_still_stale_every_spec_reader(tmp_path, edit):
+    ws = _ade_ws_with_passes(tmp_path, ADE_SPEC_READERS)
+    (ws / "spec" / "spec.yaml").write_text(edit, encoding="utf-8")
+    assert _not_fresh(ws) == set(ADE_SPEC_READERS)
+
+
+def _as_pre_588_records(ws):
+    """Rewrite each record as an engine before #588 made it: the whole
+    spec_yaml hash in place of spec_yaml_sans_macro_timing."""
+    st = json.loads((ws / "state.json").read_text(encoding="utf-8"))
+    _rel, whole = statelib.hash_kind(ws, "spec_yaml", statelib.load_map())
+    for g in st["gates"].values():
+        inputs = g["last"]["inputs"]
+        if inputs.pop("spec_yaml_sans_macro_timing", None) is not None:
+            inputs["spec_yaml"] = whole
+    (ws / "state.json").write_text(json.dumps(st), encoding="utf-8")
+
+
+def test_ade_record_from_before_588_stays_fresh_until_the_spec_changes(
+        tmp_path):
+    """spec_yaml_sans_macro_timing supersedes spec_yaml: a record that
+    hashed the whole spec is judged by it, so upgrading the engine stales
+    nothing, and any spec edit (macro_timing too) still does."""
+    ws = _ade_ws_with_passes(tmp_path, ADE_SPEC_READERS)
+    _as_pre_588_records(ws)
+    st = json.loads((ws / "state.json").read_text(encoding="utf-8"))
+    assert "spec_yaml" in st["gates"]["mc"]["last"]["inputs"]
+    assert _not_fresh(ws) == set()
+    (ws / "spec" / "spec.yaml").write_text(
+        ADE_SPEC + MACRO_TIMING % "0.30", encoding="utf-8")
+    assert _not_fresh(ws) == set(ADE_SPEC_READERS)
+    assert _stale_by_hash(ws, "spec_yaml") == set(ADE_SPEC_READERS)
+    state_mod.run(["record-gate", "--workspace", str(ws), "--gate", "mc",
+                  "--result", str(ws / "result.json")])
+    st = json.loads((ws / "state.json").read_text(encoding="utf-8"))
+    inputs = st["gates"]["mc"]["last"]["inputs"]
+    assert "spec_yaml_sans_macro_timing" in inputs
+    assert "spec_yaml" not in inputs
+    assert "mc" not in _not_fresh(ws)
+
+
+def test_ade_macro_timing_edit_class_marks_spec_lint_and_release(tmp_path):
+    ws = _ade_ws_with_passes(tmp_path, ADE_SPEC_READERS)
+    state_mod.run(["edit", "--workspace", str(ws), "--class",
+                  "macro_timing_edit"])
+    assert _not_fresh(ws) == {"spec_lint", "release"}
 
 
 def test_ade_layout_code_edit_covers_layout_ref():

@@ -133,7 +133,10 @@ period on a macro pin that disagrees with the record runs no harden. Every macro
 with a crossing pin owes the gate: with no declaration `macro_lib` fails
 (`macro_timing_undeclared`), and `top_harden` runs no harden without a current lib
 view (`macro_lib_missing`, or `macro_lib_stale` when the libs were characterised
-on another netlist or includes).
+on another netlist or includes). An edit to `macro_timing` alone (a
+`period_margin`, an arc) is declared on the analog side as `macro_timing_edit`:
+only its spec_lint and release go stale there, since the sims, Monte Carlo and
+layout gates hash the spec without that key; macro_lib and the top gates re-run.
 
 Gates (`engine/reference/gates.yaml`, msde rows), in pipeline order:
 
