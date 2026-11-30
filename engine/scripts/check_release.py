@@ -54,6 +54,13 @@ the harden refuses as `harden_output_changed`, naming the kind. The LEF is
 also an input of precheck and the LEF, SDF and SPEF of release, so the swap
 reads stale in the state too.
 
+Every file git tracks under the workspace, nested sides included, is read for
+a user-home path or a private machine name (checklib.private_lines, #509):
+record_safe cleans only what gate.py and state.py write, so text written by
+other code or by hand would ship. Each hit refuses as
+`committed_private_value` with its file and line, the value shown as `~` or
+`<host>`. Binary files are skipped.
+
 A tile's recorded harden must also hold a whole QoR record (#556): one with
 no qor block (recorded before #65), or missing its metrics, a tool or PDK
 version or its config hash, refuses as `qor_record_missing`.
@@ -63,6 +70,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -126,6 +134,46 @@ def pad_reset_warnings(ws: Path, skill: str | None) -> list[dict]:
              "file": str(spec_path.relative_to(ws)),
              "msg": "rst_n reaches the block without the pad reset "
                     f"synchroniser (pad_reset_sync off): {reason}"}]
+
+
+def tracked_files(ws: Path) -> list[str] | None:
+    """The files git tracks under ws (nested sides included), relative to
+    ws; None when ws is not in a git work tree."""
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(ws), "ls-files", "-z", "--", "."],
+            capture_output=True, check=True, timeout=60).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return [p for p in out.decode("utf-8", "replace").split("\0") if p]
+
+
+def committed_private(ws: Path) -> tuple[list[dict], dict]:
+    """#509: a user-home path or a private machine name in any file the
+    block commits, whatever wrote it: record_safe cleans only the records
+    gate.py and state.py write. Binary files are skipped."""
+    files = tracked_files(ws)
+    if files is None:
+        return [], {"tracked_files": None,
+                    "why": "not in a git work tree: nothing is committed"}
+    found = []
+    for rel in files:
+        path = ws / rel
+        try:
+            data = path.read_bytes()
+        except OSError:
+            continue    # tracked but deleted in the work tree
+        if b"\0" in data[:8192]:
+            continue
+        text = data.decode("utf-8", "replace")
+        for line, masked in checklib.private_lines(text):
+            found.append(checklib.violation(
+                "release", "error", rel, None, "committed_private_value", [],
+                f"{rel}:{line} commits a home path or machine name: "
+                f"{masked[:160]} - replace it with a workspace-relative path, "
+                "`~` or `<host>` and commit the fix", "check_release",
+                line=line))
+    return found, {"tracked_files": len(files)}
 
 
 def qor_record_problems(ws: Path, harden_gate: str) -> list[str]:
@@ -222,9 +270,10 @@ def run(argv=None):
             + (m["why"] if m["status"] == "fail"
                else f"no value: {m['why']}"), "measurelib")
         for m in measures if m["status"] in ("fail", "missing")]
-    if measure_violations:
+    private, private_scan = committed_private(ws)
+    if measure_violations or private:
         att = None
-    violations = measure_violations + [
+    violations = measure_violations + private + [
         checklib.violation("release", "error", None, p.split(":", 1)[0]
                            if ":" in p else None,
                            "nested_not_released" if p.startswith("nested_")
@@ -267,6 +316,7 @@ def run(argv=None):
         facts["manifest_released"] = manifest["released"]
     if measures:
         facts["measures"] = measures
+    facts["private_scan"] = private_scan
     # A tile that opts out of the pad reset synchroniser is never released
     # quietly: the opt-out is a named warning in the record and on stderr.
     warnings = pad_reset_warnings(ws, skill)
