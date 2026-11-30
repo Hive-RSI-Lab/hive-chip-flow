@@ -60,6 +60,11 @@
 #   json_canonical_fpga
 #                    json_canonical_sans_formal with `fpga:` kept (kind
 #                    spec_yaml_fpga): what check_fpga.py depends on.
+#   json_canonical_sans_macro_timing
+#                    json_canonical of spec.yaml minus its top-level
+#                    `macro_timing:` and nothing else (kind
+#                    spec_yaml_sans_macro_timing, #588): what an ade gate
+#                    that doesn't build the macro's liberty depends on.
 #   json_canonical_sans_roots
 #                    json_canonical of the generated harden/config.json with
 #                    the block's workspace, chip-flow's root and PDK_ROOT as
@@ -86,6 +91,11 @@
 # invalidates on export-only churn, never under-invalidates).
 # Every stored hash is prefixed "<norm>:" so a normalizer change can never
 # false-match an old hash. Unparsable input falls back to raw bytes.
+# A kind's `supersedes: <kind>` (same path) is for moving a gate to a
+# narrower kind without staling what it recorded: a record that hashed the
+# old kind and not the new one is judged by the old kind (statelib.
+# superseded_hashes), so it stays fresh until the file changes in any way
+# the old kind sees; the gate's next run records the new kind.
 
 version: 1
 
@@ -99,6 +109,14 @@ artifact_kinds:
                           norm: json_canonical_sans_formal}
   # sans_formal with `fpga:` kept: what the fpga gate (#96) reads
   spec_yaml_fpga: {path: "spec/spec.yaml", norm: json_canonical_fpga}
+  # the same file minus `macro_timing:` (#588): the macro's liberty view
+  # (pins, arcs, clocks, period_margin), which only msde's macro_lib and
+  # top gates read (through analog_spec). The ade gates that don't read it
+  # take this, so a period_margin edit leaves a Monte Carlo fresh. It
+  # supersedes spec_yaml: records made before it stay fresh (header).
+  spec_yaml_sans_macro_timing: {path: "spec/spec.yaml",
+                                norm: json_canonical_sans_macro_timing,
+                                supersedes: spec_yaml}
   rtl:           {path: "rtl", norm: dir_text}
   netlist:       {path: "netlist", norm: dir_text}
   tb:            {path: "tb", norm: dir_text}
@@ -304,6 +322,10 @@ gate_inputs:
     # kinds[0] is each script's own stamp path; the rest is what it reads
     # besides. spec_yaml: every gate below reads spec.yaml (top, supply,
     # corners, devices, mc, footprint_um; release via attest's mc reason).
+    # None but spec_lint and release can read `macro_timing:` (only
+    # macrolib and check_macro_lib parse it), so the rest take
+    # spec_yaml_sans_macro_timing (#588); spec_lint and release keep the
+    # whole file, so a macro_timing edit is still linted and re-attested.
     # sizing: sim_run.load_sizing()'s callers (sim_tt, sim_pvt,
     # bench_strength, mc, lvs), the gates that regenerate the layout (drc,
     # erc, layout_match, pex_sim, em_ir), only where the generator reads
@@ -312,33 +334,37 @@ gate_inputs:
     # layout). pex_sim also reads the reference netlist for pins and its
     # bench from tb/ or layout_ref/.
     spec_lint:      [spec_yaml]
-    netlist_lint:   [netlist, spec_yaml]
+    netlist_lint:   [netlist, spec_yaml_sans_macro_timing]
     # pdk_* (#138): the sims read the ngspice models; drc/lvs/pex_sim build
     # the layout from the PDK's klayout pcells (layoutlib.gf180_cells) and
     # run magic/netgen/klayout decks; pex_sim simulates on the models.
-    sim_tt:         [netlist, tb, spec_yaml, sizing, pdk_version, pdk_models]
-    sim_pvt:        [netlist, tb, spec_yaml, sizing, pdk_version, pdk_models]
-    bench_strength: [netlist, tb, mutant_rulings, spec_yaml, sizing,
+    sim_tt:         [netlist, tb, spec_yaml_sans_macro_timing, sizing,
                      pdk_version, pdk_models]
-    mc:             [netlist, tb, mutant_rulings, spec_yaml, sizing,
+    sim_pvt:        [netlist, tb, spec_yaml_sans_macro_timing, sizing,
                      pdk_version, pdk_models]
-    drc:            [layout, spec_yaml, sizing, pdk_version, pdk_magic,
-                     pdk_klayout]
-    lvs:            [layout, netlist, spec_yaml, sizing, pdk_version,
-                     pdk_magic, pdk_netgen, pdk_klayout]
-    # erc reads netlist/ only to name a finding's schematic refdes
-    erc:            [layout, netlist, spec_yaml, sizing, erc_waivers,
-                     pdk_version, pdk_magic, pdk_klayout]
-    # layout_match reads netlist/ to tell a unit's device by its nets
-    layout_match:   [layout, netlist, spec_yaml, sizing, pdk_version,
+    bench_strength: [netlist, tb, mutant_rulings, spec_yaml_sans_macro_timing,
+                     sizing, pdk_version, pdk_models]
+    mc:             [netlist, tb, mutant_rulings, spec_yaml_sans_macro_timing,
+                     sizing, pdk_version, pdk_models]
+    drc:            [layout, spec_yaml_sans_macro_timing, sizing, pdk_version,
                      pdk_magic, pdk_klayout]
-    pex_sim:        [layout, tb, layout_ref, netlist, spec_yaml, sizing,
-                     pdk_version, pdk_models, pdk_magic, pdk_klayout]
+    lvs:            [layout, netlist, spec_yaml_sans_macro_timing, sizing,
+                     pdk_version, pdk_magic, pdk_netgen, pdk_klayout]
+    # erc reads netlist/ only to name a finding's schematic refdes
+    erc:            [layout, netlist, spec_yaml_sans_macro_timing, sizing,
+                     erc_waivers, pdk_version, pdk_magic, pdk_klayout]
+    # layout_match reads netlist/ to tell a unit's device by its nets
+    layout_match:   [layout, netlist, spec_yaml_sans_macro_timing, sizing,
+                     pdk_version, pdk_magic, pdk_klayout]
+    pex_sim:        [layout, tb, layout_ref, netlist,
+                     spec_yaml_sans_macro_timing, sizing, pdk_version,
+                     pdk_models, pdk_magic, pdk_klayout]
     # em_ir (#120): the same regenerated layout and extraction as pex_sim,
     # its own operating-point bench from tb/ or layout_ref/, the reference
     # netlist for pins, spec.yaml's sweep, ir_drop_mv and ir_rails
-    em_ir:          [layout, tb, layout_ref, netlist, spec_yaml, sizing,
-                     pdk_version, pdk_models, pdk_magic, pdk_klayout]
+    em_ir:          [layout, tb, layout_ref, netlist,
+                     spec_yaml_sans_macro_timing, sizing, pdk_version,
+                     pdk_models, pdk_magic, pdk_klayout]
     release:        [netlist, layout, sizing, spec_yaml, pdk_version]
   msde:
     # #113: every file each gate opens (tests/test_msde_freshness.py plants
@@ -582,6 +608,16 @@ edit_classes:
       stale_artifacts: []
       gates: [erc, release]
       human_hold: 2
+    macro_timing_edit:
+      # an edit to ONLY spec.yaml's `macro_timing:` key (pins, arcs, clocks,
+      # period_margin) - the macro_lib fix loop's move (#588). Any other
+      # spec.yaml change is a spec_edit; the hash layer stales every gate
+      # reading the rest. On the msde side analog_spec still stales
+      # macro_lib and the top gates.
+      mutates: [spec_yaml]
+      stale_artifacts: []
+      gates: [spec_lint, release]
+      human_hold: 1
   msde:
     spec_edit:
       mutates: [spec_yaml, spec_md]

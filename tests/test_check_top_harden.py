@@ -59,6 +59,48 @@ def test_centre_fits_and_refuses():
     assert check_top_harden.centre(die, 400.0, 31.04) is None
 
 
+def test_row_location_keeps_a_centred_macro_that_leaves_a_row():
+    die = "0 0 346.64 160.72"
+    assert check_top_harden.row_location(die, 31.04, [150.64, 66.64]) == [
+        150.64, 66.64]
+
+
+def test_row_location_moves_a_tall_macro_to_leave_one_row():
+    """298.59 um in a 325.36 um tile, centred at y 11.76: with the 10 um
+    halo every row is cut (breakage: PSM-0069 on VPWR and VGND). The
+    nearest row-grid y that leaves a row is one row down, which frees the
+    top row; two rows up would be the first to free the bottom one."""
+    die = "0 0 346.64 325.36"
+    start = check_top_harden.centre(die, 122.02, 298.59)
+    assert start == [112.56, 11.76]
+    assert not check_top_harden.row_past(die, 11.76, 298.59)
+    assert check_top_harden.row_location(die, 298.59, start) == [112.56, 7.84]
+    assert check_top_harden.row_past(die, 19.6, 298.59)
+    assert not check_top_harden.row_past(die, 15.68, 298.59)
+
+
+def test_row_location_refuses_a_macro_no_y_leaves_a_row_for():
+    die = "0 0 346.64 325.36"
+    start = check_top_harden.centre(die, 122.02, 310.0)
+    assert check_top_harden.row_location(die, 310.0, start) is None
+
+
+def test_a_macro_that_leaves_no_row_is_a_finding(tmp_path, monkeypatch):
+    spec = {"project": {"name": "top"}, "tiles": "2x2",
+            "row_blocked": {"halo": 10.0},
+            "macros": [{"cell": "mac", "instance": "u_analog",
+                        "location": [112.56, 11.76],
+                        "size_um": [122.02, 310.0]}]}
+    monkeypatch.setattr(check_top_harden, "assemble",
+                        lambda ws: (ws / "top", spec))
+    monkeypatch.setattr(check_top_harden.ttlib, "spec_tiles", lambda s: "2x2")
+    monkeypatch.setattr(check_top_harden.ttlib, "tile_die_area",
+                        lambda t: "0 0 346.64 325.36")
+    payload, _out = check_top_harden.run(["--workspace", str(tmp_path)])
+    assert [v["kind"] for v in payload["violations"]] == ["macro_leaves_no_row"]
+    assert "310 um high" in payload["violations"][0]["msg"]
+
+
 def _lef(tmp_path: Path, vdd_layer: str, vss_layer: str) -> dict:
     lef = tmp_path / "mac.lef"
     lef.write_text("".join(

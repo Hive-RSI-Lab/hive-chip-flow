@@ -870,6 +870,21 @@ CAP_SP = 3.0
 M5_CLEAR = 1.2
 
 
+def check_jogs(jogs, m5):
+    """Refuse a metal5 strap jog closer than M5_CLEAR to a metal5 shape of
+    another net: a top plate with the cell's metal5 margin, a strap, or
+    another net's jog. Each shape is (net, x0, y0, x1, y1)."""
+    for i, (jnet, jx0, jy0, jx1, jy1) in enumerate(jogs):
+        for onet, ox0, oy0, ox1, oy1 in m5 + jogs[:i]:
+            if onet == jnet:
+                continue
+            gap = max(ox0 - jx1, jx0 - ox1, oy0 - jy1, jy0 - oy1)
+            if gap < M5_CLEAR:
+                raise layoutlib.LayoutError(
+                    f"the {jnet} strap jog comes {gap:.2f} um from {onet}'s "
+                    f"metal5 (< {M5_CLEAR})")
+
+
 def cap_box(name):
     """(x0, x1) of a cap's metal4 bottom plate, widened by BOT_EXT."""
     side = CAPS[name][2]
@@ -1091,17 +1106,7 @@ def generate():
             # column is one TRK_P away (the metal5 strap is 1.0 tall)
             via(top, px, yt, "via4", M4, M5)
             via(top, px, yt, "via3", M3, M4)
-    # a jog must clear every metal5 shape of another net (a top plate
-    # with the cell's metal5 margin, or a strap), or it shorts the nets
-    for jnet, jx0, jy0, jx1, jy1 in jogs:
-        for onet, ox0, oy0, ox1, oy1 in m5:
-            if onet == jnet:
-                continue
-            gap = max(ox0 - jx1, jx0 - ox1, oy0 - jy1, jy0 - oy1)
-            if gap < M5_CLEAR:
-                raise layoutlib.LayoutError(
-                    f"the {jnet} strap jog comes {gap:.2f} um from {onet}'s "
-                    f"metal5 (< {M5_CLEAR})")
+    check_jogs(jogs, m5)
     labels.sort(key=lambda lbl: PINS.index(lbl[0]))
     return layoutlib.finalize(top, CELL, labels)
 

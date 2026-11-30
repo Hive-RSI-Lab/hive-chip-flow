@@ -889,3 +889,46 @@ def test_harden_config_sets_the_pdks_layers_rc_and_owns_it(tmp_path):
                                  tmp_path / "tt_um_counter8.v", tmp_path)
     assert config["LAYERS_RC"]["*"]["Metal2"]["res"] == 0.385861
     assert "LAYERS_RC" in ttlib.forbidden_override_keys()
+
+
+def test_layers_rc_scale_adds_a_pessimistic_corner_and_never_reaches_ll(
+        tmp_path):
+    """Issue #582: the global-route estimate uses one RC for every corner,
+    so an override may scale the PDK's own R and C for the max corners."""
+    _layers_rc_pdk(tmp_path, _PDK_LAYERS_RC)
+    scale = {"max_*": {"res": 1.1, "cap": 1.4}}
+    config = ttlib.harden_config(
+        {**COUNTER8_SPEC, "clock": {"period_ns": 20}},
+        [tmp_path / "counter8.v"], tmp_path / "tt_um_counter8.v", tmp_path,
+        override={"LAYERS_RC_SCALE": scale})
+    assert "LAYERS_RC_SCALE" not in config
+    rc = config["LAYERS_RC"]
+    assert list(rc) == ["*", "max_*"]  # LibreLane: the later wildcard wins
+    assert rc["*"]["Metal2"] == {"res": 0.385861, "cap": 1.35357e-04}
+    assert rc["max_*"]["Metal2"] == {"res": 0.424447, "cap": 1.895e-04}
+    path = tmp_path / "config.override.json"
+    path.write_text(json.dumps({"LAYERS_RC_SCALE": scale}), encoding="utf-8")
+    assert ttlib.load_harden_override(path) == {"LAYERS_RC_SCALE": scale}
+
+
+@pytest.mark.parametrize("scale, match", [
+    ({"max_*": {"cap": 0.9}}, "more pessimistic"),
+    ({"max_*": {"res": 3.5}}, "outside"),
+    ({"max_*": {"cap": True}}, "outside"),
+    ({"max_*": {"ind": 1.2}}, "must be an object"),
+    ({"": {"cap": 1.2}}, "must be an object"),
+    ({}, "must be an object"),
+    ([1.4], "must be an object"),
+])
+def test_layers_rc_scale_refuses_a_factor_that_could_relax(tmp_path, scale,
+                                                           match):
+    path = tmp_path / "config.override.json"
+    path.write_text(json.dumps({"LAYERS_RC_SCALE": scale}), encoding="utf-8")
+    with pytest.raises(ttlib.TTError, match=match):
+        ttlib.load_harden_override(path)
+    _layers_rc_pdk(tmp_path, _PDK_LAYERS_RC)
+    with pytest.raises(ttlib.TTError, match=match):
+        ttlib.harden_config(
+            {**COUNTER8_SPEC, "clock": {"period_ns": 20}},
+            [tmp_path / "counter8.v"], tmp_path / "tt_um_counter8.v",
+            tmp_path, override={"LAYERS_RC_SCALE": scale})

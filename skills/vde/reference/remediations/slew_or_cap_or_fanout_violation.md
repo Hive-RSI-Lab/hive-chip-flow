@@ -35,3 +35,24 @@ tile. A smaller block (37 flops) never hit it. Then re-harden
 (`fix-timing` with `harden_config_edit`). The first harden after you add or
 change the override may be recorded stale, because `config.json` is
 regenerated while the gate runs; run harden once more and it records clean.
+
+## A few long single-load nets over the slew limit at the max_ss corner only
+
+The flow's post-global-route repair estimates wire parasitics with one RC
+for every corner, so at the max-RC corners it runs low: on a riscv core
+two single-load nets were estimated at 1.7 ns and signed off at 3.1-3.2 ns
+at `max_ss_125C_3v00` (extracted cap about 1.4x the estimate). Repair saw
+nothing to fix. A 40-45% `GRT_DESIGN_REPAIR_MAX_SLEW_PCT` hung
+`repair_design`, and a 150 um repair wire length added about 1000 buffers
+for one of the two nets.
+
+Fix: in `harden/config.override.json` set
+`"LAYERS_RC_SCALE": {"max_*": {"res": 1.1, "cap": 1.2}}`. The engine
+multiplies the PDK's own wire RC for the matching corners (`LAYERS_RC`
+itself stays the engine's); factors must be 1.0 to 3.0, so the scale can
+only make repair more pessimistic. Start small and raise it a step at a
+time, rerunning timing each step: more cap means more repair buffers. On
+riscv, cap 1.4 cleared the slew but cost 9 ns of setup slack and failed
+the Miller-2 crosstalk bound, cap 1.3 left two other nets over the limit,
+and cap 1.2 passed everything. The effect is not monotone, so a passing
+factor is a measured one, not a bound.
