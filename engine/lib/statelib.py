@@ -89,6 +89,7 @@ def load_map(path: Path | str | None = None) -> dict:
         if unknown_skills:
             raise ValueError(f"{p}: {section} names unknown skills "
                              f"{sorted(unknown_skills)}")
+    _check_supersedes(p, data)
     for skill in data["gate_inputs"]:
         for gate, kinds in data["gate_inputs"][skill].items():
             unknown = [k for k in kinds if k not in data["artifact_kinds"]]
@@ -287,6 +288,24 @@ def _norm_json_canonical_fpga(path: Path) -> bytes:
     own `fpga:` section kept, so a board edit stales the fpga gate and a
     formal-depth edit does not."""
     return _spec_sans(path, ("formal",))
+
+
+def _norm_json_canonical_sans_macro_timing(path: Path) -> bytes:
+    """json_canonical of spec.yaml minus its top-level `macro_timing:` (#588):
+    the macro's liberty view (pins, arcs, clocks, period_margin), which only
+    the msde macro_lib and top gates read. An ade gate that does not read it
+    takes this, so a period_margin edit leaves its sims, Monte Carlo and
+    layout passes fresh. Nothing else is dropped, a requirement's source and
+    note included, so any other edit changes this hash exactly as it changes
+    json_canonical's. A spec without `macro_timing:` hashes like
+    json_canonical; one that is not a mapping raises, so hash_artifact's raw
+    fallback takes over (fail-safe)."""
+    doc = yaml.safe_load(_text(path.read_bytes()))
+    if not isinstance(doc, dict):
+        raise ValueError(f"{path} is not a mapping")
+    doc = {k: v for k, v in doc.items() if k != "macro_timing"}
+    return json.dumps(doc, sort_keys=True, ensure_ascii=True,
+                      separators=(",", ":")).encode("utf-8")
 
 
 def _spec_sans(path: Path, drop: tuple[str, ...]) -> bytes:
@@ -524,6 +543,7 @@ NORMALIZERS = {
     "json_canonical": _norm_json_canonical,
     "json_canonical_sans_formal": _norm_json_canonical_sans_formal,
     "json_canonical_fpga": _norm_json_canonical_fpga,
+    "json_canonical_sans_macro_timing": _norm_json_canonical_sans_macro_timing,
     "json_canonical_sans_roots": _norm_json_canonical_sans_roots,
     "harden_signoff": _norm_harden_signoff,
     "dir_text": _norm_dir_text,
@@ -1081,6 +1101,63 @@ def view_changes(gate_entry: dict, ws: Path) -> list[str]:
             and hash_artifact(ws / v["path"], "text_eol") != v.get("sha256")))
 
 
+def _check_supersedes(p: Path, data: dict) -> None:
+    """A kind's `supersedes:` names another kind at the same path, which
+    supersedes nothing itself (one step, so a chain can't hide a cycle)."""
+    kinds = data["artifact_kinds"]
+    for name, e in kinds.items():
+        old = e.get("supersedes") if isinstance(e, dict) else None
+        if old is None:
+            continue
+        if not isinstance(old, str) or old == name or old not in kinds:
+            raise ValueError(f"{p}: artifact kind {name!r} supersedes "
+                             f"{old!r}, not another known kind")
+        if kinds[old].get("path") != e.get("path"):
+            raise ValueError(f"{p}: artifact kind {name!r} supersedes "
+                             f"{old!r} at another path")
+        if kinds[old].get("supersedes") is not None:
+            raise ValueError(f"{p}: artifact kind {name!r} supersedes "
+                             f"{old!r}, which supersedes a kind itself")
+
+
+def superseded_hashes(ws: Path, recorded: dict, current: dict, imap: dict,
+                      registry: dict | None = None
+                      ) -> dict[str, tuple[str, str | None]]:
+    """{new kind: (old kind, old kind's current hash)} for each kind of
+    `current` the record never hashed but whose `supersedes:` kind it did
+    (#588): the record predates the narrower kind. gate_freshness then
+    compares the old kind instead, so the switch stales no record, and any
+    change the old kind sees still does."""
+    out: dict[str, tuple[str, str | None]] = {}
+    if not isinstance(recorded, dict):
+        return out
+    for new in current:
+        old = (imap["artifact_kinds"].get(new) or {}).get("supersedes")
+        if (old and new not in recorded and old in recorded
+                and old not in current):
+            out[new] = (old, hash_kind(ws, old, imap, registry)[1])
+    return out
+
+
+
+def as_recorded_view(current: dict, recorded: dict,
+                     superseded: dict[str, tuple[str, str | None]] | None
+                     ) -> dict:
+    """`current` with each kind the record predates swapped for the kind it
+    supersedes and that kind's current hash (superseded_hashes' answer), so
+    a pre-#588 record is compared on the kinds it actually hashed. Every
+    reader that compares a record's inputs to the current ones goes through
+    here: one that compared only the kinds both sides hold would skip the
+    spec outright on an old record."""
+    if not superseded:
+        return current
+    out = dict(current)
+    for new, (old, old_hash) in superseded.items():
+        if new in out and new not in recorded and old in recorded:
+            del out[new]
+            out[old] = old_hash
+    return out
+
 def optional_kinds(imap: dict) -> frozenset[str]:
     """The artifact kinds invalidation.yaml marks `optional: true`: a gate
     input that may be absent (gate_freshness)."""
@@ -1091,7 +1168,9 @@ def optional_kinds(imap: dict) -> frozenset[str]:
 def gate_freshness(gate_entry: dict, current: dict[str, str | None],
                    gate: str = "", strength: int = 0,
                    views_changed: list[str] | None = None,
-                   optional: frozenset[str] = frozenset()) -> dict:
+                   optional: frozenset[str] = frozenset(),
+                   superseded: dict[str, tuple[str, str | None]]
+                   | None = None) -> dict:
     """Verdict for one recorded gate entry against current hashes and the
     gate's current `strength` (gates.yaml).
 
@@ -1109,12 +1188,16 @@ def gate_freshness(gate_entry: dict, current: dict[str, str | None],
                 that made it read nothing there, and a re-run would find
                 nothing there either (#73). Present now, it is unvouched
                 for and stale like any other.
+    superseded: superseded_hashes' answer: a kind the record predates is
+                judged by the kind it supersedes, recorded hash against
+                that kind's current hash (#588).
     """
     recorded = (gate_entry.get("last") or {}).get("inputs")
     marks = gate_entry.get("stale") or []
     if not isinstance(recorded, dict) or not recorded:
         return {"hash_valid": None, "changed_inputs": [],
                 "stale_marks": marks, "fresh": False}
+    current = as_recorded_view(current, recorded, superseded)
     # an input the map names now but the record never hashed (a kind added
     # to the gate's row after it ran - the PDK, a side spec) is unvouched
     # for: stale, not fresh (#113/#138)
@@ -1198,10 +1281,13 @@ def freshness_report(data: dict, ws: Path,
     gates_out: dict[str, dict] = {}
     for gname, gentry in (data.get("gates") or {}).items():
         current = gate_input_hashes(ws, skill, gname, imap, registry)
+        recorded = (gentry.get("last") or {}).get("inputs")
         verdict = gate_freshness(gentry, current, gname,
                                  gate_strength(skill, gname),
                                  view_changes(gentry, ws),
-                                 optional_kinds(imap))
+                                 optional_kinds(imap),
+                                 superseded_hashes(ws, recorded, current,
+                                                   imap, registry))
         gates_out[gname] = {
             "status": gentry.get("status"),
             "recorded_inputs": (gentry.get("last") or {}).get("inputs"),

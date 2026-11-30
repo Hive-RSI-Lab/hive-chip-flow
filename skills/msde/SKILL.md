@@ -133,7 +133,10 @@ period on a macro pin that disagrees with the record runs no harden. Every macro
 with a crossing pin owes the gate: with no declaration `macro_lib` fails
 (`macro_timing_undeclared`), and `top_harden` runs no harden without a current lib
 view (`macro_lib_missing`, or `macro_lib_stale` when the libs were characterised
-on another netlist or includes).
+on another netlist or includes). An edit to `macro_timing` alone (a
+`period_margin`, an arc) is declared on the analog side as `macro_timing_edit`:
+only its spec_lint and release go stale there, since the sims, Monte Carlo and
+layout gates hash the spec without that key; macro_lib and the top gates re-run.
 
 Gates (`engine/reference/gates.yaml`, msde rows), in pipeline order:
 
@@ -288,9 +291,11 @@ step up and record it; never silently drop a tier.
   ring_osc_div`) simulates an `ideal` analog model. A transistor-level
   block inside the bridge has not converged reliably yet.
 - **The macro sits in the middle of the tile**, placed by `top_harden`, at
-  a size the analog layout decides. It moves off-centre by up to one stripe
-  pitch where that lets the tile's power stripes reach its supplies. A
-  macro too large for the tile, or one that leaves the standard cells no
+  a size the analog layout decides. It moves off-centre in y, on the row
+  grid, only where centred it would leave no full-width std-cell row below
+  or above it, and in x by up to one stripe pitch where that lets the
+  tile's power stripes reach its supplies. A macro too large for the
+  tile, or one that leaves the standard cells no
   room to route, is an analog layout fix, not a floorplan knob msde owns.
 - **`dac_spi` is a spec only and `sar_adc` has no tile.** `dac_spi` has
   interface files and `split` faults, no reference design or bench.
