@@ -1140,7 +1140,8 @@ def test_move_mim_plate_caps_puts_the_bottom_plates_c_on_its_net():
     # together, onto the bottom plate's node; the coupling stays
     out, moved = layoutlib.move_mim_plate_caps(
         MIM_EXT, MIM_PEX, {"cap_mim_2f0_m4m5_noshield": 7.602})
-    assert moved == {"X0": {"top": "d2", "bottom": "out", "ff": 0.7602}}
+    assert moved == {"X0": {"top": "d2", "bottom": "out", "ff": 0.7602,
+                            "area_ff": 0.7602}}
     assert c_to(out, "d2", "vss") == pytest.approx(0.2398, abs=1e-5)
     assert c_to(out, "out", "vss") == pytest.approx(0.9602, abs=1e-5)
     assert c_to(out, "d2", "out") == pytest.approx(0.1)
@@ -1153,6 +1154,74 @@ def test_move_mim_plate_caps_refuses_when_something_under_the_plate_took_it():
     with pytest.raises(layoutlib.LayoutError, match="under the MIM"):
         layoutlib.move_mim_plate_caps(
             MIM_EXT, MIM_PEX, {"cap_mim_2f0_m4m5_noshield": 20.0})
+
+
+def test_move_mim_plate_caps_moves_only_the_measured_unshielded_c():
+    # a shape under 3/4 of the plate: magic gave d2 only 0.19 fF of the
+    # plate's 0.7602 to the substrate, so only that moves
+    out, moved = layoutlib.move_mim_plate_caps(
+        MIM_EXT, MIM_PEX, {"cap_mim_2f0_m4m5_noshield": 7.602}, {"d2": 0.19})
+    assert moved == {"X0": {"top": "d2", "bottom": "out", "ff": 0.19,
+                            "area_ff": 0.7602}}
+    assert c_to(out, "d2", "vss") == pytest.approx(0.81, abs=1e-5)
+    assert c_to(out, "out", "vss") == pytest.approx(0.39, abs=1e-5)
+
+
+def test_move_mim_plate_caps_splits_a_shared_top_net_by_area():
+    pex = MIM_PEX.replace(
+        "C0 ", "X1 d2 o2 cap_mim_2f0_m4m5_noshield c_width=10u "
+        "c_length=30u\nC0 ")
+    out, moved = layoutlib.move_mim_plate_caps(
+        MIM_EXT, pex, {"cap_mim_2f0_m4m5_noshield": 7.602}, {"d2": 0.4})
+    assert moved["X0"]["ff"] == pytest.approx(0.1)
+    assert moved["X1"]["ff"] == pytest.approx(0.3)
+    assert c_to(out, "d2", "vss") == pytest.approx(0.6, abs=1e-5)
+
+
+def test_move_mim_plate_caps_shares_only_among_the_mims_it_moves():
+    # X1 is shorted across its plates (d2 to d2): it moves nothing, so
+    # X0 takes all of d2's measured 0.1 fF, not its area's quarter of it
+    pex = MIM_PEX.replace(
+        "C0 ", "X1 d2 d2 cap_mim_2f0_m4m5_noshield c_width=10u "
+        "c_length=30u\nC0 ")
+    _out, moved = layoutlib.move_mim_plate_caps(
+        MIM_EXT, pex, {"cap_mim_2f0_m4m5_noshield": 7.602}, {"d2": 0.1})
+    assert list(moved) == ["X0"]
+    assert moved["X0"]["ff"] == pytest.approx(0.1)
+
+
+def test_move_mim_plate_caps_refuses_a_measure_it_cannot_use():
+    caps = {"cap_mim_2f0_m4m5_noshield": 7.602}
+    with pytest.raises(layoutlib.LayoutError, match="no C to the substrate "
+                       "measured"):
+        layoutlib.move_mim_plate_caps(MIM_EXT, MIM_PEX, caps, {"q": 0.1})
+    with pytest.raises(layoutlib.LayoutError, match="more than the"):
+        layoutlib.move_mim_plate_caps(MIM_EXT, MIM_PEX, caps, {"d2": 0.9})
+
+
+MIM_NODES_REF = ('substrate "vss" 0 0 0 0 pw\n'
+                 'node "t#" 0 1981.5 0 0 m5 0 0\n'
+                 'node "b" 0 2226.8 0 0 m4 0 0\n')
+MIM_NODES_CUT = ('substrate "vss" 0 0 0 0 pw\n'
+                 'node "t#" 0 1601.4 0 0 m5 0 0\n'
+                 'node "b" 2 1846.7 0 0 m4 0 0\n')
+
+
+def test_mim_plate_sub_caps_takes_the_cut_from_the_reference():
+    got = layoutlib.mim_plate_sub_caps(MIM_NODES_REF, MIM_NODES_CUT,
+                                       [SHADOW_PLATE])
+    assert got == {"t": pytest.approx(0.3801)}
+    # a top plate on the substrate net has nothing to move
+    on_sub = dict(SHADOW_PLATE, top="vss")
+    assert layoutlib.mim_plate_sub_caps(MIM_NODES_REF, MIM_NODES_CUT,
+                                        [on_sub]) == {}
+
+
+def test_mim_plate_sub_caps_refuses_a_top_net_the_cut_lost():
+    cut = MIM_NODES_CUT.replace('"t#"', '"a_1_1#"')
+    with pytest.raises(layoutlib.LayoutError, match="painted out has no "
+                       "node of the top-plate net t"):
+        layoutlib.mim_plate_sub_caps(MIM_NODES_REF, cut, [SHADOW_PLATE])
 
 
 def test_move_mim_plate_caps_leaves_a_netlist_without_a_mim_alone():
@@ -1308,11 +1377,19 @@ def _fake_shadow_magic(monkeypatch, plate_box, left=""):
     return calls
 
 
-def test_measure_mim_shadows_edits_each_plate_and_reads_the_cut(
+def _shadows(*args):
+    """The pex flow's two steps: magic's flat passes, then the deltas."""
+    got = layoutlib.mim_plate_passes(*args)
+    if got is None:
+        return []
+    return layoutlib.mim_shadow_deltas(got["ref_ext"], got["cut_ext"],
+                                       got["plates"], got["below"])
+
+
+def test_mim_plate_passes_edit_each_plate_and_read_the_cut(
         tmp_path, monkeypatch):
     calls = _fake_shadow_magic(monkeypatch, "0 0 20 40")
-    got = layoutlib.measure_mim_shadows(tmp_path, ["load top"], ["label w"],
-                                        SHADOW_TECH, 60)
+    got = _shadows(tmp_path, ["load top"], ["label w"], SHADOW_TECH, 60)
     assert got == [{"net": "w", "top": "t", "bottom": "b", "ff": 0.24,
                     "ref_ff": 0.3}]
     assert "flatten top_mimref" in calls[0] and "label w" in calls[0]
@@ -1322,16 +1399,14 @@ def test_measure_mim_shadows_edits_each_plate_and_reads_the_cut(
     assert "erase mimcap,mimcapcontact" in cut and "paint metal4" in cut
 
 
-def test_measure_mim_shadows_refuses_a_plate_that_is_not_its_rectangle(
+def test_mim_plate_passes_refuse_a_plate_that_is_not_its_rectangle(
         tmp_path, monkeypatch):
     _fake_shadow_magic(monkeypatch, "0 0 20 41")
     with pytest.raises(layoutlib.LayoutError, match="not one 20 x 40"):
-        layoutlib.measure_mim_shadows(tmp_path, ["load top"], [],
-                                      SHADOW_TECH, 60)
+        _shadows(tmp_path, ["load top"], [], SHADOW_TECH, 60)
     _fake_shadow_magic(monkeypatch, "0 0 20 40", left="mimcap")
     with pytest.raises(layoutlib.LayoutError, match="left MIM top-plate"):
-        layoutlib.measure_mim_shadows(tmp_path, ["load top"], [],
-                                      SHADOW_TECH, 60)
+        _shadows(tmp_path, ["load top"], [], SHADOW_TECH, 60)
 
 
 @pytest.mark.slow
@@ -1401,3 +1476,91 @@ def test_parallel_sort_leaves_devices_on_other_nets_and_unknown_values():
               "x2 a a a ppolyf_u r_length=1u\n"
               ".ends\n")
     assert layoutlib.parallel_devices_sorted(unread) == unread
+
+
+@pytest.mark.slow
+def test_mim_over_a_lower_shape_moves_only_its_unshielded_plate_c(tmp_path):
+    # C11r: a 20 x 10 um MIM over a metal3 plate on another net (W) that
+    # covers 3/4 of it, far more than the top net's fringe and strap slack.
+    # magic files the covered area as T-W coupling, so only the uncovered
+    # quarter's area C reaches T's C to the substrate: that is what moves
+    # to the bottom plate, and the extraction does not refuse
+    import re
+    import gdsfactory as gf
+    import devicelib
+
+    mim = devicelib.build("cap_mim_2f0_m4m5_noshield", (20.0, 10.0), "m")
+    t = layoutlib.layer_boxes(mim, (81, 0))[0]
+    b = max(layoutlib.layer_boxes(mim, (46, 0)),
+            key=lambda x: (x[2] - x[0]) * (x[3] - x[1]))
+    x0, y0, x1, y1 = t
+    xc = x0 + 0.75 * (x1 - x0)
+    top = gf.Component()
+    top.add_ref(mim)
+    top.add_polygon([(x0 - 4, y0), (xc, y0), (xc, y1), (x0 - 4, y1)],
+                    layer=layoutlib.GF180_LAYER["metal3"])
+    gds = tmp_path / "shield.gds"
+    layoutlib.finalize(top, "shield", [
+        ("T", (x0 + x1) / 2, (y0 + y1) / 2, (81, 10)),
+        ("B", (b[0] + x0) / 2, (b[1] + b[3]) / 2, (46, 10)),
+        ("W", x0 - 3.5, (y0 + y1) / 2, (42, 10))]).write_gds(str(gds))
+    out, log = layoutlib.run_magic_extract(tmp_path, gds, "shield",
+                                           parasitics=True)
+    m = re.search(r"moved off the top plate's net \(fF[^)]*\): (\S+) T "
+                  r"-> B (\S+) of (\S+)", log)
+    assert m, log[-3000:]
+    area = (x1 - x0) * (y1 - y0)
+    open_ff = (x1 - xc) * (y1 - y0) * 7.602e-3
+    assert float(m.group(2)) == pytest.approx(open_ff, rel=0.05)
+    assert float(m.group(3)) == pytest.approx(area * 7.602e-3, rel=1e-3)
+
+
+@pytest.mark.slow
+def test_mim_with_its_bottom_plate_on_the_substrate_moves_its_open_c(
+        tmp_path):
+    # C11r: the shield case with B tied to a P+ tap, as a PLL's caps are -
+    # magic's substrate net. The plate pass's edit must not hand the top
+    # net's strap over the painted-back plate to B's (the substrate's) C,
+    # which would hide the plate's own C and move none of it
+    import re
+    import gdsfactory as gf
+    import devicelib
+
+    mim = devicelib.build("cap_mim_2f0_m4m5_noshield", (20.0, 10.0), "m")
+    t = layoutlib.layer_boxes(mim, (81, 0))[0]
+    b = max(layoutlib.layer_boxes(mim, (46, 0)),
+            key=lambda x: (x[2] - x[0]) * (x[3] - x[1]))
+    x0, y0, x1, y1 = t
+    xc = x0 + 0.75 * (x1 - x0)
+    top = gf.Component()
+    top.add_ref(mim)
+    lay = dict(layoutlib._NET_STACK)
+    top.add_polygon([(x0 - 4, y0), (xc, y0), (xc, y1), (x0 - 4, y1)],
+                    layer=lay["metal3"])
+    tx, ty = round(b[0] / 0.005) * 0.005, round((b[1] - 6) / 0.005) * 0.005
+    top.add_ref(layoutlib.psub_tap()).move((tx, ty))
+    cx, cy = tx + 0.5, ty + 0.5
+    for cut, lo, hi in (("via1", "metal1", "metal2"),
+                        ("via2", "metal2", "metal3"),
+                        ("via3", "metal3", "metal4")):
+        layoutlib.rect(top, cx - 0.13, cy - 0.13, cx + 0.13, cy + 0.13,
+                       lay[cut])
+        for m in (lo, hi):
+            layoutlib.rect(top, cx - 0.3, cy - 0.3, cx + 0.3, cy + 0.3,
+                           lay[m])
+    layoutlib.rect(top, cx - 0.3, cy - 0.3, cx + 0.3, b[1] + 0.5,
+                   lay["metal4"])
+    gds = tmp_path / "subshield.gds"
+    layoutlib.finalize(top, "subshield", [
+        ("T", (x0 + x1) / 2, (y0 + y1) / 2, (81, 10)),
+        ("vss", (b[0] + x0) / 2, (b[1] + b[3]) / 2, (46, 10)),
+        ("W", x0 - 3.5, (y0 + y1) / 2, (42, 10))]).write_gds(str(gds))
+    out, log = layoutlib.run_magic_extract(tmp_path, gds, "subshield",
+                                           parasitics=True)
+    m = re.search(r"moved off the top plate's net \(fF[^)]*\): (\S+) T "
+                  r"-> (\S+) (\S+) of (\S+)", log)
+    assert m, log[-3000:]
+    area = (x1 - x0) * (y1 - y0)
+    open_ff = (x1 - xc) * (y1 - y0) * 7.602e-3
+    assert float(m.group(3)) == pytest.approx(open_ff, rel=0.05)
+    assert float(m.group(4)) == pytest.approx(area * 7.602e-3, rel=1e-3)
