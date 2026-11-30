@@ -635,7 +635,8 @@ def _no_pdk(qor):
 
 
 @pytest.mark.parametrize("skill", ["vde", "msde"])
-@pytest.mark.parametrize("qor,gap", [(None, "qor"), ("no_pdk", "versions.pdk")])
+@pytest.mark.parametrize("qor,gap", [
+    (None, "qor"), ("no_pdk", "versions.pdk")])
 def test_release_refuses_a_harden_with_no_whole_qor_record(
         tmp_path, capsys, skill, qor, gap):
     """A tile whose recorded harden has no QoR block (recorded before #65)
