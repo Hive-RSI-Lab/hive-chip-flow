@@ -1199,6 +1199,55 @@ def test_move_mim_plate_caps_refuses_a_measure_it_cannot_use():
         layoutlib.move_mim_plate_caps(MIM_EXT, MIM_PEX, caps, {"d2": 0.9})
 
 
+
+# MIM_TECH with the metal4 plane's overlap caps (GF180's, cut down): the
+# largest onto a type below the plate is metal3's; metal5 onto metal4 is
+# another plate's and does not count
+MIM_OVERLAP_TECH = MIM_TECH.replace(
+    " defaultareacap allm4 metal4 7.602\n",
+    " defaultareacap allm4 metal4 7.602\n"
+    " defaultoverlap allm4 metal4 allm1 metal1 12.212\n"
+    " defaultoverlap allm4 metal4 allm3 metal3 59.027\n"
+    " defaultoverlap allm5 metal5 allm4 metal4 99.9\n").replace(
+    " defaultareacap allm4 metal4 8.213\n",
+    " defaultareacap allm4 metal4 8.213\n"
+    " defaultoverlap allm4 metal4 allm3 metal3 64.0\n")
+
+
+def test_mim_plate_overlapcaps_takes_the_largest_below_the_plate():
+    assert layoutlib.mim_plate_overlapcaps(
+        MIM_OVERLAP_TECH, "ngspice", "") == {
+        "cap_mim_2f0_m4m5_noshield": 59.027}
+    assert layoutlib.mim_plate_overlapcaps(
+        MIM_OVERLAP_TECH, "ngspice", "hrhc") == {
+        "cap_mim_2f0_m4m5_noshield": 64.0}
+    assert layoutlib.mim_plate_overlapcaps(MIM_TECH, "ngspice", "") == {}
+
+
+def test_move_mim_plate_caps_bounds_a_plate_over_the_substrate_net_by_overlap():
+    # a metal3 strip of vss under d2's plate: magic booked the plate's
+    # overlap onto it as d2's C to the substrate, so the edit took 0.9 fF,
+    # above the 0.7602 fF area C but under the plate's area at metal3's
+    # overlap cap (5.9 fF) - it moves, where without the strip it refuses
+    caps = {"cap_mim_2f0_m4m5_noshield": 7.602}
+    over = {"cap_mim_2f0_m4m5_noshield": 59.027}
+    out, moved = layoutlib.move_mim_plate_caps(
+        MIM_EXT, MIM_PEX, caps, {"d2": 0.9}, overlapcap=over,
+        over_sub={"d2"})
+    assert moved["X0"]["ff"] == pytest.approx(0.9)
+    assert c_to(out, "d2", "vss") == pytest.approx(0.1, abs=1e-5)
+    assert c_to(out, "out", "vss") == pytest.approx(1.1, abs=1e-5)
+    for kw in ({"over_sub": {"q"}}, {"over_sub": {"d2"}, "overlapcap": {}}):
+        with pytest.raises(layoutlib.LayoutError, match="more than the "
+                           "0.7602 fF their area gives them -"):
+            layoutlib.move_mim_plate_caps(MIM_EXT, MIM_PEX, caps,
+                                          {"d2": 0.9}, **dict(
+                                              {"overlapcap": over}, **kw))
+    with pytest.raises(layoutlib.LayoutError, match="5.903 fF their area "
+                       "gives them at the largest overlap cap"):
+        layoutlib.move_mim_plate_caps(MIM_EXT, MIM_PEX, caps, {"d2": 7.0},
+                                      overlapcap=over, over_sub={"d2"})
+
 MIM_NODES_REF = ('substrate "vss" 0 0 0 0 pw\n'
                  'node "t#" 0 1981.5 0 0 m5 0 0\n'
                  'node "b" 0 2226.8 0 0 m4 0 0\n')
@@ -1222,6 +1271,16 @@ def test_mim_plate_sub_caps_refuses_a_top_net_the_cut_lost():
     with pytest.raises(layoutlib.LayoutError, match="painted out has no "
                        "node of the top-plate net t"):
         layoutlib.mim_plate_sub_caps(MIM_NODES_REF, cut, [SHADOW_PLATE])
+
+
+def test_mim_plates_over_substrate_names_plates_over_the_substrate_net():
+    def over(below):
+        return layoutlib.mim_plates_over_substrate(
+            {"ref_ext": MIM_NODES_REF, "plates": [SHADOW_PLATE],
+             "below": below})
+    assert over({0: ["a_1_1#", "vss"]}) == {"t"}
+    assert over({0: ["a_1_1#"]}) == set()
+    assert over({}) == set()
 
 
 def test_move_mim_plate_caps_leaves_a_netlist_without_a_mim_alone():
@@ -1564,3 +1623,58 @@ def test_mim_with_its_bottom_plate_on_the_substrate_moves_its_open_c(
     open_ff = (x1 - xc) * (y1 - y0) * 7.602e-3
     assert float(m.group(3)) == pytest.approx(open_ff, rel=0.05)
     assert float(m.group(4)) == pytest.approx(area * 7.602e-3, rel=1e-3)
+
+
+@pytest.mark.slow
+def test_mim_over_a_substrate_net_shape_moves_its_overlap_c(tmp_path):
+    # C12i: the shield case with W replaced by a metal3 strip of vss tied
+    # to a P+ tap, as a PLL's ground rows under its caps are. magic books
+    # the plate's overlap onto it (59 aF/um^2 on metal3) as T's C to the
+    # substrate, not as a coupling, so painting the plate out takes about
+    # 9 fF from T, six times the plate's 1.5 fF of area C. That is the
+    # plate's C, not the edit's error: it moves to the bottom plate, where
+    # the area C bound alone refused it
+    import re
+    import gdsfactory as gf
+    import devicelib
+
+    mim = devicelib.build("cap_mim_2f0_m4m5_noshield", (20.0, 10.0), "m")
+    t = layoutlib.layer_boxes(mim, (81, 0))[0]
+    b = max(layoutlib.layer_boxes(mim, (46, 0)),
+            key=lambda x: (x[2] - x[0]) * (x[3] - x[1]))
+    x0, y0, x1, y1 = t
+    xc = x0 + 0.75 * (x1 - x0)
+    top = gf.Component()
+    top.add_ref(mim)
+    lay = dict(layoutlib._NET_STACK)
+    top.add_polygon([(x0 - 4, y0), (xc, y0), (xc, y1), (x0 - 4, y1)],
+                    layer=lay["metal3"])
+    tx = round((x0 - 3.5) / 0.005) * 0.005
+    ty = round((b[1] - 6) / 0.005) * 0.005
+    top.add_ref(layoutlib.psub_tap()).move((tx, ty))
+    cx, cy = tx + 0.5, ty + 0.5
+    for cut, lo, hi in (("via1", "metal1", "metal2"),
+                        ("via2", "metal2", "metal3")):
+        layoutlib.rect(top, cx - 0.13, cy - 0.13, cx + 0.13, cy + 0.13,
+                       lay[cut])
+        for m in (lo, hi):
+            layoutlib.rect(top, cx - 0.3, cy - 0.3, cx + 0.3, cy + 0.3,
+                           lay[m])
+    layoutlib.rect(top, cx - 0.3, cy - 0.3, cx + 0.3, y0 + 0.5,
+                   lay["metal3"])
+    gds = tmp_path / "subrow.gds"
+    layoutlib.finalize(top, "subrow", [
+        ("T", (x0 + x1) / 2, (y0 + y1) / 2, (81, 10)),
+        ("B", (b[0] + x0) / 2, (b[1] + b[3]) / 2, (46, 10)),
+        ("vss", x0 - 3.5, (y0 + y1) / 2, (42, 10))]).write_gds(str(gds))
+    out, log = layoutlib.run_magic_extract(tmp_path, gds, "subrow",
+                                           parasitics=True)
+    m = re.search(r"moved off the top plate's net \(fF[^)]*\): (\S+) T "
+                  r"-> B (\S+) of (\S+)", log)
+    assert m, log[-3000:]
+    area = (x1 - x0) * (y1 - y0)
+    over_ff = (xc - x0) * (y1 - y0) * 59.027e-3
+    open_ff = (x1 - xc) * (y1 - y0) * 7.602e-3
+    assert float(m.group(2)) == pytest.approx(over_ff + open_ff, rel=0.1)
+    assert float(m.group(2)) > 1.1 * area * 7.602e-3
+    assert float(m.group(3)) == pytest.approx(area * 7.602e-3, rel=1e-3)
