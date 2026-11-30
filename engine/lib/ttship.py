@@ -37,8 +37,9 @@ is under harden/, an msde top's under top/harden/):
   tile's must be the run's final/pnl, by sha256, the one glsim recorded, and
   a job must run the test suite on it on the signoff PDK: custom_gds writes
   no PDK_VERSION, so TT's own gl_test action can't. The custom_gds step's PNG
-  preview is optional but never quiet: the action swallows its failure, so a
-  vde tile's workflow must report the outcome after it (PNG_REPORT_STEP). A
+  preview is optional but never quiet: the action swallows its failure, so
+  every staged workflow (vde or msde, stock or kept) must report the outcome
+  after it (PNG_REPORT_STEP). A
   blank author refuses too.
 
 `signoff(ws)` reads the signoff side from the run itself (resolved.json's
@@ -935,8 +936,9 @@ def ship_problems(repo: Path, sign: dict) -> tuple[list[str], dict]:
             f"ships the tile ({ACTION}@<ref> or {ACTION}/custom_gds@<ref>)")
     problems.extend(_gl_test_problems(
         repo, sign, any(s["mode"] == "custom_gds" for s in shipped)))
-    if sign.get("gl_is_shipped"):
-        problems.extend(_png_report_problems(repo))
+    # every staged workflow, stock or kept, vde or msde (#507): a kept
+    # msde workflow's custom_gds step hides a failed render the same way
+    problems.extend(_png_report_problems(repo))
     problems.extend(_author_problems(repo))
     return problems, {"steps": shipped}
 

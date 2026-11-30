@@ -462,7 +462,41 @@ def build(ws: Path, max_report_age_h: float = 24.0) -> tuple[dict | None, list[s
     return body, []
 
 
+SCHEMA_PATH = ENGINE / "reference" / "checks.schema.json"
+
+
+def schema_problem(attestation: dict) -> str | None:
+    """Why `attestation` does not match checks.schema.json, naming the
+    failing path, or None when it does. jsonschema ships in the toolchain's
+    python; without it the record cannot be checked, so that is a refusal
+    too (raised), never a pass."""
+    try:
+        import jsonschema
+    except ImportError as exc:
+        raise checklib.CheckError(
+            "checks_schema_unchecked: jsonschema is not importable, so "
+            f"{CHECKS_PATH} cannot be validated before it is written - run "
+            "under bin/eda") from exc
+    schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+    validator = jsonschema.Draft202012Validator(schema)
+    errors = sorted(validator.iter_errors(attestation),
+                    key=lambda e: list(e.absolute_path))
+    if not errors:
+        return None
+    err = errors[0]
+    where = "/".join(str(p) for p in err.absolute_path) or "(top level)"
+    more = f" (+{len(errors) - 1} more)" if len(errors) > 1 else ""
+    return (f"checks_schema_violation: {CHECKS_PATH} at {where}: "
+            f"{err.message}{more}")
+
+
 def write_attestation(ws: Path, attestation: dict) -> Path:
+    """Write `attestation` as reports/checks.json once it matches
+    checks.schema.json; a record that does not raises CheckError naming
+    the failing path, and nothing is written."""
+    problem = schema_problem(attestation)
+    if problem:
+        raise checklib.CheckError(problem)
     path = ws / CHECKS_PATH
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(attestation, indent=1), encoding="utf-8")

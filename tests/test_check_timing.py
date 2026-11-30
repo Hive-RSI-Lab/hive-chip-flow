@@ -553,8 +553,12 @@ def test_parse_signoff_with_a_missing_marker_refuses(drop):
         check_timing.parse_signoff_checks(text)
 
 
-def _gate(tmp_path, monkeypatch, capsys, sta_out, spec_extra=""):
+def _gate(tmp_path, monkeypatch, capsys, sta_out, spec_extra="",
+          files=None):
     ws = make_ws_with_harden(tmp_path)
+    for rel, text in (files or {}).items():
+        (ws / rel).parent.mkdir(parents=True, exist_ok=True)
+        (ws / rel).write_text(text, encoding="utf-8")
     if spec_extra:
         spec = ws / "spec" / "spec.yaml"
         spec.write_text(spec.read_text(encoding="utf-8") + spec_extra,
@@ -984,6 +988,63 @@ def test_a_missing_jitter_source_fails(tmp_path, monkeypatch, capsys):
     assert code == 1, out
     assert [v["kind"] for v in out["violations"]] == [
         "clock_jitter_source_missing"]
+
+
+VCO_SOURCE = ('{"clock": "clk", "corners": {"tt": {"ps_rms": 5.1}, '
+              '"ss": {"ps_rms": 7.65}}}')
+
+
+def _sourced(tmp_path, monkeypatch, capsys, ps_rms, source_text):
+    rel = "spec/jitter/vco.json"
+    return _gate(tmp_path, monkeypatch, capsys, _clean_sta(),
+                 _jitter_spec(ps_rms, extra=f", source: {rel}"),
+                 files={rel: source_text})
+
+
+def test_a_budget_below_its_jitter_source_fails(tmp_path, monkeypatch,
+                                                capsys):
+    """#535: 2.5 ps rms declared against a source whose worst corner
+    measures 7.65 - the SDC's 0.25 ns covers 2.5 at 7 sigma, so only
+    the budget's own evidence catches it."""
+    code, out = _sourced(tmp_path, monkeypatch, capsys, 2.5, VCO_SOURCE)
+    assert code == 1, out
+    assert [(v["kind"], v["refs"]) for v in out["violations"]] == [
+        ("clock_jitter_below_source", ["clk", "spec/jitter/vco.json"])]
+    msg = out["violations"][0]["msg"]
+    assert "2.5" in msg and "7.65" in msg, msg
+
+
+def test_a_budget_at_or_above_its_jitter_source_passes(tmp_path,
+                                                       monkeypatch, capsys):
+    # 8 ps x 7 sigma = 0.056 ns, under the SDC's 0.25 ns
+    code, out = _sourced(tmp_path, monkeypatch, capsys, 8, VCO_SOURCE)
+    assert code == 0, out
+    assert out["violations"] == []
+
+
+def test_a_flat_ps_rms_source_is_its_figure(tmp_path, monkeypatch, capsys):
+    code, out = _sourced(tmp_path, monkeypatch, capsys, 3,
+                         '{"ps_rms": 4}')
+    assert [v["kind"] for v in out["violations"]] == [
+        "clock_jitter_below_source"]
+
+
+@pytest.mark.parametrize("text", [
+    '{"clock": "clk", "note": "no figure"}',
+    '{"corners": {"tt": {"rms": 5}}}',
+    '{"ps_rms": 0}',
+    '{"ps_rms": true}',
+    '{"corners": {}}',
+    'not json',
+    '[5.1]',
+])
+def test_a_jitter_source_with_no_figure_fails(tmp_path, monkeypatch, capsys,
+                                              text):
+    code, out = _sourced(tmp_path, monkeypatch, capsys, 2.5, text)
+    assert code == 1, out
+    assert [(v["kind"], v["refs"]) for v in out["violations"]] == [
+        ("clock_jitter_source_unreadable",
+         ["clk", "spec/jitter/vco.json"])]
 
 
 def test_a_bad_jitter_budget_refuses(tmp_path, monkeypatch, capsys):

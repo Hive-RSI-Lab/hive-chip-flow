@@ -27,9 +27,18 @@ answer). A clock with no declared jitter keeps whatever its SDC sets
 directory is one of the timing gate's freshness inputs (invalidation.yaml
 `clock_jitter`), so an analog re-measure written there stales a recorded
 timing pass. check_timing fails a source that is not there.
+
+The source file is JSON (#535): an object with `ps_rms`, a positive
+number, or `corners`, a map of corner name to {ps_rms}; its figure is
+ps_rms, or the largest ps_rms across the corners (source_ps_rms). Other
+keys (clock, note, ...) are free. check_timing fails a budget whose
+declared ps_rms is under that figure (clock_jitter_below_source), and a
+source with no figure (clock_jitter_source_unreadable): a budget below
+its own evidence is not a budget.
 """
 from __future__ import annotations
 
+import json
 import math
 from dataclasses import dataclass
 from pathlib import PurePosixPath
@@ -130,3 +139,38 @@ def budgets(spec: dict) -> dict[str, Budget]:
         out[name] = Budget(name, float(ps_rms), cycles, accumulation,
                            float(sigma), source)
     return out
+
+
+class SourceError(ValueError):
+    """A jitter source file that holds no figure; str says why."""
+
+
+def source_ps_rms(text: str) -> float:
+    """The measured jitter a source file holds: its `ps_rms`, or the
+    largest `corners.<name>.ps_rms`. SourceError when it is not JSON or
+    gives no positive figure."""
+    try:
+        doc = json.loads(text)
+    except ValueError as exc:
+        raise SourceError(f"not valid JSON ({exc})") from exc
+    if not isinstance(doc, dict):
+        raise SourceError("not a JSON object")
+    figures = []
+    if "ps_rms" in doc:
+        if not _positive(doc["ps_rms"]):
+            raise SourceError(f"ps_rms {doc['ps_rms']!r} is not a positive "
+                              "number")
+        figures.append(float(doc["ps_rms"]))
+    corners = doc.get("corners")
+    if corners is not None:
+        if not isinstance(corners, dict) or not corners:
+            raise SourceError("corners must map a corner name to {ps_rms}")
+        for name, entry in corners.items():
+            v = entry.get("ps_rms") if isinstance(entry, dict) else None
+            if not _positive(v):
+                raise SourceError(f"corners.{name}.ps_rms {v!r} is not a "
+                                  "positive number")
+            figures.append(float(v))
+    if not figures:
+        raise SourceError("no ps_rms and no corners.<name>.ps_rms")
+    return max(figures)

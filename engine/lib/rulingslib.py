@@ -10,6 +10,8 @@ mutant id exactly as its gate reports it, who ruled and when, and why.
       - id: 12               # int for mutate, string for bench_strength
         ruling: "owner, 2026-09-25"
         evidence: "why no bench/test can observe it"
+        src: counter.v:40    # mutate only, optional: the RTL file and
+                             # line the ruling was written for (#530)
     below_spread:            # bench_strength only
       - id: xmpi_1_connection_removed
         netlist_line: "xmpi_1 n1 n3 p1 vdd pfet_03v3 ..."
@@ -25,10 +27,17 @@ The file is optional; absent (or empty) means no rulings. This module only
 checks the file's own shape - whether an entry matches what the gate
 measured is the gate's job. Anything malformed is a CheckError (exit 2):
 a ruling the gate cannot read is a refusal, never a silent pass.
+
+`src` ties a mutate ruling to the code it was written for: ids move when
+the RTL or mutate.size changes, and check_mutate fails a ruling whose
+`src` no `-src` range of its mutant holds (mutant_ruling_wrong_line).
+The file part is a basename or a path under rtl/; bench_strength ids
+already name their device, so its entries have no `src`.
 """
 from __future__ import annotations
 
 import math
+import re
 from pathlib import Path
 
 import yaml
@@ -38,11 +47,15 @@ from checklib import CheckError
 RULINGS_REL = "spec/mutant_rulings.yaml"
 GATES = ("mutate", "bench_strength")
 FIELDS = {
-    "equivalent": {"required": ("id", "ruling", "evidence"), "optional": ()},
+    "equivalent": {"required": ("id", "ruling", "evidence"),
+                   "optional": ("src",)},
     "below_spread": {"required": ("id", "netlist_line", "measure", "delta",
                                   "sigma", "ruling"),
                      "optional": ("evidence", "sigmas")},
 }
+# optional fields only some gates read: (list, field) -> gates
+GATE_ONLY = {("equivalent", "src"): ("mutate",)}
+SRC_CITE_RE = re.compile(r"^([^\s:]+):([1-9][0-9]*)$")
 LISTS_BY_GATE = {"mutate": ("equivalent",),
                  "bench_strength": ("equivalent", "below_spread")}
 FIX = (f" - fix or remove the entry in {RULINGS_REL} (one entry per mutant, "
@@ -63,6 +76,8 @@ def _check_id(v, gate: str) -> bool:
 def _check_field(key: str, v) -> bool:
     if key in ("ruling", "evidence", "netlist_line", "measure"):
         return isinstance(v, str) and bool(v.strip())
+    if key == "src":
+        return isinstance(v, str) and bool(SRC_CITE_RE.match(v.strip()))
     if key == "delta":
         return _number(v)
     if key == "sigma":
@@ -116,6 +131,8 @@ def load(ws: Path, gate: str) -> dict[str, dict]:
             if not isinstance(entry, dict):
                 raise CheckError(f"{where}: must be a mapping" + FIX)
             unknown = set(entry) - set(spec["required"]) - set(spec["optional"])
+            unknown |= {f for f in entry
+                        if gate not in GATE_ONLY.get((name, f), GATES)}
             if unknown:
                 raise CheckError(f"{where}: unknown field(s) "
                                  f"{', '.join(sorted(map(str, unknown)))}" + FIX)
@@ -134,6 +151,8 @@ def load(ws: Path, gate: str) -> dict[str, dict]:
                         if field == "id" else (
                             "a finite number" if field == "delta" else
                             "a finite number >= 0" if field == "sigma" else
+                            "<rtl file>:<line>, e.g. counter.v:40"
+                            if field == "src" else
                             "a non-empty map of measure -> finite number >= 0"
                             if field == "sigmas" else
                             "a non-empty string")
@@ -150,3 +169,9 @@ def load(ws: Path, gate: str) -> dict[str, dict]:
             seen[mid] = name
             out[name][mid] = dict(entry)
     return out
+
+
+def src_cite(entry: dict) -> tuple[str, int] | None:
+    """(file, line) of an entry's `src`, or None when it has none."""
+    m = SRC_CITE_RE.match(str(entry.get("src", "")).strip())
+    return (m.group(1), int(m.group(2))) if m else None

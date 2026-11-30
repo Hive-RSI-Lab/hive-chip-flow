@@ -871,6 +871,57 @@ below_spread:
     assert "below_spread" in out["error"] and sent == []
 
 
+def _at(mid, cls, src="rtl/x.v:40.5-40.30"):
+    m = _mutant(mid, cls, False)
+    m["mutation"] = f"mutate -mode inv -src {src} -wire q {mid}"
+    m["src"] = src.split(":")[0]
+    return m
+
+
+def _ruled_at(tmp_path, monkeypatch, capsys, cite):
+    rulings = RULE_11 + (f"    src: {cite}\n" if cite else "")
+    ms = _nine_killed_plus(_at(11, "output_stuck"))
+    ws, sent = make_stubbed_run(tmp_path, monkeypatch, ms, rulings)
+    code = check_mutate.main(["--workspace", str(ws)])
+    return code, json.loads(capsys.readouterr().out), sent
+
+
+@pytest.mark.parametrize("cite", ["x.v:32", "y.v:40", "x.v:41",
+                                  "sub/x.v:40"])
+def test_a_ruling_citing_other_code_fails(tmp_path, monkeypatch, capsys,
+                                          cite):
+    """#530: the mutant is at rtl/x.v:40; a ruling written for line 32
+    (or another file) no longer rules it, so it is scored again."""
+    code, out, sent = _ruled_at(tmp_path, monkeypatch, capsys, cite)
+    assert code == 1, out
+    wrong = [v for v in out["violations"]
+             if v["kind"] == "mutant_ruling_wrong_line"]
+    assert len(wrong) == 1 and wrong[0]["severity"] == "error", out
+    assert wrong[0]["refs"] == ["11", cite]
+    assert "rtl/x.v:40-40" in wrong[0]["msg"] and cite in wrong[0]["msg"]
+    assert sent == [11] and out["equivalent_ids"] == []
+    assert "survivor_output_stuck" in {v["kind"] for v in out["violations"]}
+
+
+@pytest.mark.parametrize("cite", ["x.v:40", "rtl/x.v:40", None])
+def test_a_ruling_at_its_mutants_line_or_with_no_src_rules_it(
+        tmp_path, monkeypatch, capsys, cite):
+    code, out, sent = _ruled_at(tmp_path, monkeypatch, capsys, cite)
+    assert sent == [] and out["equivalent_ids"] == [11], out
+    assert {v["kind"] for v in out["violations"]} == {
+        "equivalent_output_stuck"}
+    # info-only findings still exit 1, as for any ruled survivor
+    assert code == 1 and out["counts"]["by_severity"] == {"info": 1}, out
+
+
+def test_a_ruling_src_matches_any_of_the_mutants_ranges():
+    m = _at(11, "output_stuck", "rtl/x.v:40.5-40.30")
+    m["mutation"] += " -src rtl/x.v:30.1-34.9"
+    rulings = {"equivalent": {11: {"id": 11, "ruling": "r",
+                                   "evidence": "e", "src": "x.v:32"}}}
+    assert check_mutate.ruling_line_violations(rulings, [m]) == ([], set())
+
+
 # --- formal kills: a survivor of the tests run against formal/*.sv --------
 
 def test_formal_fail_kills_a_survivor_and_records_killed_by():
