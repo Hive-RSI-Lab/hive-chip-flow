@@ -642,7 +642,7 @@ def test_blank_spec_author_is_refused(tmp_path, line):
 
 @pytest.mark.parametrize("kept, spec_line, want", [
     ('  author: ""  # Your name\n', None, "Hive"),      # TT's template, unedited
-    ('  author:     "A Lab"  # Your name\n', None, "A Lab"),
+    ('  author:     "Hive"  # Your name\n', None, "Hive"),
     ('  author: "A Lab"\n', 'author: "The Spec"', "The Spec"),
 ])
 def test_author_in_a_kept_info_yaml(tmp_path, kept, spec_line, want):
@@ -657,6 +657,21 @@ def test_author_in_a_kept_info_yaml(tmp_path, kept, spec_line, want):
     text = (ws / "release" / "tt" / "info.yaml").read_text()
     assert text.startswith("# kept\n") and "# stays" in text
     assert text.count("author:") == 1
+
+
+def test_kept_author_the_spec_never_chose_is_refused(tmp_path):
+    ws = make_ws(tmp_path)
+    name = " ".join(["Some", "Person"])
+    (ws / "harden" / "info.yaml").write_text(
+        f"project:\n  author: \"{name}\"\n  top_module: {TOP}\n"
+        "  tiles: 1x1\n")
+    problems, _ = ttship.release_check(ws, pdk_hash=pdk_hash())
+    assert rules(problems) == ["tt_author_unset"]
+    assert "spec/spec.yaml" in problems[0]
+    set_spec_author(ws, 'author: "Some Project"')
+    problems, _ = ttship.release_check(ws, pdk_hash=pdk_hash())
+    assert problems == []
+    assert staged_author(ws) == "Some Project"
 
 
 @pytest.mark.parametrize("info", [
