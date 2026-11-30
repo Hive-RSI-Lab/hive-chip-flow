@@ -254,6 +254,9 @@ FIXER_HINTS: dict[str, str] = {
     "qor_regression": "harden",
     "qor_metric_missing": "harden",
     "qor_not_reproducible": "harden",
+    # check_harden / check_release (#556): re-run harden to record it
+    "qor_record_missing": "harden",
+    "qor_baseline_missing": "harden",
 
     # timing (check_timing.py) - clock_unconstrained is the one timing kind
     # that does NOT route to "harden": an INF slack means the SDC's clock

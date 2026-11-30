@@ -27,6 +27,21 @@ sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(ENGINE / "lib"))
 
 import check_harden  # noqa: E402
+import qorlib  # noqa: E402
+
+
+# The unit tests' PDK_ROOT holds no SOURCES, so no open_pdks commit: a real
+# toolchain's harden records one, and a record without it is an error (#556)
+FAKE_PDK = {"name": "gf180mcuD", "open_pdks": "0" * 40, "ciel": None,
+            "root": "/fake/pdk"}
+
+
+@pytest.fixture(autouse=True)
+def _fake_pdk_version(request, monkeypatch):
+    if request.node.get_closest_marker("slow"):
+        return
+    monkeypatch.setattr(check_harden.statelib, "pdk_version",
+                        lambda: dict(FAKE_PDK))
 
 
 def make_ws(tmp_path: Path) -> Path:
@@ -757,10 +772,59 @@ def test_a_baseline_without_qor_is_not_clean(tmp_path, monkeypatch, capsys):
     (rec / "gate-harden.json").write_text(json.dumps(
         {"gate": "harden", "status": "pass", "facts": {}}), encoding="utf-8")
     code, out = _harden(ws, monkeypatch, capsys, 1.0)
-    assert code == 0
     d = out["qor_diff"]
     assert d["baseline"] == "no_qor" and "baseline has no QoR" in d["summary"]
     assert "regressions" not in d
+    # #556: compared with nothing is an error, not a clean harden
+    v = [x for x in out["violations"] if x["kind"] == "qor_baseline_missing"]
+    assert len(v) == 1 and v[0]["severity"] == "error", out["violations"]
+    assert v[0]["refs"] == ["gate-harden.json"]
+    assert "reports/recorded/gate-harden.json" in v[0]["msg"]
+    assert code == 1 and _gate(out)["status"] != "pass"
+
+
+def test_a_failed_run_against_a_no_qor_baseline_stays_no_qor(
+        tmp_path, monkeypatch, capsys):
+    """#556: failing once does not clear the missing baseline."""
+    ws = make_ws(tmp_path)
+    rec = ws / "reports" / "recorded"
+    rec.mkdir(parents=True)
+    (rec / "gate-harden.json").write_text(json.dumps(
+        {"gate": "harden", "status": "pass", "facts": {}}), encoding="utf-8")
+    _, first = _harden(ws, monkeypatch, capsys, 1.0)
+    _record(ws, first, status="fail", ts="2026-11-02T00:00:00Z")
+    code, nxt = _harden(ws, monkeypatch, capsys, 1.0)
+    assert nxt["qor_diff"]["baseline"] == "no_qor"
+    assert "qor_baseline_missing" in {
+        x["kind"] for x in nxt["violations"]}
+    assert code == 1
+
+
+def test_a_first_harden_has_no_qor_record_error(
+        tmp_path, monkeypatch, capsys):
+    ws = make_ws(tmp_path)
+    code, out = _harden(ws, monkeypatch, capsys, 1.0)
+    assert code == 0 and out["qor_diff"]["baseline"] == "none"
+    assert qorlib.record_gaps(out["qor"]) == []
+
+
+@pytest.mark.parametrize("gap", ["versions.yosys", "versions.pdk"])
+def test_a_record_with_no_version_is_an_error(
+        tmp_path, monkeypatch, capsys, gap):
+    """#556: a harden whose QoR record has no tool or PDK version cannot
+    be replayed or fairly compared, so it is not clean."""
+    ws = make_ws(tmp_path)
+    if gap == "versions.pdk":
+        monkeypatch.setattr(
+            check_harden.statelib, "pdk_version",
+            lambda: dict(FAKE_PDK, open_pdks=None))
+    else:
+        monkeypatch.setitem(FAKE_VERSIONS, "yosys", "")
+    code, out = _harden(ws, monkeypatch, capsys, 1.0)
+    v = [x for x in out["violations"] if x["kind"] == "qor_record_missing"]
+    assert len(v) == 1 and v[0]["severity"] == "error", out["violations"]
+    assert v[0]["refs"] == [gap]
+    assert code == 1 and _gate(out)["status"] != "pass"
 
 
 def test_rerecorded_harden_with_worse_slack_shows_the_regression(

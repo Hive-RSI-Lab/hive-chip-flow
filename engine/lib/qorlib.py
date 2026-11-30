@@ -272,6 +272,32 @@ def record_of(obj) -> dict | None:
     return None
 
 
+def record_gaps(rec) -> list[str]:
+    """What a QoR record lacks (#556), empty when it is whole: `qor` when
+    there is none, `metrics` when no QoR metric has a value,
+    `versions.<tool>` for a tool with no version, `versions.pdk` for a PDK
+    with neither an open_pdks commit nor a ciel version, `config_sha256`
+    for no config hash. A record with a gap cannot be compared or replayed
+    (`qor diff`, `qor repro`)."""
+    if not isinstance(rec, dict):
+        return ["qor"]
+    gaps = []
+    metrics = rec.get("metrics")
+    if not isinstance(metrics, dict) or all(
+            v is None for v in metrics.values()):
+        gaps.append("metrics")
+    versions = rec.get("versions")
+    versions = versions if isinstance(versions, dict) else {}
+    gaps += [f"versions.{k}" for k in VERSION_KEYS if not versions.get(k)]
+    pdk = versions.get("pdk")
+    if not isinstance(pdk, dict) or not (pdk.get("open_pdks")
+                                         or pdk.get("ciel")):
+        gaps.append("versions.pdk")
+    if not rec.get("config_sha256"):
+        gaps.append("config_sha256")
+    return gaps
+
+
 def baseline_of(prev) -> tuple[str, dict | None]:
     """(state, {recorded_ts, qor} or None): what a new harden compares with,
     from the recorded gate result it replaces. Only a passing harden is a
@@ -279,7 +305,9 @@ def baseline_of(prev) -> tuple[str, dict | None]:
     against (its facts.qor_diff.qor_baseline), so a failed attempt between two
     passing ones hides nothing. state is "recorded", "none" (no record),
     "unreadable", "no_qor" (a passing record from before #65) or
-    "failed_only" (only failed hardens, none carrying a baseline)."""
+    "failed_only" (only failed hardens, none carrying a baseline). A
+    failed harden judged against a no_qor baseline is no_qor too (#556):
+    failing once does not clear the missing baseline."""
     if prev is None:
         return "none", None
     if not isinstance(prev, dict):
@@ -290,6 +318,8 @@ def baseline_of(prev) -> tuple[str, dict | None]:
             return "no_qor", None
         return "recorded", {"recorded_ts": prev.get("recorded_ts"), "qor": q}
     qd = prev.get("qor_diff") or (prev.get("facts") or {}).get("qor_diff")
+    if isinstance(qd, dict) and qd.get("baseline") == "no_qor":
+        return "no_qor", None
     carried = qd.get("qor_baseline") if isinstance(qd, dict) else None
     if isinstance(carried, dict) and isinstance(carried.get("qor"), dict):
         return "recorded", carried

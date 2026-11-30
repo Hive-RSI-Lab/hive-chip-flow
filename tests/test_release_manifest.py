@@ -27,6 +27,7 @@ import statelib  # noqa: E402
 import ttship  # noqa: E402
 from test_check_release import make_msde_ws  # noqa: E402
 from test_ttship import make_ws as make_vde_tile  # noqa: E402
+from test_ttship import record_harden_qor  # noqa: E402
 
 TOP = "tt_um_pll"
 WRAPPER = (f"/* generated */\nmodule {TOP}(input wire clk, inout wire VGND, inout wire VDPWR);\n"
@@ -80,6 +81,8 @@ def regate(ws: Path, skill: str = "msde") -> None:
     for g in imap["gate_inputs"][skill]:
         st.record_gate(g, {"status": "pass"})
         statelib.write_harden_records(ws.resolve(), skill, g, imap)
+        if g == manifestlib.HARDEN_GATE.get(skill):
+            record_harden_qor(ws, g)
     st.save()
 
 
@@ -590,3 +593,48 @@ def test_msde_workflow_with_no_netlist_refused(tmp_path, capsys):
     assert check_release.main(["--workspace", str(ws)]) == 1
     out = json.loads(capsys.readouterr().out)
     assert any(v["msg"].startswith("tt_verilog_missing") for v in out["violations"])
+
+
+# ------------------------------------------------- QoR record (#556)
+
+def _qor_refused(ws: Path, capsys) -> list[dict]:
+    code = check_release.main(["--workspace", str(ws)])
+    out = json.loads(capsys.readouterr().out)
+    assert code == 1, out
+    assert not (ws / "reports" / "checks.json").exists()
+    return [v for v in out["violations"] if v["kind"] == "qor_record_missing"]
+
+
+def _no_pdk(qor):
+    import copy
+    qor = copy.deepcopy(qor)
+    qor["versions"]["pdk"] = {"name": "gf180mcuD", "open_pdks": None,
+                              "ciel": None}
+    return qor
+
+
+@pytest.mark.parametrize("skill", ["vde", "msde"])
+@pytest.mark.parametrize("qor,gap", [(None, "qor"), ("no_pdk", "versions.pdk")])
+def test_release_refuses_a_harden_with_no_whole_qor_record(
+        tmp_path, capsys, skill, qor, gap):
+    """A tile whose recorded harden has no QoR block (recorded before #65)
+    or lacks a version ships a GDS nobody can compare or replay."""
+    from test_ttship import WHOLE_QOR
+    if skill == "vde":
+        ws = make_vde_tile(tmp_path)
+        regate(ws, "vde")
+    else:
+        ws = make_msde_tile(tmp_path)
+    gate = manifestlib.HARDEN_GATE[skill]
+    record_harden_qor(ws, gate, None if qor is None else _no_pdk(WHOLE_QOR))
+    v = _qor_refused(ws, capsys)
+    assert len(v) == 1, v
+    assert f"reports/recorded/gate-{gate}.json" in v[0]["msg"]
+    assert gap in v[0]["msg"] and f"re-run {gate}" in v[0]["msg"]
+
+
+def test_release_refuses_a_harden_with_no_record(tmp_path, capsys):
+    ws = make_vde_tile(tmp_path)
+    regate(ws, "vde")
+    (ws / "reports" / "recorded" / "gate-harden.json").unlink()
+    assert any("is missing" in p["msg"] for p in _qor_refused(ws, capsys))

@@ -18,7 +18,7 @@ import check_harden  # noqa: E402
 import check_top_harden  # noqa: E402
 import gate  # noqa: E402
 from test_check_harden import (  # noqa: E402
-    _clean_behavior, _fake_run_factory, make_ws)
+    _clean_behavior, _fake_pdk_version, _fake_run_factory, make_ws)
 
 TS = "2026-11-01T00:00:00Z"
 # the top's per-corner slew and cap counts, all clean (#177)
