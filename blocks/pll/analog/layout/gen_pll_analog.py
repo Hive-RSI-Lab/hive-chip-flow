@@ -335,12 +335,9 @@ class Router:
 
 
 def fet_cell(draw_fet, kind, w, l):
-    # W and L go to the PDK cell on the 5 nm grid. A W that ends on a
-    # half step (22.13 um / 4 = 5.5325) makes the cell round the gate's
-    # body down and its contact head up: a 5 nm poly gap that leaves the
-    # gate open (LVS: floating pfet gates in the buffer row).
-    fn = draw_fet.draw_nfet if kind == "n" else draw_fet.draw_pfet
-    return fn(l_gate=r5(l), w_gate=r5(w), gate_con_pos="top")
+    # layoutlib.fet() puts W and L on the 5 nm grid: a W on a half step
+    # (22.13 um / 4 = 5.5325) would leave the PDK cell's gate open.
+    return layoutlib.fet(draw_fet, kind, w, l, gate_con_pos="top")
 
 
 def fet_geom(cell):
@@ -527,12 +524,10 @@ def fet_geom_nf(cell, nf):
 def ring_dev_cell(draw_fet, dev):
     kind, _d, _g, _s, wt, l, nu = DEV[dev]
     nf = RING_NF.get(dev, 1)
-    fn = draw_fet.draw_nfet if kind == "n" else draw_fet.draw_pfet
     # inner S/D long enough for its contacts (CO.7) and for neighbouring
     # top gate pads to clear each other (PL.3a); the cell's 0.24 is not
-    return fn(l_gate=r5(l), w_gate=r5(wt / nu / nf), nf=nf,
-              gate_con_pos="top",
-              inter_sd_l=0.52), nf
+    return layoutlib.fet(draw_fet, kind, wt / nu / nf, l, nf=nf,
+                         gate_con_pos="top", inter_sd_l=0.52), nf
 
 
 def dev_width(draw_fet, dev):

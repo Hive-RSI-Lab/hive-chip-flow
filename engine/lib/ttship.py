@@ -818,6 +818,58 @@ def _gl_test_problems(repo: Path, sign: dict, ships_custom_gds: bool) -> list[st
     return problems
 
 
+_GATES_GUARD = re.compile(r"^\s*ifneq\s*\(\s*\$\(GATES\)\s*,\s*yes\s*\)",
+                          re.M)
+_SHELL_SEP = re.compile(r"&&|\|\||[;|&\n]")
+_ASSIGN = re.compile(r"^[A-Za-z_]\w*=")
+
+
+def _bare_makes(run: str, env_gates: bool) -> list[str]:
+    """The make commands in a run step that reach make without GATES=yes:
+    no prefix of their own, no step env, no earlier export in the step."""
+    bare = []
+    exported = env_gates
+    for line in run.splitlines():
+        if line.lstrip().startswith("#"):
+            continue
+        for cmd in _SHELL_SEP.split(line):
+            words = cmd.split()
+            if words[:1] == ["export"]:
+                exported = exported or "GATES=yes" in words[1:]
+                continue
+            if words[:1] == ["env"]:
+                words = words[1:]
+            assigns = []
+            while words and _ASSIGN.match(words[0]):
+                assigns.append(words.pop(0))
+            if words and words[0].rsplit("/", 1)[-1] == "make":
+                if "GATES=yes" not in assigns and not exported:
+                    bare.append(cmd.strip())
+    return bare
+
+
+def _gl_make_problems(repo: Path) -> list[str]:
+    """A test/Makefile with the GATES guard dies on any make run without
+    GATES=yes, a `make clean` included (#551): every run step of every
+    staged workflow must prefix each make, or set GATES=yes for the step."""
+    mk = repo / "test" / "Makefile"
+    if not mk.is_file():
+        return []
+    if not _GATES_GUARD.search(mk.read_text(encoding="utf-8")):
+        return []
+    problems = []
+    for wf, step in _steps(repo):
+        env = step.get("env") or {}
+        env_gates = str(env.get("GATES", "")).strip() == "yes"
+        where = f"{wf} ({step.get('name') or step.get('uses') or 'run'})"
+        for cmd in _bare_makes(str(step.get("run", "")), env_gates):
+            problems.append(
+                f"tt_gl_make_unguarded: {where} runs `{cmd}` without "
+                "GATES=yes, and test/Makefile stops any make without it - "
+                "prefix it `GATES=yes`")
+    return problems
+
+
 def _png_report_problems(repo: Path) -> list[str]:
     """Each custom_gds step needs a later step that reports the optional PNG:
     the action itself lets the render fail with the job still green."""
@@ -939,6 +991,7 @@ def ship_problems(repo: Path, sign: dict) -> tuple[list[str], dict]:
     # every staged workflow, stock or kept, vde or msde (#507): a kept
     # msde workflow's custom_gds step hides a failed render the same way
     problems.extend(_png_report_problems(repo))
+    problems.extend(_gl_make_problems(repo))
     problems.extend(_author_problems(repo))
     return problems, {"steps": shipped}
 

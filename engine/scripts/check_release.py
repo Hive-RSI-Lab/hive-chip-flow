@@ -60,6 +60,10 @@ record_safe cleans only what gate.py and state.py write, so text written by
 other code or by hand would ship. Each hit refuses as
 `committed_private_value` with its file and line, the value shown as `~` or
 `<host>`. Binary files are skipped.
+
+A tile's recorded harden must also hold a whole QoR record (#556): one with
+no qor block (recorded before #65), or missing its metrics, a tool or PDK
+version or its config hash, refuses as `qor_record_missing`.
 """
 from __future__ import annotations
 
@@ -78,6 +82,7 @@ import checklib  # noqa: E402
 import attest as attest_mod  # noqa: E402
 import manifestlib  # noqa: E402
 import measurelib  # noqa: E402
+import qorlib  # noqa: E402
 import speclib  # noqa: E402
 import statelib  # noqa: E402
 import ttlib  # noqa: E402
@@ -171,6 +176,28 @@ def committed_private(ws: Path) -> tuple[list[dict], dict]:
     return found, {"tracked_files": len(files)}
 
 
+def qor_record_problems(ws: Path, harden_gate: str) -> list[str]:
+    """#556: the tile's recorded harden must hold a whole QoR record
+    (metrics, tool and PDK versions, config hash). One recorded before
+    #65, or with a gap, ships a GDS nobody can compare or replay."""
+    rel = f"reports/recorded/gate-{harden_gate}.json"
+    try:
+        rec = json.loads((ws / rel).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        gaps = ["qor"]
+        why = "is missing"
+    except (OSError, ValueError):
+        gaps = ["qor"]
+        why = "is not readable JSON"
+    else:
+        gaps = qorlib.record_gaps(qorlib.record_of(rec))
+        why = "lacks " + ", ".join(gaps)
+    if not gaps:
+        return []
+    return [f"qor_record_missing: {rel} {why}; re-run {harden_gate} so it "
+            "records QoR, tool versions and its config hash"]
+
+
 def run(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--workspace", required=True, help="block workspace")
@@ -211,6 +238,9 @@ def run(argv=None):
                 f"harden_output_changed: {c['kind']} ({c['path']}) is not what "
                 f"{harden_gate} recorded in {c['record']} when it passed; "
                 f"re-run {harden_gate}" for c in swapped]
+        missing = qor_record_problems(ws, harden_gate)
+        if missing:
+            att, problems = None, problems + missing
         ship, tt_record = ttship.release_check(ws, repo, skill=skill)
         if ship:
             att, problems = None, problems + ship
@@ -252,6 +282,8 @@ def run(argv=None):
                            if p.startswith("harden_output_changed")
                            else "deliverable_untied"
                            if p.startswith("deliverable_untied")
+                           else "qor_record_missing"
+                           if p.startswith("qor_record_missing")
                            else "gate_not_ready", [], p, "attest")
         for p in problems
     ]

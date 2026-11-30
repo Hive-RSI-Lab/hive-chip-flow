@@ -100,6 +100,25 @@ def record_glsim(ws: Path, sha: str | None) -> None:
         json.dumps({"facts": {"netlists": {"pnl_sha256": sha}}}))
 
 
+# a whole QoR record (#65), as a passing harden records it (#556)
+WHOLE_QOR = {
+    "metrics": {"die_area": 1.0}, "corners": {}, "missing": [],
+    "versions": {"librelane": "3.0.0", "yosys": "0.50", "openroad": "abc",
+                 "pdk": {"name": "gf180mcuD", "open_pdks": "abc",
+                         "ciel": None}},
+    "config_sha256": "0" * 64}
+
+
+def record_harden_qor(ws: Path, gate: str = "harden", qor=WHOLE_QOR) -> Path:
+    """reports/recorded/gate-<gate>.json of a passing harden holding `qor`
+    (no qor block when None), as gate.py writes it."""
+    rec = ws / "reports" / "recorded" / f"gate-{gate}.json"
+    rec.parent.mkdir(parents=True, exist_ok=True)
+    facts = {} if qor is None else {"qor": qor}
+    rec.write_text(json.dumps({"status": "pass", "facts": facts}))
+    return rec
+
+
 def pdk_hash(pdk=LL_PDK):
     return lambda version, _pdk: pdk if version == SIGNOFF_LL else None
 
@@ -118,6 +137,8 @@ def pass_every_gate(ws: Path) -> None:
     for g in imap["gate_inputs"]["vde"]:
         st.record_gate(g, {"status": "pass"})
         statelib.write_harden_records(ws.resolve(), "vde", g, imap)
+        if g == "harden":
+            record_harden_qor(ws)
     st.save()
 
 
@@ -315,8 +336,9 @@ def test_no_shipping_step_refused(tmp_path):
     ws = make_ws(tmp_path)
     plant(ws, "name: test\non: [push]\njobs:\n  t:\n    runs-on: x\n"
               "    steps:\n      - run: make test\n")
+    # its bare `make test` also trips test/Makefile's GATES guard (#551)
     problems, _ = ttship.release_check(ws, pdk_hash=pdk_hash())
-    assert rules(problems) == ["tt_not_shipped"]
+    assert rules(problems) == ["tt_gl_make_unguarded", "tt_not_shipped"]
 
 
 # ---------------------------------------------------------------- release
@@ -724,3 +746,65 @@ def test_png_report_rule_covers_a_tile_without_a_shipped_netlist(tmp_path):
     problems, _ = ttship.ship_problems(tree, {**sign, "gl_is_shipped": False})
     assert "tt_png_unreported" in rules(problems)
     assert "tt_gl_test_missing" not in rules(problems)
+
+
+# ---------------------------------------------------------- GATES guard (#551)
+
+def _with_gl_run(ws: Path, run: str) -> str:
+    """The staged workflow with the gl_test step's make lines replaced."""
+    text = staged_wf(ws)
+    old = "          GATES=yes make clean\n          GATES=yes make\n"
+    assert old in text
+    return text.replace(old, "".join(f"          {r}\n" for r in run))
+
+
+def test_staged_workflow_passes_the_make_guard_check(tmp_path):
+    ws = make_ws(tmp_path)
+    staged(ws)
+    problems, _ = ttship.release_check(ws, pdk_hash=pdk_hash())
+    assert "tt_gl_make_unguarded" not in rules(problems)
+
+
+def test_bare_make_clean_beside_a_guarded_make_is_refused(tmp_path):
+    # the first Actions run died on a bare `make clean` (#181, #551)
+    ws = make_ws(tmp_path)
+    staged(ws)
+    plant(ws, _with_gl_run(ws, ["make clean", "GATES=yes make"]))
+    problems, _ = ttship.release_check(ws, pdk_hash=pdk_hash())
+    assert rules(problems) == ["tt_gl_make_unguarded"]
+    assert "`make clean`" in problems[0]
+
+
+@pytest.mark.parametrize("run", [
+    ["GATES=yes make clean && GATES=yes make"],
+    ["export GATES=yes", "make clean", "make"],
+    ["env GATES=yes make clean", "GATES=yes make"],
+])
+def test_every_make_under_gates_yes_passes(tmp_path, run):
+    ws = make_ws(tmp_path)
+    staged(ws)
+    plant(ws, _with_gl_run(ws, run))
+    problems, _ = ttship.release_check(ws, pdk_hash=pdk_hash())
+    assert "tt_gl_make_unguarded" not in rules(problems)
+
+
+def test_step_env_gates_yes_passes(tmp_path):
+    ws = make_ws(tmp_path)
+    staged(ws)
+    text = _with_gl_run(ws, ["make clean", "make"]).replace(
+        "      - name: Run the tests on the submission's netlist\n",
+        "      - name: Run the tests on the submission's netlist\n"
+        "        env:\n          GATES: 'yes'\n")
+    plant(ws, text)
+    problems, _ = ttship.release_check(ws, pdk_hash=pdk_hash())
+    assert "tt_gl_make_unguarded" not in rules(problems)
+
+
+def test_bare_make_without_the_guard_is_not_checked(tmp_path):
+    ws = make_ws(tmp_path)
+    repo = staged(ws)
+    mk = repo / "test" / "Makefile"
+    text = mk.read_text().replace("ifneq ($(GATES),yes)", "ifneq (1,1)")
+    mk.write_text(text)
+    plant(ws, _with_gl_run(ws, ["make clean", "GATES=yes make"]))
+    assert ttship._gl_make_problems(repo) == []

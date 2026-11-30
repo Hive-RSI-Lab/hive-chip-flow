@@ -11,6 +11,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "engine" / "scripts"))
 sys.path.insert(0, str(REPO / "engine" / "lib"))
@@ -254,3 +256,44 @@ def test_msde_top_harden_record_loads_from_the_workspace(tmp_path):
 def test_top_harden_passes_the_qor_through():
     src = (REPO / "engine" / "scripts" / "check_top_harden.py").read_text()
     assert '"run_dir", "metrics", "qor", "qor_diff")' in src
+
+
+# ------------------------------------------------- record_gaps (#556)
+
+WHOLE = {"metrics": {"die_area": 1.0, "setup_ws": None},
+         "versions": {"librelane": "3", "yosys": "0.5", "openroad": "x",
+                      "pdk": {"name": "gf180mcuD", "open_pdks": None,
+                              "ciel": "1.0"}},
+         "config_sha256": "0" * 64}
+
+
+def test_a_whole_record_has_no_gaps():
+    assert qorlib.record_gaps(WHOLE) == []
+
+
+@pytest.mark.parametrize("edit,gaps", [
+    (lambda r: r.pop("metrics"), ["metrics"]),
+    (lambda r: r.update(metrics={"die_area": None}), ["metrics"]),
+    (lambda r: r["versions"].update(openroad=None), ["versions.openroad"]),
+    (lambda r: r["versions"].pop("pdk"), ["versions.pdk"]),
+    (lambda r: r["versions"]["pdk"].update(ciel=None), ["versions.pdk"]),
+    (lambda r: r.update(config_sha256=""), ["config_sha256"]),
+    (lambda r: r.pop("versions"),
+     ["versions.librelane", "versions.yosys", "versions.openroad",
+      "versions.pdk"]),
+])
+def test_record_gaps_names_each_gap(edit, gaps):
+    rec = copy.deepcopy(WHOLE)
+    edit(rec)
+    assert qorlib.record_gaps(rec) == gaps
+
+
+@pytest.mark.parametrize("rec", [None, [], "x"])
+def test_no_record_is_the_qor_gap(rec):
+    assert qorlib.record_gaps(rec) == ["qor"]
+
+
+def test_a_failed_record_against_no_qor_stays_no_qor():
+    failed = {"status": "fail", "facts": {
+        "qor": WHOLE, "qor_diff": {"baseline": "no_qor"}}}
+    assert qorlib.baseline_of(failed) == ("no_qor", None)
