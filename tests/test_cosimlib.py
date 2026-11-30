@@ -162,3 +162,18 @@ def test_ring_osc_div_passes_cosim_on_cosim_bridge_at_a_1ns_sync(
     assert code == 0, out
     assert out["measures"]["digital_toggles"] >= 8
     assert not out["ngspice_signatures"]
+
+
+def test_ams_version_gate(monkeypatch):
+    """CosimBridge refuses a cocotbext-ams version its private-internal
+    overrides were not tested against (issue #564); the installed one is
+    tested, and COSIM_ALLOW_UNTESTED_AMS=1 lets a one-off run through."""
+    monkeypatch.delenv("COSIM_ALLOW_UNTESTED_AMS", raising=False)
+    assert cosimlib.ams_version() in cosimlib.TESTED_AMS_VERSIONS
+    cosimlib.check_ams_version()
+    with pytest.raises(RuntimeError, match="TESTED_AMS_VERSIONS"):
+        cosimlib.check_ams_version("9.9.9")
+    with pytest.raises(RuntimeError):
+        cosimlib.check_ams_version("")
+    monkeypatch.setenv("COSIM_ALLOW_UNTESTED_AMS", "1")
+    cosimlib.check_ams_version("9.9.9")
