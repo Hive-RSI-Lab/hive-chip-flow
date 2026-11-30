@@ -81,7 +81,10 @@ because a design can meet setup and hold everywhere and still fail them:
     whose uncertainty is below ps_rms x sigma x growth(cycles) is
     `clock_uncertainty_below_budget`; a budget on a clock the SDC never
     makes is `clock_jitter_unknown_clock`; a budget whose `source` file is
-    not under the workspace is `clock_jitter_source_missing`. A clock with
+    not under the workspace is `clock_jitter_source_missing`, one whose
+    source gives no ps_rms figure (clock_budget.source_ps_rms) is
+    `clock_jitter_source_unreadable`, and one whose declared ps_rms is
+    under that figure is `clock_jitter_below_source` (#535). A clock with
     no budget keeps whatever the SDC sets; the read-back is in each
     corner's `clock_uncertainty_ns` either way.
   - per-clock slack floors (issue #497): each corner records every SDC
@@ -1029,16 +1032,40 @@ def signoff_violations(r: dict, top: str, waived: list[str]) -> list[dict]:
 
 def jitter_source_violations(ws: Path, budgets: dict, top: str) -> list[dict]:
     """A budget's `source` is its evidence and a freshness input; one that
-    is not there backs nothing."""
+    is not there backs nothing, one with no figure in it backs nothing,
+    and a budget under its own source's figure (#535) is not a budget."""
+    out = []
     missing = sorted(b.source for b in budgets.values()
                      if b.source and not (ws / b.source).is_file())
-    if not missing:
-        return []
-    return [checklib.violation(
-        "timing", "error", None, top, "clock_jitter_source_missing", missing,
-        f"spec.yaml clock.jitter names source file(s) not in the workspace: "
-        f"{', '.join(missing)} - write the jitter measure there or drop "
-        "`source`", "opensta")]
+    if missing:
+        out.append(checklib.violation(
+            "timing", "error", None, top, "clock_jitter_source_missing",
+            missing,
+            f"spec.yaml clock.jitter names source file(s) not in the "
+            f"workspace: {', '.join(missing)} - write the jitter measure "
+            "there or drop `source`", "opensta"))
+    for clock, b in sorted(budgets.items()):
+        if not b.source or b.source in missing:
+            continue
+        try:
+            figure = clock_budget.source_ps_rms(
+                (ws / b.source).read_text(errors="replace"))
+        except clock_budget.SourceError as exc:
+            out.append(checklib.violation(
+                "timing", "error", None, top,
+                "clock_jitter_source_unreadable", [clock, b.source],
+                f"clock {clock}: jitter source {b.source} gives no figure: "
+                f"{exc} - write {{\"ps_rms\": <ps>}} or {{\"corners\": "
+                "{<corner>: {\"ps_rms\": <ps>}}} there", "opensta"))
+            continue
+        if b.ps_rms < figure:
+            out.append(checklib.violation(
+                "timing", "error", None, top, "clock_jitter_below_source",
+                [clock, b.source],
+                f"clock {clock}: spec.yaml clock.jitter ps_rms {b.ps_rms:g} "
+                f"is below the {figure:g} ps rms its source {b.source} "
+                f"measures - declare at least {figure:g}", "opensta"))
+    return out
 
 
 def clock_slack_floors(spec: dict) -> dict:
