@@ -48,8 +48,15 @@ plain 0.4.4); the poly split on 0.6 is refused by kpex itself, whose tables
 have no "Poly2 over Nplus" for the new gate layer. 0.6 also splits the MIM
 plates off itself and, with `--blackbox true`, leaves their C to the device,
 as metal5_ncap does on 0.4 (without it, 0.6 drops the MIM device from the
-netlist and counts its C as wiring instead). So 0.6 runs its own deck and
-tech with `--blackbox true`, and only 0.4 is patched. Which release is
+netlist and counts its C as wiring instead). So 0.6 runs its own tech
+with `--blackbox true`. Its deck still splits via2 and via3 at fusetop and
+connects only the parts off the plate (`via2_cap`/`via3_cap` are derived
+and never connected on MIM option B), so it gets the via join and nothing
+else, guarded to option B on 5LM, the deck's default and this stack: on
+option A or 4LM the plate sits lower and those vias are its own. On the
+nominal PLL, on 0.6 as on 0.4, the join takes bias_ref from 16.3 to
+27.3 fF (magic 26.3) and vctrl from 68.1 to 85.8 (magic 79.8), and the
+cross-check stops disagreeing. Which release is
 installed is read from marks in both files (`release`); a deck and tech
 that carry neither release's marks whole, or some of both, exit 3 too.
 
@@ -278,6 +285,25 @@ def patched_tech(tech: dict) -> dict:
     return t
 
 
+# the MIM sits between metal4 and metal5 (via4 over fusetop is its top
+# plate's via), so a via2 or via3 under fusetop is plain wiring below it;
+# neither release's deck connects them, which cut a resistor's head under
+# the plate off its net and left its C on a floating stub. Each edit is
+# anchored on a line both releases' decks carry once.
+VIA_JOIN = (
+    ("rule_decks/general_connections.lvs",
+     "  connect(via2_n_cap, metal3_con)\n",
+     "  connect(via2_n_cap, metal3_con)\n"
+     "  connect(metal2_con, via2_cap)\n"
+     "  connect(via2_cap, metal3_con)\n"),
+    ("rule_decks/general_connections.lvs",
+     "  connect(via3_n_cap, metal4_con)\n",
+     "  connect(via3_n_cap, metal4_con)\n"
+     "  connect(metal3_con, via3_cap)\n"
+     "  connect(via3_cap, metal4_con)\n"),
+)
+
+
 # kpex 0.4's GF180 deck edits (module docstring), each anchored on a line
 # of the installed deck: the gate poly split, metal5 off the MIM top plate,
 # and via2/via3 under fusetop joined to their metals
@@ -303,21 +329,25 @@ DECK_EDITS = (
      "  connect(metal5_con, metal5_ncap)\n"),
     ("gf180mcu.lvs", " metal5_con via4_n_cap",
      " metal5_con metal5_ncap via4_n_cap"),
-    # the MIM sits between metal4 and metal5 (via4 over fusetop is its top
-    # plate's via), so a via2 or via3 under fusetop is plain wiring below
-    # it; the deck connects neither, which cut a resistor's head under the
-    # plate off its net and left its C on a floating stub
-    ("rule_decks/general_connections.lvs",
-     "  connect(via2_n_cap, metal3_con)\n",
-     "  connect(via2_n_cap, metal3_con)\n"
-     "  connect(metal2_con, via2_cap)\n"
-     "  connect(via2_cap, metal3_con)\n"),
-    ("rule_decks/general_connections.lvs",
-     "  connect(via3_n_cap, metal4_con)\n",
-     "  connect(via3_n_cap, metal4_con)\n"
-     "  connect(metal3_con, via3_cap)\n"
-     "  connect(via3_cap, metal4_con)\n"),
+    *VIA_JOIN,
 )
+
+
+def guarded(edits, cond: str):
+    """EDITS with each added line run only when the Ruby COND holds"""
+    out = []
+    for rel, old, new in edits:
+        assert new.startswith(old)
+        add = new[len(old):]
+        out.append((rel, old, old + f"  if {cond}\n"
+                    + "".join("  " + ln + "\n" for ln in add.splitlines())
+                    + "  end\n"))
+    return tuple(out)
+
+
+# kpex 0.6's GF180 deck edits: the via join only, on the stack where the
+# MIM is metal4-metal5 (option B, 5LM); elsewhere the deck's split is right
+DECK_EDITS_06 = guarded(VIA_JOIN, "MIM_OPTION == 'B' && METAL_LEVEL == '5LM'")
 
 
 EXCLUDED = "gate_poly_excluded.json"
@@ -497,6 +527,10 @@ def main() -> int:
         # upstream counts gate poly and files metal5 itself (docstring)
         sys.argv = ["kpex", *upstream_args(sys.argv[2:])]
         shutil.rmtree(work, ignore_errors=True)
+        shutil.copytree(os.path.dirname(cfg.pex_lvs_script_path), work)
+        for rel, old, new in DECK_EDITS_06:
+            patch(work, rel, old, new)
+        cfg.pex_lvs_script_path = os.path.join(work, "gf180mcu.lvs")
         share = GatePolyShare()
         share.install()
         whitebox_fix()

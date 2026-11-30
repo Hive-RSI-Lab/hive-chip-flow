@@ -342,6 +342,55 @@ def test_kpex_runner_deck_edits_anchor_once_on_the_installed_deck(tmp_path):
         kpex_runner.patch(str(tmp_path / "deck"), rel, old, new)
 
 
+def test_kpex_runner_joins_the_vias_on_0_6_only_on_option_b_5lm(tmp_path):
+    """kpex 0.6's deck derives via2_cap and via3_cap and connects neither
+    on MIM option B: the join is its only edit, and it holds only where
+    the MIM is metal4-metal5 (option B, 5LM), not where they are the
+    plate's own via"""
+    import kpex_runner
+    con = tmp_path / "rule_decks" / "general_connections.lvs"
+    con.parent.mkdir()
+    con.write_text("case METAL_LEVEL\nwhen '5LM'\n"
+                   "  connect(via2_n_cap, metal3_con)\n"
+                   "  connect(via3_n_cap, metal4_con)\nend\n")
+    assert {rel for rel, _, _ in kpex_runner.DECK_EDITS_06} == {
+        "rule_decks/general_connections.lvs"}
+    for rel, old, new in kpex_runner.DECK_EDITS_06:
+        kpex_runner.patch(str(tmp_path), rel, old, new)
+    text = con.read_text()
+    guard = "  if MIM_OPTION == 'B' && METAL_LEVEL == '5LM'\n"
+    assert text.count(guard) == 2
+    for a, b in (("metal2_con", "via2_cap"), ("via2_cap", "metal3_con"),
+                 ("metal3_con", "via3_cap"), ("via3_cap", "metal4_con")):
+        i = text.index(f"connect({a}, {b})")
+        assert text.rindex(guard, 0, i) > text.rfind("  end\n", 0, i)
+    assert text.count("  if ") == text.count("  end\n") == 2
+
+
+def test_kpex_runner_06_deck_edits_anchor_once_on_the_installed_deck(tmp_path):
+    import kpex_runner
+    try:
+        from klayout_pex.pdk_config import PDK
+    except ImportError:
+        pytest.skip("klayout_pex is not installed here")
+    lvs = Path(PDK.GF180MCUD.config.pex_lvs_script_path)
+    if "auto_name_layers!(binding)\n" not in lvs.read_text():
+        pytest.skip("the installed kpex is not 0.6")
+    import shutil
+    shutil.copytree(lvs.parent, tmp_path / "deck")
+    for rel, old, new in kpex_runner.DECK_EDITS_06:
+        kpex_runner.patch(str(tmp_path / "deck"), rel, old, new)
+    # the connections are included (through devices_connections) after
+    # MIM_OPTION and METAL_LEVEL are set
+    deck = tmp_path / "deck"
+    assert "general_connections.lvs" in (
+        deck / "rule_decks" / "devices_connections.lvs").read_text()
+    top = (deck / "gf180mcu.lvs").read_text()
+    inc = top.index("rule_decks/devices_connections.lvs")
+    assert top.index("MIM_OPTION = ") < inc
+    assert top.index("METAL_LEVEL = ") < inc
+
+
 def test_kpex_runner_leaves_mim_c_to_the_device_on_0_6():
     import kpex_runner
     args = ["--pdk", "gf180mcuD", "--2.5D"]
