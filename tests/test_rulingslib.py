@@ -73,7 +73,24 @@ def test_a_good_file_loads_by_id(tmp_path):
      "mutate", "'id' must be an integer"),
     ("equivalent:\n  - id: 12\n    ruling: r\n    evidence: e\n    by: x\n",
      "mutate", "unknown field"),
+    ("equivalent:\n  - id: 12\n    ruling: r\n    evidence: e\n"
+     "    src: x.v\n", "mutate", "'src' must be <rtl file>:<line>"),
+    ("equivalent:\n  - id: 12\n    ruling: r\n    evidence: e\n"
+     "    src: x.v:0\n", "mutate", "'src' must be"),
+    ("equivalent:\n  - id: 12\n    ruling: r\n    evidence: e\n"
+     "    src: 40\n", "mutate", "'src' must be"),
+    ("equivalent:\n  - id: x1\n    ruling: r\n    evidence: e\n"
+     "    src: x.v:4\n", "bench_strength", "unknown field"),
 ])
 def test_malformed_rulings_are_refused(tmp_path, text, gate, match):
     with pytest.raises(CheckError, match=match):
         rulingslib.load(ws_with(tmp_path, text), gate)
+
+
+def test_a_mutate_ruling_may_cite_its_src(tmp_path):
+    text = ("equivalent:\n  - id: 12\n    ruling: r\n    evidence: e\n"
+            "    src: x.v:40\n")
+    entry = rulingslib.load(ws_with(tmp_path, text), "mutate")[
+        "equivalent"][12]
+    assert rulingslib.src_cite(entry) == ("x.v", 40)
+    assert rulingslib.src_cite({"id": 3}) is None

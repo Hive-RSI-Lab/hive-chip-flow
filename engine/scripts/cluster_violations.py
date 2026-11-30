@@ -161,6 +161,9 @@ FIXER_HINTS: dict[str, str] = {
     "timeout_stuck_other": "testbench",
     "timeout_conditional_stuck": "testbench",
     "timeout_other": "testbench",
+    # an owner ruling whose src cites code its mutant is not in (#530):
+    # the owner re-judges that mutant - "review".
+    "mutant_ruling_wrong_line": "review",
 
     # formal (check_formal.py)
     # the property-writer reads the counterexample against the spec first;

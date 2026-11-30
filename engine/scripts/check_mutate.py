@@ -96,7 +96,10 @@ evidence) is accepted without being sent to the prover, recorded in
 `equivalent_by` as "accepted by owner ruling: <ruling>". A ruling that names
 a killed mutant or an id mcy did not generate is refused (exit 2), so a
 stale ruling cannot sit silently, and `below_spread` (an analog-only ruling)
-is refused here. Kill rate = killed / (total - equivalent), and each proven
+is refused here. A ruling may also cite `src: <rtl file>:<line>`; when no
+`-src` range of its mutant holds that line (ids move with the RTL), it is
+`mutant_ruling_wrong_line` (error) and does not rule the mutant (#530).
+Kill rate = killed / (total - equivalent), and each proven
 or ruled mutant is reported at severity "info" as `equivalent_<class>` (a
 must-kill class included - it cannot be killed), with facts `equivalent`
 and `equivalent_ids`. If every mutant is equivalent there is nothing left
@@ -155,7 +158,7 @@ import subprocess
 import sys
 import threading
 import time
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 SCRIPTS = Path(__file__).resolve().parent
 ENGINE = SCRIPTS.parent
@@ -1334,6 +1337,48 @@ def ruled_survivors(rulings: dict, mutants: list[dict]) -> dict[int, str]:
     return out
 
 
+def _same_file(cited: str, path: str) -> bool:
+    """A ruling's cited file names the mutant's -src path when its parts
+    end that path's: a basename, or a path relative to rtl/."""
+    want = PurePosixPath(cited).parts
+    have = PurePosixPath(path).parts
+    return len(want) <= len(have) and have[-len(want):] == want
+
+
+def ruling_line_violations(rulings: dict, mutants: list[dict]
+                           ) -> tuple[list[dict], set[int]]:
+    """mutant_ruling_wrong_line for each `equivalent` ruling whose `src`
+    (file:line) no -src range of its mutant holds (#530), and those ids:
+    a ruling written for other code does not rule this mutant. A ruling
+    with no `src` is matched by id alone, as before; the free-text
+    evidence is never parsed. Pure."""
+    by_id = {m["id"]: m for m in mutants}
+    out: list[dict] = []
+    wrong: set[int] = set()
+    for mid, entry in sorted(rulings["equivalent"].items()):
+        cite = rulingslib.src_cite(entry)
+        if cite is None or mid not in by_id:
+            continue
+        cfile, cline = cite
+        ranges = [(f, int(l0), int(l1)) for f, l0, l1
+                  in SRC_RANGE_RE.findall(by_id[mid]["mutation"])]
+        if any(_same_file(cfile, f) and l0 <= cline <= l1
+               for f, l0, l1 in ranges):
+            continue
+        wrong.add(mid)
+        shown = ", ".join(f"{f}:{a}-{b}" for f, a, b in ranges) or "none"
+        out.append(checklib.violation(
+            "mutate", "error", by_id[mid]["src"], None,
+            "mutant_ruling_wrong_line", [str(mid), entry["src"]],
+            f"{rulingslib.RULINGS_REL} equivalent id {mid} cites "
+            f"src {entry['src']}, but mutant {mid}'s -src range(s) are "
+            f"{shown}: the ruling was written for other code (ids move "
+            "when the RTL or mutate.size changes) - re-judge mutant "
+            f"{mid} and fix the ruling's id or src, or remove it",
+            "mutant_rulings"))
+    return out, wrong
+
+
 def score(mutants: list[dict], equivalent: set[int],
           ruled: dict[int, str] | None = None,
           causes: dict[int, dict] | None = None,
@@ -1511,6 +1556,8 @@ def run(argv=None):
                          "finish cleanly")
 
     ruled = ruled_survivors(rulings, mutants)
+    line_violations, wrong_line = ruling_line_violations(rulings, mutants)
+    ruled = {mid: r for mid, r in ruled.items() if mid not in wrong_line}
     design_il = mcy_dir / "database" / "design.il"
     verdicts, formal_skipped = formal_kills(
         ws, spec, design_il, mutants, mcy_dir / FORMAL_SUBDIR, nproc)
@@ -1529,6 +1576,7 @@ def run(argv=None):
         sorted(output_ports), mcy_dir / CAUSES_SUBDIR, nproc)
     facts, violations = score(mutants, equivalent, ruled, causes,
                               timing.get("limit_s"))
+    violations = line_violations + violations
     cause_counts: dict[str, int] = {}
     for c in causes.values():
         cause_counts[c["cause"]] = cause_counts.get(c["cause"], 0) + 1
