@@ -1663,6 +1663,10 @@ def move_mim_plate_caps(ext_text: str, pex_text: str,
             f"the .ext names {len(subs)} substrate nets, not one - a MIM "
             "bottom plate's C to the substrate has nowhere to go")
     sub = subs[0]
+    # a MIM shorted across its plates, or of no area, moves nothing, so it
+    # takes no share of its top net's measured C
+    moves = [mv for mv in moves
+             if _pex_net(mv[1]) != _pex_net(mv[2]) and mv[3] > 0]
     shares: dict[str, float] = {}
     for _dev, top, _bottom, area_ff in moves:
         shares[_pex_net(top)] = shares.get(_pex_net(top), 0.0) + area_ff
@@ -1670,8 +1674,6 @@ def move_mim_plate_caps(ext_text: str, pex_text: str,
     moved, extra = {}, []
     for dev, top, bottom, area_ff in moves:
         net = _pex_net(top)
-        if net == _pex_net(bottom) or area_ff <= 0:
-            continue
         ff = area_ff
         if measured is not None and net != sub:
             if net not in measured:
@@ -1732,7 +1734,7 @@ def mim_plate_layers(tech_text: str) -> dict[str, dict]:
     as (TOP, its `*` taken as every contact type with it as a residue), the
     type to paint back as the bottom plate (BOTTOM's own), and every type on
     a plane below the bottom plate's - the shapes the bottom plate shields
-    from the top plate in silicon. measure_mim_shadows reads these."""
+    from the top plate in silicon. mim_plate_passes reads these."""
     lines = tech_text.splitlines()
     planes = [ln.split("#")[0].split()[0].split(",")[0]
               for ln in _tech_section(lines, "planes")
@@ -1884,16 +1886,6 @@ def mim_plate_sub_caps(ref_ext: str, cut_ext: str,
     return out
 
 
-def measure_mim_shadows(work_dir: Path, head: list[str], labels: list[str],
-                        tech_text: str, timeout: float) -> list[dict]:
-    """mim_shadow_deltas for the GDS `head` loads (mim_plate_passes)."""
-    got = mim_plate_passes(work_dir, head, labels, tech_text, timeout)
-    if got is None:
-        return []
-    return mim_shadow_deltas(got["ref_ext"], got["cut_ext"], got["plates"],
-                             got["below"])
-
-
 def mim_plate_passes(work_dir: Path, head: list[str], labels: list[str],
                      tech_text: str, timeout: float) -> dict | None:
     """{ref_ext, cut_ext, plates, below} for the GDS `head` loads, or None
@@ -1996,7 +1988,7 @@ def head_cell(head: list[str]) -> str:
 
 def move_mim_shadow_caps(pex_text: str, shadows: list[dict],
                          tolerance: float = 0.1) -> tuple[str, dict]:
-    """pex_text with each shadow's (measure_mim_shadows) coupling between a
+    """pex_text with each shadow's (mim_shadow_deltas) coupling between a
     net under a MIM and the plate's top net moved onto the bottom plate's
     net, and {"net-top": {bottom, ff}}.
 
@@ -2099,7 +2091,7 @@ def run_magic_extract(work_dir, gds_path, topcell: str, *, parasitics: bool,
     magic also files a MIM's bottom-plate C to the substrate on its top
     plate's net (move_mim_plate_caps puts it back on the bottom plate's),
     and couples a wire under the plate to the top plate's net, where in
-    silicon the bottom plate shields it: measure_mim_shadows and
+    silicon the bottom plate shields it: mim_shadow_deltas and
     move_mim_shadow_caps move that C onto the bottom plate's net, as
     Cmimshadow<i> lines.
 

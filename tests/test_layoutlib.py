@@ -1178,6 +1178,18 @@ def test_move_mim_plate_caps_splits_a_shared_top_net_by_area():
     assert c_to(out, "d2", "vss") == pytest.approx(0.6, abs=1e-5)
 
 
+def test_move_mim_plate_caps_shares_only_among_the_mims_it_moves():
+    # X1 is shorted across its plates (d2 to d2): it moves nothing, so
+    # X0 takes all of d2's measured 0.1 fF, not its area's quarter of it
+    pex = MIM_PEX.replace(
+        "C0 ", "X1 d2 d2 cap_mim_2f0_m4m5_noshield c_width=10u "
+        "c_length=30u\nC0 ")
+    _out, moved = layoutlib.move_mim_plate_caps(
+        MIM_EXT, pex, {"cap_mim_2f0_m4m5_noshield": 7.602}, {"d2": 0.1})
+    assert list(moved) == ["X0"]
+    assert moved["X0"]["ff"] == pytest.approx(0.1)
+
+
 def test_move_mim_plate_caps_refuses_a_measure_it_cannot_use():
     caps = {"cap_mim_2f0_m4m5_noshield": 7.602}
     with pytest.raises(layoutlib.LayoutError, match="no C to the substrate "
@@ -1355,11 +1367,19 @@ def _fake_shadow_magic(monkeypatch, plate_box, left=""):
     return calls
 
 
-def test_measure_mim_shadows_edits_each_plate_and_reads_the_cut(
+def _shadows(*args):
+    """The pex flow's two steps: magic's flat passes, then the deltas."""
+    got = layoutlib.mim_plate_passes(*args)
+    if got is None:
+        return []
+    return layoutlib.mim_shadow_deltas(got["ref_ext"], got["cut_ext"],
+                                       got["plates"], got["below"])
+
+
+def test_mim_plate_passes_edit_each_plate_and_read_the_cut(
         tmp_path, monkeypatch):
     calls = _fake_shadow_magic(monkeypatch, "0 0 20 40")
-    got = layoutlib.measure_mim_shadows(tmp_path, ["load top"], ["label w"],
-                                        SHADOW_TECH, 60)
+    got = _shadows(tmp_path, ["load top"], ["label w"], SHADOW_TECH, 60)
     assert got == [{"net": "w", "top": "t", "bottom": "b", "ff": 0.24,
                     "ref_ff": 0.3}]
     assert "flatten top_mimref" in calls[0] and "label w" in calls[0]
@@ -1369,16 +1389,14 @@ def test_measure_mim_shadows_edits_each_plate_and_reads_the_cut(
     assert "erase mimcap,mimcapcontact" in cut and "paint metal4" in cut
 
 
-def test_measure_mim_shadows_refuses_a_plate_that_is_not_its_rectangle(
+def test_mim_plate_passes_refuse_a_plate_that_is_not_its_rectangle(
         tmp_path, monkeypatch):
     _fake_shadow_magic(monkeypatch, "0 0 20 41")
     with pytest.raises(layoutlib.LayoutError, match="not one 20 x 40"):
-        layoutlib.measure_mim_shadows(tmp_path, ["load top"], [],
-                                      SHADOW_TECH, 60)
+        _shadows(tmp_path, ["load top"], [], SHADOW_TECH, 60)
     _fake_shadow_magic(monkeypatch, "0 0 20 40", left="mimcap")
     with pytest.raises(layoutlib.LayoutError, match="left MIM top-plate"):
-        layoutlib.measure_mim_shadows(tmp_path, ["load top"], [],
-                                      SHADOW_TECH, 60)
+        _shadows(tmp_path, ["load top"], [], SHADOW_TECH, 60)
 
 
 @pytest.mark.slow
