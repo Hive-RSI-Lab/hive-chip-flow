@@ -44,7 +44,9 @@ from cocotbext.ams._ngspice import NgspiceInterface
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parents[2] / "engine" / "lib"))
 import pll_tb_common as C  # noqa: E402
+from cosimlib import check_ams_version  # noqa: E402
 
 LIBNGSPICE = os.environ["LIBNGSPICE_PATH"]
 REPORTS = HERE.parent / "reports"
@@ -129,6 +131,9 @@ class Bridge(MixedSignalBridge):
       advances), so the timing semantics are unchanged."""
 
     def __init__(self, *a, **kw):
+        # Its overrides reach private bridge internals as cosimlib's do, so
+        # the same tested-version gate applies (issue #564).
+        check_ams_version()
         super().__init__(*a, **kw)
         self._written: dict[str, int] = {}
 

@@ -47,6 +47,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import sys
 
 from cocotbext.ams import MixedSignalBridge
 from cocotbext.ams._ngspice import NgspiceInterface
@@ -70,7 +71,13 @@ def check_ams_version(installed: str | None = None) -> None:
     """Raise RuntimeError when cocotbext-ams is not a version cosimlib was
     tested against (module docstring), unless COSIM_ALLOW_UNTESTED_AMS=1."""
     v = ams_version() if installed is None else installed
-    if v in TESTED_AMS_VERSIONS or os.environ.get("COSIM_ALLOW_UNTESTED_AMS") == "1":
+    if v in TESTED_AMS_VERSIONS:
+        return
+    if os.environ.get("COSIM_ALLOW_UNTESTED_AMS") == "1":
+        # Leave a trace in the sim log: this run is not on a tested version.
+        print(f"cosimlib: WARNING cocotbext-ams {v or '(unknown)'} is untested "
+              f"(tested: {', '.join(TESTED_AMS_VERSIONS)}); running anyway "
+              "because COSIM_ALLOW_UNTESTED_AMS=1", file=sys.stderr)
         return
     raise RuntimeError(
         f"cocotbext-ams {v or '(unknown)'} is not a version cosimlib was tested "

@@ -164,7 +164,7 @@ def test_ring_osc_div_passes_cosim_on_cosim_bridge_at_a_1ns_sync(
     assert not out["ngspice_signatures"]
 
 
-def test_ams_version_gate(monkeypatch):
+def test_ams_version_gate(monkeypatch, capsys):
     """CosimBridge refuses a cocotbext-ams version its private-internal
     overrides were not tested against (issue #564); the installed one is
     tested, and COSIM_ALLOW_UNTESTED_AMS=1 lets a one-off run through."""
@@ -177,3 +177,15 @@ def test_ams_version_gate(monkeypatch):
         cosimlib.check_ams_version("")
     monkeypatch.setenv("COSIM_ALLOW_UNTESTED_AMS", "1")
     cosimlib.check_ams_version("9.9.9")
+    assert "untested" in capsys.readouterr().err
+
+
+def test_every_bridge_subclass_is_version_gated():
+    """A bench that subclasses the stock MixedSignalBridge (not CosimBridge)
+    and overrides its internals must call check_ams_version itself, or an
+    upstream rename goes unseen (issue #564)."""
+    ungated = [str(p.relative_to(REPO))
+               for p in sorted(REPO.glob("blocks/*/tb/*.py"))
+               if re.search(r"class \w+\(MixedSignalBridge\)", p.read_text())
+               and "check_ams_version" not in p.read_text()]
+    assert ungated == []
