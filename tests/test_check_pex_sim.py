@@ -681,6 +681,44 @@ def test_a_corner_with_no_scored_bound_is_skipped_and_listed(
     assert [n["corner"] for n in out["not_scored"]] == ["ss"]
 
 
+def test_a_corner_that_errors_keeps_the_crosscheck_and_is_still_refused(
+        unlaunchable_eda, tmp_path, monkeypatch, capsys):
+    """The cross-check runs before the corners: an ngspice error at one of
+    them refuses the gate (exit 2) and the error still carries the per-net C
+    it had already measured, on the exception and in the error JSON."""
+    import layoutlib
+    ws = unlaunchable_eda
+    _rc_extract(monkeypatch)
+    _spec(ws, "top: blk\nsupply: {vdd: 3.3}\npex_corners: [ss]\n")
+    (ws / "netlist" / "blk.cir").write_text(
+        ".subckt blk a b\nR1 a b 1k\n.ends\n", encoding="utf-8")
+    _aware_bench(ws, {"x": [{"min": 1, "corners": ["tt"]},
+                            {"min": 1, "corners": ["ss"]}]})
+    xcc = {"nets": {"a": {"magic_ff": 0.1, "kpex_ff": 0.11}}}
+    monkeypatch.setattr(check_pex_sim, "extractor_crosscheck",
+                        lambda *a, **k: ([], xcc))
+
+    def sim(bench, cwd, timeout, failed_measures):
+        if bench.name.endswith("__ss.cir"):
+            raise layoutlib.LayoutError("ngspice reported ngspice_error: "
+                                        "timestep too small")
+        return "x = 2.0\n"
+    monkeypatch.setattr(layoutlib, "run_ngspice", sim)
+    with pytest.raises(CheckError, match="at corner ss") as err:
+        check_pex_sim.run(["--workspace", str(ws)])
+    assert err.value.partial["extractor_crosscheck"]["nets"] == xcc["nets"]
+    assert err.value.partial["parasitics"] == {"r": 1, "c": 1}
+    code, out = run_err(["--workspace", str(ws)], capsys)
+    assert code == 2 and out["status"] == "error", out
+    assert out["partial"]["extractor_crosscheck"] == xcc
+    # a stop before the cross-check carries nothing
+    (ws / "layout_ref" / "blk_pex_tb.bounds.json").write_text(
+        json.dumps({"measures": {}}), encoding="utf-8")
+    with pytest.raises(CheckError) as err:
+        check_pex_sim.run(["--workspace", str(ws)])
+    assert err.value.partial is None
+
+
 def test_a_stale_sim_pvt_record_is_no_record(tmp_path, monkeypatch):
     import statelib
     ws = tmp_path
@@ -702,6 +740,48 @@ def test_a_stale_sim_pvt_record_is_no_record(tmp_path, monkeypatch):
                         lambda *a, **k: {"netlist": "b"})
     assert check_pex_sim.fresh_sim_pvt_results(ws) is None
 
+
+
+def test_a_sim_pvt_record_from_before_588_is_judged_on_the_whole_spec(
+        tmp_path):
+    """A record from before #588 hashed spec_yaml; the row names
+    spec_yaml_sans_macro_timing now. Comparing only the kinds both hold
+    would skip the spec, so a bounds edit would leave the old corners
+    trusted: the record is judged on spec_yaml (superseded_hashes)."""
+    import statelib
+    ws = tmp_path
+    spec = ws / "spec" / "spec.yaml"
+    spec.parent.mkdir(parents=True)
+    spec.write_text("top: blk\nmacro_timing: {period_margin: 0.2}\n",
+                    encoding="utf-8")
+    imap = statelib.load_map()
+    current = statelib.gate_input_hashes(ws, "ade", "sim_pvt", imap)
+    assert "spec_yaml_sans_macro_timing" in current
+    old = dict(current)
+    del old["spec_yaml_sans_macro_timing"]
+    old["spec_yaml"] = statelib.hash_kind(ws, "spec_yaml", imap)[1]
+    rec = ws / "reports" / "recorded" / "gate-sim_pvt.json"
+    rec.parent.mkdir(parents=True)
+    results = [{"corner": "ff", "measures": {"f": 1.0}}]
+
+    def record(inputs):
+        rec.write_text(json.dumps({"inputs_at_start": inputs,
+                                   "facts": {"results": results}}),
+                       encoding="utf-8")
+    record(old)
+    assert check_pex_sim.fresh_sim_pvt_results(ws) == results
+    spec.write_text("top: blk\nmacro_timing: {period_margin: 0.3}\n",
+                    encoding="utf-8")
+    assert check_pex_sim.fresh_sim_pvt_results(ws) is None
+    # a record made after #588 does not move on a macro_timing edit ...
+    record(statelib.gate_input_hashes(ws, "ade", "sim_pvt", imap))
+    spec.write_text("top: blk\nmacro_timing: {period_margin: 0.4}\n",
+                    encoding="utf-8")
+    assert check_pex_sim.fresh_sim_pvt_results(ws) == results
+    # ... and does on any other spec edit
+    spec.write_text("top: blk2\nmacro_timing: {period_margin: 0.4}\n",
+                    encoding="utf-8")
+    assert check_pex_sim.fresh_sim_pvt_results(ws) is None
 
 def _unlabelled_mirror(tmp_path):
     """The mirror with iref_node's label taken out: magic names that net

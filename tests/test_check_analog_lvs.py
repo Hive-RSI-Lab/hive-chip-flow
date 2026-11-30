@@ -379,6 +379,71 @@ def test_klayout_reference_refuses_an_expression_it_cannot_resolve(monkeypatch):
             Path("deck"))
 
 
+def _fake_deck(root: Path, derivations: str) -> Path:
+    deck = root / "lvs"
+    (deck / "rule_decks").mkdir(parents=True)
+    (deck / "run_lvs.py").write_text("# deck\n", encoding="utf-8")
+    (deck / "gf180mcu.lvs").write_text("# deck\n", encoding="utf-8")
+    (deck / "rule_decks" / "general_derivations.lvs").write_text(
+        derivations, encoding="utf-8")
+    return deck
+
+
+KL_DERIVATIONS = """  via2_n_cap = via2.not(fusetop)
+  via3_n_cap = via3.not(fusetop)
+  top_via_cap = via4.and(fusetop)
+"""
+
+
+def test_klayout_deck_copy_connects_wiring_vias_under_a_mim_b_cap(
+        tmp_path, monkeypatch):
+    """C11j: the deck opens every via2 under FuseTop; the copy the run
+    uses re-derives via2 (5LM/6LM) and via3 (6LM) under MIM option B, and
+    leaves the PDK's own deck untouched."""
+    import layoutlib
+    src = _fake_deck(tmp_path / "pdk", KL_DERIVATIONS)
+    monkeypatch.setattr(layoutlib, "klayout_lvs_dir", lambda: src)
+    dest = layoutlib.patched_klayout_lvs_deck(tmp_path / "run" / "deck")
+    text = (dest / "rule_decks" / "general_derivations.lvs").read_text()
+    assert text.startswith(KL_DERIVATIONS)
+    assert "if MIM_OPTION == 'B'" in text
+    assert "via2_n_cap = via2 if %w[5LM 6LM].include?(METAL_LEVEL)" in text
+    assert "via3_n_cap = via3 if METAL_LEVEL == '6LM'" in text
+    assert (dest / "run_lvs.py").is_file()
+    assert (src / "rule_decks" / "general_derivations.lvs").read_text() \
+        == KL_DERIVATIONS
+    # a rerun replaces the copy, never patches it twice
+    dest = layoutlib.patched_klayout_lvs_deck(tmp_path / "run" / "deck")
+    assert (dest / "rule_decks" / "general_derivations.lvs").read_text() \
+        .count("if MIM_OPTION == 'B'") == 1
+
+
+def test_klayout_deck_copy_refuses_a_deck_it_does_not_recognise(
+        tmp_path, monkeypatch):
+    import layoutlib
+    src = _fake_deck(tmp_path / "pdk", "  via2_n_cap = via2\n")
+    monkeypatch.setattr(layoutlib, "klayout_lvs_dir", lambda: src)
+    with pytest.raises(layoutlib.LayoutError, match="deck changed"):
+        layoutlib.patched_klayout_lvs_deck(tmp_path / "deck")
+
+
+PLL_WS = REPO / "blocks" / "pll" / "analog"
+
+
+@pytest.mark.slow
+def test_default_pll_matches_on_both_extractors(tmp_path):
+    """C11j: the PLL routes metal2/metal3 under its loop-filter MIM caps;
+    the PDK deck read every via2 there as a cap via and opened the
+    nets through it while netgen matched. Both extractors match the default sizing."""
+    ws = tmp_path / "ws"
+    shutil.copytree(PLL_WS, ws, ignore=shutil.ignore_patterns(
+        "*.gds", "log", "reports", "state.json.lock"))
+    code, out = run_json(["--workspace", str(ws)], tmp_path)
+    assert out["extractors"] == {"netgen": "match", "klayout": "match"}, \
+        out.get("violations")
+    assert code == 0, out
+
+
 def _kl(out):
     return next(v for v in out["violations"] if v.get("source") == "klayout")
 

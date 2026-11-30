@@ -84,6 +84,16 @@ because a design can meet setup and hold everywhere and still fail them:
     not under the workspace is `clock_jitter_source_missing`. A clock with
     no budget keeps whatever the SDC sets; the read-back is in each
     corner's `clock_uncertainty_ns` either way.
+  - per-clock slack floors (issue #497): each corner records every SDC
+    clock's own worst setup and hold slack (`clocks` in the corner
+    payload: the paths that clock captures, recovery/removal off as for
+    the overall slack; null when it captures none). spec.yaml
+    `timing.min_slack_ns` ({clock: {setup?: ns, hold?: ns}}) holds a
+    clock to a margin above 0: a side under its floor at any corner is
+    `clock_slack_below`, a floor on a clock the SDC never makes is
+    `clock_slack_unknown_clock`, a floored side with no path is
+    `clock_slack_no_path`. spec_lint refuses a floor on a clock spec.yaml
+    declares nowhere (clock.domains or clock.jitter).
   - a crosstalk (Miller) bound (issue #76): OpenSTA has no SI engine, so
     after the plain pass each corner re-reads its SPEF with
     -keep_capacitive_coupling, the max (setup) side at coupling factor
@@ -556,6 +566,32 @@ WORST_SLACK_TCL = ("set sta_recovery_removal_checks_enabled 0\n"
                    "report_worst_slack -max\n"
                    "report_worst_slack -min\n"
                    "set sta_recovery_removal_checks_enabled 1\n")
+# Per-clock worst slack (#497): for each SDC clock, the worst setup and
+# hold slack over the paths it captures (find_timing_paths -to the clock;
+# path groups are per capture clock), with recovery/removal off as above.
+# A clock that captures no path prints INF.
+CLOCK_SLACK_BEGIN = "chipflow_clock_slack_begin"
+CLOCK_SLACK_END = "chipflow_clock_slack_end"
+CLOCK_SLACK_MARK = "chipflow_clock_slack"
+CLOCK_SLACK_TCL = (
+    f'puts "{CLOCK_SLACK_BEGIN}"\n'
+    "set sta_recovery_removal_checks_enabled 0\n"
+    "foreach cf_clk [all_clocks] {\n"
+    "  set cf_name [get_name $cf_clk]\n"
+    "  foreach cf_side {max min} {\n"
+    "    set cf_ws INF\n"
+    "    foreach cf_pe [find_timing_paths -path_delay $cf_side -to $cf_clk "
+    "-group_path_count 1 -endpoint_path_count 1 -sort_by_slack] {\n"
+    "      set cf_s [get_property $cf_pe slack]\n"
+    '      if {$cf_ws eq "INF" || $cf_s < $cf_ws} { set cf_ws $cf_s }\n'
+    "    }\n"
+    f'    puts "{CLOCK_SLACK_MARK} $cf_side $cf_ws {{$cf_name}}"\n'
+    "  }\n"
+    "}\n"
+    "set sta_recovery_removal_checks_enabled 1\n"
+    f'puts "{CLOCK_SLACK_END}"\n')
+CLOCK_SLACK_RE = re.compile(
+    rf"^{CLOCK_SLACK_MARK} (max|min) (\S+) \{{(.*)\}}\s*$", re.M)
 # OpenSTA's CheckTiming.cc: "Warning: There %is %d <what>%s." then one
 # indented line per item (a loop's listing also carries "| loop cut point"
 # and a dashed rule, which are not items).
@@ -654,6 +690,32 @@ def parse_signoff_checks(output: str) -> dict:
         raise CheckError(f"eda sta printed no {SECTION_MARK} marker for "
                          f"{missing} - those checks never ran")
     return result
+
+
+def parse_clock_slack(output: str) -> dict:
+    """{clock: {"setup_ws": ns, "hold_ws": ns}} from CLOCK_SLACK_TCL's
+    section (INF when the clock captures no path). No whole section, or a
+    clock with one side missing, is a CheckError: a per-clock floor is
+    never held to a number that was not read."""
+    _, sep, rest = output.partition(CLOCK_SLACK_BEGIN)
+    body, end, _ = rest.partition(CLOCK_SLACK_END)
+    if not sep or not end:
+        raise CheckError(f"eda sta printed no {CLOCK_SLACK_BEGIN} ... "
+                         f"{CLOCK_SLACK_END} section - the per-clock worst "
+                         "slack never finished")
+    clocks: dict[str, dict] = {}
+    for side, val, name in CLOCK_SLACK_RE.findall(body):
+        key = "setup_ws" if side == "max" else "hold_ws"
+        try:
+            clocks.setdefault(name, {})[key] = float(val)
+        except ValueError:
+            raise CheckError(f"clock {name!r}: unparseable {side} slack "
+                             f"{val!r}") from None
+    half = sorted(n for n, c in clocks.items() if len(c) != 2)
+    if half:
+        raise CheckError(f"the per-clock worst slack names clock(s) {half} "
+                         "on one side only")
+    return clocks
 
 
 def parse_check_types(output: str) -> dict:
@@ -827,6 +889,7 @@ def run_corner(final_dir: Path, top: str, corner: str, pdk_root: Path,
         + IDEAL_TCL
         + UNITS_TCL
         + WORST_SLACK_TCL
+        + CLOCK_SLACK_TCL
         + "report_check_types -max_slew -max_capacitance -max_fanout -violators\n"
         + COUNTS_TCL + SIGNOFF_TCL
         + uncertainty_tcl(work_dir / f".sta_{corner}.applied.sdc")
@@ -855,6 +918,7 @@ def run_corner(final_dir: Path, top: str, corner: str, pdk_root: Path,
                          f"{output[-2000:]}") from exc
     try:
         setup_findings = parse_check_setup(output)
+        clocks = parse_clock_slack(plain)
         signoff = parse_signoff_checks(output)
         ideal = parse_ideal_clocks(output)
         uncertainty, pin_uncertainty, via_inter = parse_clock_uncertainty(output)
@@ -874,6 +938,7 @@ def run_corner(final_dir: Path, top: str, corner: str, pdk_root: Path,
             violators.append(f"max {kind}: {max(found['count'], len(pins))} "
                              f"violating pin(s){': ' + shown if shown else ''}")
     return {"corner": corner, "setup_ws": slacks["max"], "hold_ws": slacks["min"],
+           "clocks": clocks,
            "violators": violators, "check_setup": setup_findings,
            "signoff": signoff, "ideal_clocks": ideal,
            "clock_uncertainty": uncertainty,
@@ -974,6 +1039,57 @@ def jitter_source_violations(ws: Path, budgets: dict, top: str) -> list[dict]:
         f"spec.yaml clock.jitter names source file(s) not in the workspace: "
         f"{', '.join(missing)} - write the jitter measure there or drop "
         "`source`", "opensta")]
+
+
+def clock_slack_floors(spec: dict) -> dict:
+    """spec.yaml `timing.min_slack_ns`: {clock: {setup?, hold?}} (#497)."""
+    floors = speclib.clock_slack_floors(spec)
+    if floors is None:
+        raise CheckError("spec.yaml timing.min_slack_ns must map each "
+                         "clock to {setup?: ns, hold?: ns}, each a number "
+                         ">= 0; spec_lint names it too")
+    return floors
+
+
+def clock_slack_violations(r: dict, floors: dict, top: str) -> list[dict]:
+    """clock_slack_below for each floored clock side whose worst slack in
+    one corner's run_corner() result is under its spec.yaml floor;
+    clock_slack_unknown_clock for a floor on a clock the SDC never makes,
+    clock_slack_no_path for a floored side the clock times no path on."""
+    out = []
+    corner = r["corner"]
+    clocks = r.get("clocks") or {}
+    for name, sides in sorted(floors.items()):
+        if name not in clocks:
+            out.append(checklib.violation(
+                "timing", "error", None, top, "clock_slack_unknown_clock",
+                [name], f"corner {corner}: spec.yaml timing.min_slack_ns "
+                f"names clock {name!r}, which the signoff SDC never "
+                f"creates (clocks: {', '.join(sorted(clocks)) or 'none'})"
+                " - a floor on no clock is checked against nothing",
+                "opensta", corner=corner))
+            continue
+        for side in ("setup", "hold"):
+            if side not in sides:
+                continue
+            ws = clocks[name][f"{side}_ws"]
+            floor = sides[side]
+            if math.isinf(ws):
+                out.append(checklib.violation(
+                    "timing", "error", None, top, "clock_slack_no_path",
+                    [name], f"corner {corner}: clock {name} captures no "
+                    f"{side} path, so its {floor:g} ns floor in spec.yaml "
+                    "timing.min_slack_ns is checked against nothing - "
+                    "check the SDC or drop that floor", "opensta",
+                    corner=corner))
+            elif ws < floor:
+                out.append(checklib.violation(
+                    "timing", "error", None, top, "clock_slack_below",
+                    [name], f"corner {corner}: clock {name} worst {side} "
+                    f"slack {ws:.4f} ns is under its {floor:g} ns floor "
+                    "(spec.yaml timing.min_slack_ns)", "opensta",
+                    corner=corner))
+    return out
 
 
 def si_bound_waivers(spec: dict) -> dict:
@@ -1095,20 +1211,26 @@ def pex_xcheck(r: dict, final_dir: Path, top: str, config: dict,
     def_path = final_dir / "def" / f"{top}.def"
     tech_lef, lefs = xcheck_inputs(config, corner, pdk_root)
     try:
-        caps, res = pexlib.extract(
+        def_text = def_path.read_text(encoding="utf-8")
+        # the cell masters on the critical nets, extracted on their own
+        # too: their in-cell pin C is not OpenRCX's (pexlib, #581)
+        masters, conn = pexlib.def_net_pins(def_text)
+        cells = sorted({masters[i] for n, *_ in nets
+                        for i, _ in conn.get(n, []) if i in masters})
+        caps, res, pin_c = pexlib.extract(
             EDA_BIN, checklib.run_tool, tech_lef, lefs, def_path, top,
             work_dir / "pex_xcheck", TIMEOUT_S,
-            magic_tech=magic_tech(config, pdk_root))
+            magic_tech=magic_tech(config, pdk_root), cells=cells)
         vias, cuts = pexlib.lef_via_r(tech_lef.read_text(encoding="utf-8"))
-        via_r = pexlib.def_via_r(def_path.read_text(encoding="utf-8"),
-                                 vias, cuts)
+        via_r = pexlib.def_via_r(def_text, vias, cuts)
         rcx = pexlib.parse_spef(spef.read_text(encoding="utf-8"))
     except (pexlib.PexError, OSError, ValueError) as exc:
         # ValueError: a number pexlib cannot read (a min:typ:max
         # triplet) or a file that is not UTF-8
         raise CheckError(f"second-extractor cross-check (corner {corner}): "
                          f"{exc}") from exc
-    found = pexlib.compare(nets, rcx, caps, res, via_r)
+    found = pexlib.compare(nets, rcx, caps, res, via_r,
+                           pexlib.net_cell_c(masters, conn, pin_c))
     if not found["nets"]:
         raise CheckError(
             f"second-extractor cross-check (corner {corner}): none of the "
@@ -1125,7 +1247,8 @@ def pex_violations(x: dict, top: str, severity: str) -> list[dict]:
     if not bad and not x["unmatched"]:
         return []
     def fig(n, q, unit):
-        # C as judged, with magic's per-pin offset taken off; no ratio
+        # C as judged, with magic's in-cell pin C and per-pin offset
+        # taken off; no ratio
         # when OpenRCX's figure is 0: show both figures
         ratio, mag = ((n["c_ratio_less_pins"], n["magic_c_less_pins_ff"])
                       if q == "c" else (n["r_ratio"], n["magic_r_ohm"]))
@@ -1137,7 +1260,8 @@ def pex_violations(x: dict, top: str, severity: str) -> list[dict]:
     msg = (f"corner {x['corner']}: magic and OpenRCX disagree on "
            f"{len(bad)} of {len(x['nets'])} critical net(s) beyond "
            f"x{1 + pexlib.C_TOL:g} and {pexlib.C_FLOOR_FF:g} fF on C "
-           f"(magic less {pexlib.C_PIN_FF:g} fF a pin) / "
+           f"(magic less its in-cell pin C and {pexlib.C_PIN_FF:g} fF a "
+           "pin) / "
            f"{pexlib.R_TOL:.0%} and {pexlib.R_FLOOR_OHM:g} ohm on R: "
            f"{_shown(named)}")
     if x["unmatched"]:
@@ -1178,6 +1302,7 @@ def run(argv=None):
         raise CheckError(f"spec.yaml {exc}; spec_lint names it too") from exc
     si_severity = si_bound_severity()
     si_waived = si_bound_waivers(spec)
+    floors = clock_slack_floors(spec)
     pex_severity = pex_xcheck_severity()
     pdk_root = _pdk_root()
     sdc, env_tcl = signoff_sdc(ws, final_dir.parent, pdk_root)
@@ -1224,12 +1349,15 @@ def run(argv=None):
         violations.extend(signoff_violations(r, top, waived))
         violations.extend(si_bound_violations(r, top, si_severity,
                                               si_waived))
+        violations.extend(clock_slack_violations(r, floors, top))
         violations.extend(uncertainty_violations(
             r["clock_uncertainty"], budgets, top, r["corner"],
             r.get("pin_uncertainty", ()), r.get("uncertainty_via_inter", ())))
         corners_out[r["corner"]] = {
             "setup_ws": None if "setup" in inf_sides else r["setup_ws"],
             "hold_ws": None if "hold" in inf_sides else r["hold_ws"],
+            "clocks": {n: {k: _finite(v) for k, v in c.items()}
+                       for n, c in sorted(r.get("clocks", {}).items())},
             "multiple_clock": r["check_setup"].get("multiple_clock", []),
             "clock_uncertainty_ns": r["clock_uncertainty"],
             "si_bound_setup_ws": _finite(r.get("si_setup_ws")),
@@ -1245,6 +1373,8 @@ def run(argv=None):
                           "setup_factor": SI_SETUP_FACTOR,
                           "hold_factor": SI_HOLD_FACTOR},
              "pex_xcheck": {"severity": pex_severity, **xc}}
+    if floors:
+        extra["min_slack_ns"] = floors
     if budgets:
         extra["clock_budgets"] = {
             n: {"ps_rms": b.ps_rms, "cycles": b.cycles,

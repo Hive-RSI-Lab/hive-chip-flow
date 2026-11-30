@@ -46,7 +46,11 @@ on the vendored analog pin template, and LibreLane routes each such pin
 to its pad (engine/lib/ttlib.py, "Analog tile").
 Analog pins that interface.yaml names nowhere are its supplies; the one
 named like vdd goes to VPWR and the one like vss to VGND (PDN macro hookup).
-The macro sits in the middle of the tile, slid along x by whole sites (no
+The macro sits in the middle of the tile. Where it and its PDN halo then
+leave no full-width std-cell row below or above it, it moves in y to the
+nearest place on the row grid that leaves one (row_location); where no y
+does, that is a `macro_leaves_no_row` finding (no harden runs). It is then
+slid along x by whole sites (no
 further than one stripe pitch) to where the tile's Metal4 stripes reach
 both its supplies past the cell's own Metal4 (power_location); where none
 does, that is a `macro_power_unreachable` finding (no harden runs). With no
@@ -775,6 +779,9 @@ def macro_size(lef: Path, gds: Path, cell: str) -> tuple[float, float]:
                                            gds_extent(gds, cell)))
 
 
+ROW_HEIGHT_UM = 3.92  # gf180 7-track std-cell row
+
+
 def centre(die_area: str, w: float, h: float) -> list[float] | None:
     """Lower-left that centres a w x h macro in the die, on the gf180
     7-track site grid (0.56 um) and row pitch (3.92 um); None when the
@@ -783,7 +790,42 @@ def centre(die_area: str, w: float, h: float) -> list[float] | None:
     if w > dx or h > dy:
         return None
     return [round(round((dx - w) / 2 / 0.56) * 0.56, 2),
-            round(round((dy - h) / 2 / 3.92) * 3.92, 2)]
+            round(round((dy - h) / 2 / ROW_HEIGHT_UM) * ROW_HEIGHT_UM, 2)]
+
+
+def row_past(die_area: str, y: float, h: float,
+             halo: float = ttlib.MACRO_PDN_HALO_UM) -> bool:
+    """Whether a full-width std-cell row of the core runs below or above a
+    macro `h` high at `y`, grown by its PDN halo. The tile has no Metal5,
+    so its only horizontal power is the rows' Metal1 rails, which the PDN
+    cuts at the halo: with every row cut, the grid on the macro's two sides
+    is not joined and the harden ends in PSM-0069. The core's margins are
+    the template's *_MARGIN_MULT, in rows."""
+    template = ttlib.load_template_config()
+    dy = float(die_area.split()[3])
+    bottom = float(template["BOTTOM_MARGIN_MULT"]) * ROW_HEIGHT_UM
+    top = dy - float(template["TOP_MARGIN_MULT"]) * ROW_HEIGHT_UM
+    rows = int((top - bottom) / ROW_HEIGHT_UM + 1e-6)
+    return rows > 0 and (
+        bottom + ROW_HEIGHT_UM <= y - halo + 1e-6
+        or bottom + (rows - 1) * ROW_HEIGHT_UM >= y + h + halo - 1e-6)
+
+
+def row_location(die_area: str, h: float, start: list[float]
+                 ) -> list[float] | None:
+    """`start` (centre's lower-left) where it leaves a full-width row
+    (row_past); else, x kept, the y on the row grid nearest start's that
+    does and keeps the macro in the die, the lower of two equally near;
+    None when no y does."""
+    if row_past(die_area, start[1], h):
+        return start
+    dy = float(die_area.split()[3])
+    grid = [round(k * ROW_HEIGHT_UM, 2)
+            for k in range(int((dy - h) / ROW_HEIGHT_UM + 1e-6) + 1)]
+    for y in sorted(grid, key=lambda v: (round(abs(v - start[1]), 2), v)):
+        if row_past(die_area, y, h):
+            return [start[0], y]
+    return None
 
 
 def pad_signals(iface: dict) -> set[str]:
@@ -1100,6 +1142,13 @@ def assemble(ws: Path) -> tuple[Path, dict]:
     if tspec["ua_problems"]:
         return top, tspec
     del tspec["ua_problems"]
+    # nor is a macro that leaves the rows no way past it
+    placed = row_location(ttlib.tile_die_area(tiles), size[1],
+                          macro["location"])
+    if placed is None:
+        tspec["row_blocked"] = {"halo": ttlib.MACRO_PDN_HALO_UM}
+        return top, tspec
+    macro["location"] = placed
     # a supply the tile's stripes can't reach is a design finding too
     if not unpowered_supplies(macro):
         die = ttlib.tile_die_area(tiles)
@@ -1559,6 +1608,21 @@ def run(argv=None):
             "top_harden", "error", None, "ua_pins", "ua_pin_off_template", [],
             f"interface.yaml ua_pins do not fit the analog tile: {p}", SCRIPT)
             for p in spec["ua_problems"]]
+        payload = checklib.report(SCRIPT, ws / "digital" / "rtl", violations,
+                                  macros=macros)
+        return payload, args.out
+    if spec.get("row_blocked"):
+        halo = spec["row_blocked"]["halo"]
+        violations = [checklib.violation(
+            "top_harden", "error", None, m["cell"], "macro_leaves_no_row", [],
+            f"the analog macro {m['cell']} is {m['size_um'][1]:g} um high: "
+            f"with its {halo:g} um PDN halo it leaves no full-width "
+            "std-cell row below or above it at any y on the row grid in "
+            f"the tile ({tiles}: {ttlib.tile_die_area(tiles)}). The rows' "
+            "Metal1 rails are the tile's only horizontal power, so its "
+            "grid would not be joined across the macro (PSM-0069); make "
+            "the macro lower or use a taller tile", SCRIPT)
+            for m in macros]
         payload = checklib.report(SCRIPT, ws / "digital" / "rtl", violations,
                                   macros=macros)
         return payload, args.out

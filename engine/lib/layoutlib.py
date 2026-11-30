@@ -164,6 +164,29 @@ def gf180_cells():
     return draw_fet, draw_res
 
 
+def on_grid(v: float) -> float:
+    """`v` (um) rounded onto the 5 nm manufacturing grid."""
+    return round(round(v / 0.005) * 0.005, 3)
+
+
+def fet(draw_fet, kind: str, w: float, l: float, **kw):
+    """The PDK's draw_nfet() (kind "n") or draw_pfet() (kind "p") at gate
+    width `w` and length `l`, both first put on the 5 nm grid; any other
+    keyword goes to the PDK cell as it is.
+
+    Every generator draws its fets through here, because the PDK cell does
+    not snap its inputs as one: given a W that ends on a half step of the
+    grid (a sized 22.13 um over 4 units is 5.5325), it rounds the gate's
+    body down and its contact head up, leaving a 5 nm poly gap, and the
+    gate is open. That is what failed a PLL sweep sample's netgen LVS
+    (two pfet gates with nothing on them); a W off the grid by any other
+    amount draws a whole gate."""
+    if kind not in ("n", "p"):
+        raise LayoutError(f"fet kind {kind!r} is neither 'n' nor 'p'")
+    draw = draw_fet.draw_nfet if kind == "n" else draw_fet.draw_pfet
+    return draw(l_gate=on_grid(l), w_gate=on_grid(w), **kw)
+
+
 def psub_tap(size: float = 1.0):
     """A P+ substrate tap: COMP + PPLUS + one 0.22x0.22 contact (CO.1's own
     fixed size - GF180 contacts are not a min/max range) + a metal1 pad.
@@ -2160,6 +2183,30 @@ _SPICE_NUM_RE = re.compile(
     r"([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)(meg|[tgkmunpf])?[a-z]*")
 _KL_PASS = "Congratulations! Netlists match."
 _KL_FAIL = "Netlists don't match"
+# The deck drops every via2..via5 drawn under FuseTop (a MIM top plate) as
+# a cap via, connected to nothing, whatever the MIM option. With option B
+# (variant D: the cap between metal4 and metal5) only via4 under FuseTop is
+# the cap's own via and via3 there is forbidden on the bottom plate
+# (MIMTM.10); via2 under the cap is legal and is wiring, which magic
+# connects and the deck opens (C11j: the PLL's routing under its loop
+# filter caps). The patch below is appended to the deck's
+# general_derivations.lvs in a copy, so those lower vias connect as they do
+# anywhere else; via3 (and via4 under 6LM) stay as the deck has them.
+_KL_DECK_PATCH_FILE = "rule_decks/general_derivations.lvs"
+_KL_DECK_PATCH_ANCHORS = ("via2_n_cap = via2.not(fusetop)",
+                          "via3_n_cap = via3.not(fusetop)",
+                          "top_via_cap = via4.and(fusetop)")
+_KL_DECK_PATCH = """
+
+# chip-flow (C11j): with MIM option B the cap sits between Metaln-1 and
+# Metaln; under FuseTop only Vian-1 (the cap's top via) and Vian-2
+# (forbidden on the bottom plate, MIMTM.10) are special. Lower vias are
+# wiring and connect as anywhere else.
+if MIM_OPTION == 'B'
+  via2_n_cap = via2 if %w[5LM 6LM].include?(METAL_LEVEL)
+  via3_n_cap = via3 if METAL_LEVEL == '6LM'
+end
+"""
 
 
 def klayout_lvs_dir() -> Path:
@@ -2168,6 +2215,33 @@ def klayout_lvs_dir() -> Path:
         raise LayoutError(f"no klayout GF180 LVS deck (run_lvs.py, "
                           f"gf180mcu.lvs) under {deck}")
     return deck
+
+
+def patched_klayout_lvs_deck(dest) -> Path:
+    """A copy of the PDK's klayout LVS deck at dest (replaced if there)
+    with _KL_DECK_PATCH appended to its general_derivations.lvs: the vias
+    under a MIM-B cap that are plain wiring connect. A deck whose
+    derivations no longer read as the patch expects is a LayoutError, so a
+    PDK update is looked at, not patched blind."""
+    import shutil
+
+    src = klayout_lvs_dir()
+    target = src / _KL_DECK_PATCH_FILE
+    text = target.read_text(encoding="utf-8", errors="replace")
+    missing = [a for a in _KL_DECK_PATCH_ANCHORS if a not in text]
+    if missing:
+        raise LayoutError(
+            f"{target} no longer derives the vias under FuseTop as the "
+            f"chip-flow patch expects (missing {missing}) - the PDK's deck "
+            "changed; check whether it still opens via2 under a MIM-B cap "
+            "and update _KL_DECK_PATCH")
+    dest = Path(dest).resolve()
+    if dest.exists():
+        shutil.rmtree(dest)
+    shutil.copytree(src, dest)
+    (dest / _KL_DECK_PATCH_FILE).write_text(text + _KL_DECK_PATCH,
+                                            encoding="utf-8")
+    return dest
 
 
 def klayout_device_classes(deck: Path) -> dict[str, tuple[str, str]]:
@@ -2298,14 +2372,17 @@ def run_klayout_lvs(work_dir, gds_path, topcell: str, ref_spice,
     form. Returns (matched, the run's log, the .lvsdb). A run with neither
     verdict line, or no .lvsdb, is a LayoutError. --combine merges parallel
     devices first, as netgen does: a device drawn as a row of equal units
-    (a matched row, #118) is one schematic device of their summed W."""
-    deck = klayout_lvs_dir()
+    (a matched row, #118) is one schematic device of their summed W. The
+    deck runs from a patched copy in work_dir/deck
+    (patched_klayout_lvs_deck): unpatched it opens wiring vias under a
+    MIM cap."""
     work_dir = Path(work_dir).resolve()
     if work_dir.exists():
         for p in work_dir.iterdir():
             if p.is_file():
                 p.unlink()
     work_dir.mkdir(parents=True, exist_ok=True)
+    deck = patched_klayout_lvs_deck(work_dir / "deck")
     gds = Path(gds_path).resolve()
     proc = run_eda(
         ["python3", str(deck / "run_lvs.py"), f"--layout={gds}",

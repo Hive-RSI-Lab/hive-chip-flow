@@ -118,8 +118,7 @@ def generate():
     labels = []
 
     def cell_of(kind, w):
-        draw = draw_fet.draw_nfet if kind == "n" else draw_fet.draw_pfet
-        return draw(l_gate=GATE_L, w_gate=w)
+        return layoutlib.fet(draw_fet, kind, w, GATE_L)
 
     def place(dev, kind, y0):
         ref, w, g, left, right, cx = dev

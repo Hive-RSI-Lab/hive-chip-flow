@@ -33,6 +33,11 @@ CLEAN_UNCERTAINTY = ("chipflow_clock_uncertainty_begin\nchipflow_clock clk\n"
                      # the crosstalk bound (#76), clean
                      "chipflow_si_bound_begin\nworst slack max 7.50\n"
                      "worst slack min 0.20\nchipflow_si_bound_end\n")
+# the per-clock worst slack (#497), the one clock at the overall slack
+CLEAN_CLOCK_SLACK = ("chipflow_clock_slack_begin\n"
+                     "chipflow_clock_slack max 7.97 {clk}\n"
+                     "chipflow_clock_slack min 2.23 {clk}\n"
+                     "chipflow_clock_slack_end\n")
 # check_setup and the min pulse width/min period/clock gating sections as a
 # clean OpenSTA 3.1.0 run prints them (markers only, no findings).
 CLEAN_SIGNOFF = ("chipflow_check_setup_begin\n"
@@ -40,7 +45,7 @@ CLEAN_SIGNOFF = ("chipflow_check_setup_begin\n"
                            for s in check_timing.SIGNOFF_SECTIONS)
                  + "chipflow_section end\n"
                  + "chipflow_ideal_clocks_begin\nchipflow_ideal_clocks_end\n"
-                 + CLEAN_UNCERTAINTY)
+                 + CLEAN_CLOCK_SLACK + CLEAN_UNCERTAINTY)
 CLEAN_COUNTS = ("chipflow_violation_counts slew 0 cap 0 fanout 0\n"
                 + CLEAN_SIGNOFF)
 
@@ -487,7 +492,8 @@ def _good_slack(text: str) -> str:
     body = [ln for ln in text.splitlines() if not ln.startswith("worst slack")]
     return ("worst slack max 7.97\nworst slack min 2.23\n"
             "chipflow_ideal_clocks_begin\nchipflow_ideal_clocks_end\n"
-            + CLEAN_UNCERTAINTY + "\n".join(body) + "\n")
+            + CLEAN_CLOCK_SLACK + CLEAN_UNCERTAINTY + "\n".join(body)
+            + "\n")
 
 
 def test_parse_check_setup_reads_unclocked_and_unconstrained():
@@ -1374,7 +1380,9 @@ def _xc_gate(tmp_path, monkeypatch, capsys, extract, halve=(),
         assert str(kwargs.get("magic_tech", "")).endswith(
             "/libs.tech/magic/gf180mcuD.tech"), kwargs
         calls.append(args)
-        return extract(*args)
+        # the fixture DEF places no cell: none to extract alone (#581)
+        assert kwargs.get("cells") == [], kwargs
+        return (*extract(*args), {})
     monkeypatch.setattr(check_timing.checklib, "run_tool", fake_run)
     monkeypatch.setattr(check_timing.pexlib, "extract", fake_extract)
     code = check_timing.main(["--workspace", str(ws)])
@@ -1595,3 +1603,155 @@ def test_a_mismatch_with_no_ratio_names_both_figures():
     (v,) = check_timing.pex_violations(x, "t", "warning")
     assert "n7 (C 3.2 against 0.0 ff, R x1.0)" in v["msg"], v
     assert "None" not in v["msg"], v
+
+
+# --- per-clock slack floors (#497) ---------------------------------------
+
+def _two_clock_sta(slow=(0.5, 0.3), fast=(0.05, 0.2)):
+    """Two clocks: slow at +0.5 ns setup, fast at +0.05 ns - both positive,
+    so the overall slack passes as before."""
+    section = ("chipflow_clock_slack_begin\n"
+               f"chipflow_clock_slack max {slow[0]} {{slow}}\n"
+               f"chipflow_clock_slack min {slow[1]} {{slow}}\n"
+               f"chipflow_clock_slack max {fast[0]} {{fast}}\n"
+               f"chipflow_clock_slack min {fast[1]} {{fast}}\n"
+               "chipflow_clock_slack_end\n")
+    clean = CLEAN_COUNTS.replace(
+        "chipflow_clock_slack max 7.97 {clk}\n"
+        "chipflow_clock_slack min 2.23 {clk}\n", "")
+    setup, hold = (min(float(a), float(b)) for a, b in zip(slow, fast))
+    return (f"worst slack max {setup}\nworst slack min {hold}\n"
+            + clean.replace("chipflow_clock_slack_begin\n"
+                            "chipflow_clock_slack_end\n", section))
+
+
+def _floors(text, domains="[slow, fast]"):
+    return (f"clock: {{period_ns: 20, domains: {domains}, primary: slow}}\n"
+            f"timing:\n  min_slack_ns: {text}\n")
+
+
+def test_parse_clock_slack_reads_each_clock():
+    clocks = check_timing.parse_clock_slack(_two_clock_sta())
+    assert clocks == {"slow": {"setup_ws": 0.5, "hold_ws": 0.3},
+                      "fast": {"setup_ws": 0.05, "hold_ws": 0.2}}
+
+
+@pytest.mark.parametrize("text", [
+    "worst slack max 1\n",                                    # no section
+    "chipflow_clock_slack_begin\nchipflow_clock_slack max 1 {clk}\n",
+    "chipflow_clock_slack_begin\nchipflow_clock_slack max 1 {clk}\n"
+    "chipflow_clock_slack_end\n",                             # one side
+])
+def test_parse_clock_slack_without_a_whole_section_refuses(text):
+    with pytest.raises(check_timing.CheckError):
+        check_timing.parse_clock_slack(text)
+
+
+def test_a_clock_under_its_floor_fails_naming_clock_and_corner(
+        tmp_path, monkeypatch, capsys):
+    code, out = _gate(tmp_path, monkeypatch, capsys, _two_clock_sta(),
+                      _floors("{fast: {setup: 0.1}}"))
+    assert code == 1, out
+    assert [v["kind"] for v in out["violations"]] == ["clock_slack_below"]
+    v = out["violations"][0]
+    assert v["refs"] == ["fast"] and v["corner"] == "nom_tt_025C_3v30"
+    assert "fast" in v["msg"] and "0.0500" in v["msg"] and "0.1" in v["msg"]
+    corner = out["corners"]["nom_tt_025C_3v30"]
+    assert corner["clocks"]["fast"] == {"setup_ws": 0.05, "hold_ws": 0.2}
+    assert out["min_slack_ns"] == {"fast": {"setup": 0.1}}
+
+
+def test_a_floor_on_the_other_clock_only_passes(tmp_path, monkeypatch,
+                                                capsys):
+    code, out = _gate(tmp_path, monkeypatch, capsys, _two_clock_sta(),
+                      _floors("{slow: {setup: 0.1, hold: 0.1}}"))
+    assert code == 0, out
+    assert out["corners"]["nom_tt_025C_3v30"]["clocks"]["slow"] == {
+        "setup_ws": 0.5, "hold_ws": 0.3}
+
+
+def test_a_hold_floor_is_held_to_the_hold_slack(tmp_path, monkeypatch,
+                                                capsys):
+    code, out = _gate(tmp_path, monkeypatch, capsys, _two_clock_sta(),
+                      _floors("{slow: {hold: 0.4}}"))
+    assert code == 1, out
+    assert [v["kind"] for v in out["violations"]] == ["clock_slack_below"]
+    assert "hold" in out["violations"][0]["msg"]
+
+
+def test_negative_slack_still_fails_as_setup_violation_with_floors(
+        tmp_path, monkeypatch, capsys):
+    code, out = _gate(tmp_path, monkeypatch, capsys,
+                      _two_clock_sta(fast=(-0.06, 0.2)),
+                      _floors("{slow: {setup: 0.1}}"))
+    assert code == 1, out
+    assert [v["kind"] for v in out["violations"]] == ["setup_violation"]
+
+
+def test_a_floor_on_a_clock_the_sdc_never_makes_fails(tmp_path, monkeypatch,
+                                                     capsys):
+    code, out = _gate(tmp_path, monkeypatch, capsys, _two_clock_sta(),
+                      _floors("{clk_pre: {setup: 0.1}}",
+                              domains="[slow, fast, clk_pre]"))
+    assert code == 1, out
+    assert [v["kind"] for v in out["violations"]] == [
+        "clock_slack_unknown_clock"]
+
+
+def test_a_floor_on_a_clock_with_no_path_fails(tmp_path, monkeypatch,
+                                              capsys):
+    code, out = _gate(tmp_path, monkeypatch, capsys,
+                      _two_clock_sta(fast=("INF", "INF")),
+                      _floors("{fast: {setup: 0.1}}"))
+    assert code == 1, out
+    assert [v["kind"] for v in out["violations"]] == ["clock_slack_no_path"]
+    assert out["corners"]["nom_tt_025C_3v30"]["clocks"]["fast"] == {
+        "setup_ws": None, "hold_ws": None}
+
+
+def test_a_bad_floor_refuses(tmp_path, monkeypatch, capsys):
+    code, out = _gate(tmp_path, monkeypatch, capsys, _two_clock_sta(),
+                      _floors("{fast: {setup: -0.1}}"))
+    assert code == 2, out
+
+
+@pytest.mark.parametrize("text,kind", [
+    ("{fast: {setup: 0.1}}", None),
+    ("{vco: {setup: 0.1}}", "min_slack_unknown_clock"),
+    ("{fast: {setup: -1}}", "bad_min_slack"),
+    ("{fast: {}}", "bad_min_slack"),
+    ("{fast: {rise: 0.1}}", "bad_min_slack"),
+    ("{fast: {setup: true}}", "bad_min_slack"),
+    ("[fast]", "bad_min_slack"),
+])
+def test_spec_lint_checks_min_slack(text, kind):
+    import speclib
+    import yaml
+    spec = yaml.safe_load("top: t\nrequirements: [{id: R1, text: x, "
+                          "check: sim}]\n" + _floors(text))
+    kinds = [v["kind"] for v in speclib.lint_spec(spec)]
+    assert kinds == ([kind] if kind else []), kinds
+
+
+def test_spec_lint_takes_a_floor_on_a_jitter_budgeted_generated_clock():
+    import speclib
+    import yaml
+    spec = yaml.safe_load(
+        "top: t\nrequirements: [{id: R1, text: x, check: sim}]\n"
+        "clock: {period_ns: 20, domains: [clk], "
+        "jitter: {clk_pre: {ps_rms: 12}}}\n"
+        "timing: {min_slack_ns: {clk_pre: {setup: 0.2}}}\n")
+    assert speclib.lint_spec(spec) == []
+
+
+@pytest.mark.slow
+def test_real_opensta_reports_each_clocks_own_slack(tmp_path):
+    """tiny2's clk and its /2 generated clock div, timed by real OpenSTA:
+    each gets its own finite worst slack and the worst of them is the
+    overall worst slack."""
+    r = _tiny2_corner(tmp_path, tiny2_sdc())
+    assert set(r["clocks"]) == {"clk", "div"}, r["clocks"]
+    for side in ("setup_ws", "hold_ws"):
+        vals = [c[side] for c in r["clocks"].values()]
+        assert all(math.isfinite(v) for v in vals), r["clocks"]
+        assert min(vals) == pytest.approx(r[side], abs=0.006), (side, r)
