@@ -36,7 +36,14 @@ from pathlib import Path
 
 
 class CheckError(RuntimeError):
-    """The check cannot run (bad inputs, unusable workspace). CLI exit 2."""
+    """The check cannot run (bad inputs, unusable workspace). CLI exit 2.
+
+    `partial`: facts the check had already established before it stopped
+    (check_pex_sim's extractor cross-check, computed before any corner runs,
+    when a corner's ngspice run errors). A caller may keep them; the run is
+    still a refusal, never a pass."""
+
+    partial: dict | None = None
 
 
 # Version of the report payload shape gate.py's --report validation relies
@@ -250,9 +257,12 @@ def cli_wrap(script: str, fn) -> int:
     try:
         payload, out = fn()
     except Exception as exc:  # noqa: BLE001  (contract: any error -> exit 2)
-        print(json.dumps({"script": script, "status": "error",
-                          "error": f"{type(exc).__name__}: {exc}",
-                          "remediation": str(exc)}))
+        out = {"script": script, "status": "error",
+               "error": f"{type(exc).__name__}: {exc}",
+               "remediation": str(exc)}
+        if getattr(exc, "partial", None):
+            out["partial"] = exc.partial
+        print(json.dumps(out))
         return 2
     return emit(payload, out)
 

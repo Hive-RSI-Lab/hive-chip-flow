@@ -681,6 +681,44 @@ def test_a_corner_with_no_scored_bound_is_skipped_and_listed(
     assert [n["corner"] for n in out["not_scored"]] == ["ss"]
 
 
+def test_a_corner_that_errors_keeps_the_crosscheck_and_is_still_refused(
+        unlaunchable_eda, tmp_path, monkeypatch, capsys):
+    """The cross-check runs before the corners: an ngspice error at one of
+    them refuses the gate (exit 2) and the error still carries the per-net C
+    it had already measured, on the exception and in the error JSON."""
+    import layoutlib
+    ws = unlaunchable_eda
+    _rc_extract(monkeypatch)
+    _spec(ws, "top: blk\nsupply: {vdd: 3.3}\npex_corners: [ss]\n")
+    (ws / "netlist" / "blk.cir").write_text(
+        ".subckt blk a b\nR1 a b 1k\n.ends\n", encoding="utf-8")
+    _aware_bench(ws, {"x": [{"min": 1, "corners": ["tt"]},
+                            {"min": 1, "corners": ["ss"]}]})
+    xcc = {"nets": {"a": {"magic_ff": 0.1, "kpex_ff": 0.11}}}
+    monkeypatch.setattr(check_pex_sim, "extractor_crosscheck",
+                        lambda *a, **k: ([], xcc))
+
+    def sim(bench, cwd, timeout, failed_measures):
+        if bench.name.endswith("__ss.cir"):
+            raise layoutlib.LayoutError("ngspice reported ngspice_error: "
+                                        "timestep too small")
+        return "x = 2.0\n"
+    monkeypatch.setattr(layoutlib, "run_ngspice", sim)
+    with pytest.raises(CheckError, match="at corner ss") as err:
+        check_pex_sim.run(["--workspace", str(ws)])
+    assert err.value.partial["extractor_crosscheck"]["nets"] == xcc["nets"]
+    assert err.value.partial["parasitics"] == {"r": 1, "c": 1}
+    code, out = run_err(["--workspace", str(ws)], capsys)
+    assert code == 2 and out["status"] == "error", out
+    assert out["partial"]["extractor_crosscheck"] == xcc
+    # a stop before the cross-check carries nothing
+    (ws / "layout_ref" / "blk_pex_tb.bounds.json").write_text(
+        json.dumps({"measures": {}}), encoding="utf-8")
+    with pytest.raises(CheckError) as err:
+        check_pex_sim.run(["--workspace", str(ws)])
+    assert err.value.partial is None
+
+
 def test_a_stale_sim_pvt_record_is_no_record(tmp_path, monkeypatch):
     import statelib
     ws = tmp_path
