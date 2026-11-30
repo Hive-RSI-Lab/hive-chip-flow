@@ -826,6 +826,11 @@ def fresh_sim_pvt_results(ws: Path) -> list[dict] | None:
         return None
     imap = statelib.load_map()
     current = statelib.gate_input_hashes(ws, "ade", "sim_pvt", imap)
+    # a record from before #588 hashed spec_yaml, not the narrower kind the
+    # row names now: judge it on spec_yaml, or the spec is never compared
+    current = statelib.as_recorded_view(
+        current, recorded,
+        statelib.superseded_hashes(ws, recorded, current, imap))
     # a record older than the pdk_* inputs does not carry them: judged on the
     # inputs it holds, since the design's own inputs are what move the margins
     if not current or any(k in recorded and recorded[k] != v
