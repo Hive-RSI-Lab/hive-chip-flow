@@ -379,13 +379,23 @@ def test_klayout_reference_refuses_an_expression_it_cannot_resolve(monkeypatch):
             Path("deck"))
 
 
-def _fake_deck(root: Path, derivations: str) -> Path:
+KL_MAIN = "align\nmax_res(1e7)\n\nresult = compare\n\nresult &= x\n"
+KL_RES = ("extract_devices(resistor_with_bulk('ppolyf_u', 350, BResistor),"
+          " {})\nextract_devices(resistor('rm1', 0.09, NResistor), {})\n"
+          "extract_devices(mos4('nfet_03v3'), {})\n"
+          "extract_devices(capacitor('cap_mim_2f0fF', 2e-15), {})\n"
+          "extract_devices(diode('diode_nd2ps_03v3'), {})\n")
+
+
+def _fake_deck(root: Path, derivations: str, main: str = KL_MAIN) -> Path:
     deck = root / "lvs"
     (deck / "rule_decks").mkdir(parents=True)
     (deck / "run_lvs.py").write_text("# deck\n", encoding="utf-8")
-    (deck / "gf180mcu.lvs").write_text("# deck\n", encoding="utf-8")
+    (deck / "gf180mcu.lvs").write_text(main, encoding="utf-8")
     (deck / "rule_decks" / "general_derivations.lvs").write_text(
         derivations, encoding="utf-8")
+    (deck / "rule_decks" / "res_extraction.lvs").write_text(
+        KL_RES, encoding="utf-8")
     return deck
 
 
@@ -416,6 +426,38 @@ def test_klayout_deck_copy_connects_wiring_vias_under_a_mim_b_cap(
     dest = layoutlib.patched_klayout_lvs_deck(tmp_path / "run" / "deck")
     assert (dest / "rule_decks" / "general_derivations.lvs").read_text() \
         .count("if MIM_OPTION == 'B'") == 1
+
+
+def test_klayout_deck_copy_compares_w_and_l_within_netgens_tolerance(
+        tmp_path, monkeypatch):
+    """C11q: the deck compares resistor and MOS W and L exactly; sizes that
+    do not split on the 5 nm grid (a serpentine of 4 segments, a W over 4
+    fingers) drew 0.01 um off and klayout left them unmatched while netgen
+    (1 %) matched. The copy sets netgen's relative tolerance on every
+    resistor and MOS class, and on nothing else, before the compare."""
+    import layoutlib
+    src = _fake_deck(tmp_path / "pdk", KL_DERIVATIONS)
+    monkeypatch.setattr(layoutlib, "klayout_lvs_dir", lambda: src)
+    dest = layoutlib.patched_klayout_lvs_deck(tmp_path / "run" / "deck")
+    text = (dest / "gf180mcu.lvs").read_text()
+    head, tail = text.split("result = compare\n")
+    for cls in ("ppolyf_u", "rm1", "nfet_03v3"):
+        for par in ("W", "L"):
+            assert f"tolerance('{cls}', '{par}', 0.0, 0.01)" in head
+    assert "cap_mim" not in text and "diode" not in text
+    assert tail == "\nresult &= x\n" and head.startswith("align\n")
+    assert (src / "gf180mcu.lvs").read_text() == KL_MAIN
+    dest = layoutlib.patched_klayout_lvs_deck(tmp_path / "run" / "deck")
+    assert (dest / "gf180mcu.lvs").read_text().count("tolerance(") == 6
+
+
+def test_klayout_deck_copy_refuses_a_deck_without_one_compare(
+        tmp_path, monkeypatch):
+    import layoutlib
+    src = _fake_deck(tmp_path / "pdk", KL_DERIVATIONS, main="align\n")
+    monkeypatch.setattr(layoutlib, "klayout_lvs_dir", lambda: src)
+    with pytest.raises(layoutlib.LayoutError, match="deck changed"):
+        layoutlib.patched_klayout_lvs_deck(tmp_path / "deck")
 
 
 def test_klayout_deck_copy_refuses_a_deck_it_does_not_recognise(
