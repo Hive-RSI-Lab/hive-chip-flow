@@ -790,6 +790,10 @@ def make_stubbed_run(tmp_path, monkeypatch, mutants, rulings, proven=()):
                 for mid in todo}
 
     monkeypatch.setattr(check_mutate, "prove_survivors", fake_prove)
+    # The cause probe simulates each survivor (about 2 s of CPU apiece);
+    # tests of rulings and scoring don't read its causes.
+    monkeypatch.setattr(check_mutate, "survivor_causes",
+                        lambda *a, **k: ({}, None))
     return ws, sent
 
 
