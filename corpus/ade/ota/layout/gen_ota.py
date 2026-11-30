@@ -288,8 +288,7 @@ def generate():
     top = gf.Component()
     cells, local, length = {}, {}, {}
     for name, kind, ln, w, _u, _p in rows_plan:
-        f = draw_fet.draw_nfet if kind == "n" else draw_fet.draw_pfet
-        cells[name] = f(l_gate=ln, w_gate=w)
+        cells[name] = layoutlib.fet(draw_fet, kind, w, ln)
         local[name] = layoutlib.fet_pads(cells[name])
         length[name] = ln
     nslots = {name: (sum(u.values()) + (2 if pat else 0))

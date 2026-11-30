@@ -341,6 +341,41 @@ edit_classes:
         statelib.load_map(bad)
 
 
+@pytest.mark.parametrize("kinds,match", [
+    ('  y: {path: "x", norm: text_eol, supersedes: z}', "not another known"),
+    ('  y: {path: "x", norm: text_eol, supersedes: y}', "not another known"),
+    ('  y: {path: "y", norm: text_eol, supersedes: x}', "another path"),
+    ('  y: {path: "x", norm: text_eol, supersedes: x}\n'
+     '  w: {path: "x", norm: text_eol, supersedes: y}', "supersedes a kind"),
+])
+def test_load_map_rejects_a_bad_supersedes(tmp_path, kinds, match):
+    bad = tmp_path / "invalidation.yaml"
+    bad.write_text(f"""
+artifact_kinds:
+  x: {{path: "x", norm: text_eol}}
+{kinds}
+gate_inputs:
+  vde: {{g1: [y]}}
+edit_classes:
+  vde:
+    c1: {{mutates: [x], stale_artifacts: [], gates: [g1], human_hold: 0}}
+""", encoding="utf-8")
+    with pytest.raises(ValueError, match=match):
+        statelib.load_map(bad)
+
+
+def test_gate_freshness_judges_a_superseded_kind_by_the_old_one():
+    entry = {"last": {"inputs": {"old": "h:1"}}}
+    cur = {"new": "n:9"}
+    same = {"new": ("old", "h:1")}
+    moved = {"new": ("old", "h:2")}
+    assert statelib.gate_freshness(entry, cur, superseded=same)["fresh"]
+    v = statelib.gate_freshness(entry, cur, superseded=moved)
+    assert v["fresh"] is False and v["changed_inputs"] == ["old"]
+    v = statelib.gate_freshness(entry, cur)
+    assert v["changed_inputs"] == ["new", "old"]
+
+
 def test_gate_freshness_two_layer():
     entry = {"last": {"inputs": {"rtl": "dir_text:aaa"}}}
     fresh = statelib.gate_freshness(entry, {"rtl": "dir_text:aaa"})

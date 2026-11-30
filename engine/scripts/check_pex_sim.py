@@ -424,8 +424,10 @@ def mim_count(netlist_text: str, cell: str) -> int:
             mult = 1
             for t in tokens[1:]:
                 key, _, val = t.partition("=")
-                if key.lower() == "m" and val.isdigit():
-                    mult = int(val)
+                if key.lower() == "m":
+                    num = netlistlib.spice_number(val)
+                    if num is not None:
+                        mult = int(round(num))
             if model in bodies and model not in seen:
                 n += mult * count(bodies[model], seen | {model})
             elif model.startswith(MIM_MODEL):
@@ -518,6 +520,24 @@ def subtract_model_c(pk: dict, bodies: list[dict]) -> dict:
     return {x: round(v, 5) for x, v in sorted(taken.items())}
 
 
+def mim_shadow(magic_text: str) -> dict:
+    """{net: {other: fF}} for both nets of each coupling under a MIM plate
+    that layoutlib.move_mim_shadow_caps put on the bottom plate's net
+    (magic's Cmimshadow<i> lines). Reported only: kpex counts that C too
+    once its deck joins via2/via3 under the plate (kpex_runner's
+    DECK_EDITS), so both sides are compared with it in."""
+    shadow: dict[str, dict] = {}
+    for line in magic_text.splitlines():
+        parts = line.split()
+        if len(parts) >= 4 and parts[0].lower().startswith("cmimshadow"):
+            ff = (netlistlib.spice_number(parts[3]) or 0.0) * 1e15
+            a, b = _net_of(parts[1]), _net_of(parts[2])
+            for x, y in ((a, b), (b, a)):
+                to = shadow.setdefault(x, {})
+                to[y] = round(to.get(y, 0.0) + ff, 5)
+    return shadow
+
+
 def subtract_gate_poly(pk: dict, excluded: dict, substrate: str) -> dict:
     """Take the gate-poly C that magic's tech leaves out (kpex_runner's
     gate_poly_excluded.json, read by kpexlib.gate_poly_excluded) off kpex's
@@ -550,7 +570,17 @@ def extractor_crosscheck(ws: Path, gds_path: Path, topcell: str,
     net's total C and the coupling of each pair of probed nets. Returns the
     `pex_extractors_disagree` findings and the report's
     `extractor_crosscheck`. kpex failing is a refusal. `ext_path` is
-    magic's .ext of the same extraction (its substrate and well nets)."""
+    magic's .ext of the same extraction (its substrate and well nets).
+    The coupling under MIM plates magic's netlist moved onto bottom plates
+    stays on magic's side and is reported (mim_shadow): kpex counts it."""
+    other_mim = sorted(set(re.findall(r"\bcap_mim_\w+", magic_text))
+                       - set(re.findall(r"\bcap_mim_\w*m4m5\w*", magic_text)))
+    if other_mim:
+        raise CheckError(
+            f"{rel_gds} has a MIM cap that is not metal4-metal5 "
+            f"({', '.join(other_mim)}): kpex_runner's deck joins via2/via3 "
+            "under every MIM plate as plain wiring, which is right only for "
+            "the m4m5 stack and would short this cap's plates in kpex")
     ext_text = Path(ext_path).read_text(encoding="utf-8", errors="replace")
     kdir = ws / "log" / "pex_sim" / "kpex"
     try:
@@ -581,6 +611,7 @@ def extractor_crosscheck(ws: Path, gds_path: Path, topcell: str,
                            "well's net")
     probed = probed_dut_nets(bench_text, topcell, ref_pins)
     want = labelled | probed
+    shadowed = mim_shadow(magic_text)
     pm = net_parasitics(magic_text, want & magic_names)
     pk = net_parasitics(kpex_text, want & kpex_names)
     tech_c, model_c = layoutlib.poly_body_caps(None)
@@ -599,12 +630,16 @@ def extractor_crosscheck(ws: Path, gds_path: Path, topcell: str,
     result["gate_poly_excluded"] = {
         "release": excluded.get("release"), "rule": excluded.get("rule"),
         "per_net": gate_taken}
+    result["mim_shadow"] = shadowed
     for row in result["nets"]:
         row["kpex_gate_poly_excluded_ff"] = round(
             sum(gate_taken.get(row["net"], {}).values()), 5)
+        row["magic_mim_shadow_ff"] = round(
+            sum(shadowed.get(row["net"], {}).values()), 5)
     for row in result["couplings"]:
         a, b = row["nets"]
         row["kpex_gate_poly_excluded_ff"] = gate_taken.get(a, {}).get(b, 0.0)
+        row["magic_mim_shadow_ff"] = shadowed.get(a, {}).get(b, 0.0)
     tol = result["tolerance"]
     findings = []
     for row in result.pop("disagree"):
@@ -897,6 +932,11 @@ def fresh_sim_pvt_results(ws: Path) -> list[dict] | None:
         return None
     imap = statelib.load_map()
     current = statelib.gate_input_hashes(ws, "ade", "sim_pvt", imap)
+    # a record from before #588 hashed spec_yaml, not the narrower kind the
+    # row names now: judge it on spec_yaml, or the spec is never compared
+    current = statelib.as_recorded_view(
+        current, recorded,
+        statelib.superseded_hashes(ws, recorded, current, imap))
     # a record older than the pdk_* inputs does not carry them: judged on the
     # inputs it holds, since the design's own inputs are what move the margins
     if not current or any(k in recorded and recorded[k] != v
@@ -1280,6 +1320,20 @@ def fill_view(ws: Path, gds_path: Path, topcell: str, rel_gds: str,
 
 
 def run(argv=None):
+    """_run, and when it stops after the extractor cross-check (a corner's
+    ngspice run errored, a knob or variant could not run) the error carries
+    what was already known as `partial`: the cross-check and the parasitic
+    counts, measured before any corner ran. The gate is still refused."""
+    partial: dict = {}
+    try:
+        return _run(argv, partial)
+    except Exception as exc:
+        if partial and getattr(exc, "partial", None) is None:
+            exc.partial = partial
+        raise
+
+
+def _run(argv, partial: dict):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--workspace", required=True, help="block workspace")
     ap.add_argument("--block", help="override state.json's 'block'")
@@ -1425,6 +1479,8 @@ def run(argv=None):
         ws, gds_path, topcell, rel_gds, ref_text, ref_pins, bench_text,
         raw_text, work_dir / f"{topcell}.ext")
     violations += crossed
+    partial.update(extracted=str(extracted.relative_to(ws)),
+                   parasitics=parasitics, extractor_crosscheck=crosscheck)
 
     corner_names = [c["name"] for c in corner_list]
     rel_bounds = str(bounds_path.relative_to(ws))

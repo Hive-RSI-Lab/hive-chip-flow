@@ -31,9 +31,9 @@ You are a subagent (P5). Files are the interface. Run scripts through
   hints, when the template has any.
 - A real generator for the pattern, from `corpus/ade/mirror/layout/
   gen_mirror.py` or `corpus/ade/r2r_dac/layout/gen_r2r_dac.py` - the house
-  style for `engine/lib/layoutlib.py`'s API (`gf180_cells()`, `fet_pads()`,
-  `psub_tap()`, `rect()`, `finalize()`), read for shape, not copied
-  verbatim for a different block. When the block you are building is one
+  style for `engine/lib/layoutlib.py`'s API (`gf180_cells()`, `fet()`,
+  `fet_pads()`, `psub_tap()`, `rect()`, `finalize()`), read for shape, not
+  copied verbatim for a different block. When the block you are building is one
   of those two rungs, read only the OTHER one: its own generator is the
   answer key below.
 - NOT `netlist/` or `sizing/` of any OTHER block you are not building -
@@ -43,7 +43,11 @@ You are a subagent (P5). Files are the interface. Run scripts through
 ## Protocol
 1. Draw each device with `layoutlib.gf180_cells()`'s `draw_fet`/`draw_res`
    at the netlist's own W/L (or `sizing.yaml`'s override) - a generator
-   constant that drifts from either is exactly `lvs`'s planted fault.
+   constant that drifts from either is exactly `lvs`'s planted fault. Draw
+   every fet through `layoutlib.fet(draw_fet, "n"|"p", w, l, ...)`, never
+   `draw_nfet()`/`draw_pfet()` directly: the PDK cell leaves a 5 nm gap in
+   the gate poly (an open gate) at a W that ends on a half grid step, and
+   `fet()` puts W and L on the grid first.
 2. Route with `layoutlib.rect()`/`fet_pads()`, a P+ substrate tap
    (`psub_tap()`) within the PDK's own spacing rule of any well/source
    node that needs one (`DF.14` wants one within 20um - see gen_mirror.py).

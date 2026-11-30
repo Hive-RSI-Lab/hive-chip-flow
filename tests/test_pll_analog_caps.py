@@ -133,3 +133,25 @@ def test_smallest_c2_passes_drc_and_netgen_lvs_with_two_mims(tmp_path):
     drc = json.loads(out.read_text(encoding="utf-8"))
     assert (code, drc["status"]) == (0, "pass"), drc
     netgen_lvs_two_mims(tmp_path, ws)
+
+
+def _gen_module():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "gen_pll_jogs", BLOCK / "layout" / GEN)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_a_jog_must_clear_another_nets_jog():
+    """Two nets' metal5 jogs are held apart like a jog and a strap: two
+    jogs side by side 0.4 um apart short, the same net's do not."""
+    gen = _gen_module()
+    a = ("vctrl", 0.0, 0.0, 1.0, 10.0)
+    b = ("vfilt", 1.4, 0.0, 2.4, 10.0)
+    with pytest.raises(gen.layoutlib.LayoutError, match="vfilt strap jog"):
+        gen.check_jogs([a, b], [])
+    gen.check_jogs([a, ("vctrl",) + b[1:]], [])
+    far = ("vfilt", 1.0 + gen.M5_CLEAR, 0.0, 2.0 + gen.M5_CLEAR, 10.0)
+    gen.check_jogs([a, far], [])
