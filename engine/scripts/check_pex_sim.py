@@ -159,6 +159,14 @@ finding for the layout generator, one per net, and no bench is run. A
 probe of a net the reference does not have either is a bench bug, not a
 layout one, and is left to ngspice to refuse.
 
+MIM caps are counted before the bench too. Two MIM top plates drawn
+touching extract as one cap (magic merges the plates into one device),
+so the nets of the two caps short and the extraction is not the circuit
+any more - LVS may still be the only other gate to say so. An extracted
+top cell with fewer cap_mim instances than the reference's cell (each
+counted through its subcircuits, times m=) is a `pex_devices_merged`
+finding for the layout generator, and no bench is run on it.
+
 Symmetric nets are checked before the bench too, from the extraction
 alone. spec.yaml's `symmetric_nets` (speclib.symmetric_nets) lists pairs
 that must route alike - a differential output, a charge pump's UP/DN -
@@ -383,6 +391,71 @@ def probe_findings(bench_text: str, ref_text: str, extracted_text: str,
         f"\"{net}\" on that net's drawing layer (e.g. metal1 34/0), not on "
         "a pin/label layer, which would add a port and change the pin set",
         "magic") for net in sorted(missing)]
+
+
+MIM_MODEL = "cap_mim"
+
+
+def mim_count(netlist_text: str, cell: str) -> int:
+    """The MIM caps in `cell` of netlist_text: X lines naming a cap_mim
+    model, times their m=, counted down through every subcircuit the
+    netlist defines. A cell the netlist does not define counts its top
+    level (a flat deck)."""
+    bodies: dict[str, list[list[str]]] = {}
+    top: list[list[str]] = []
+    cur = None
+    for line in netlistlib.join_continuations(netlist_text):
+        tokens = line.split()
+        low = tokens[0].lower()
+        if low == ".subckt" and len(tokens) > 1:
+            cur = bodies.setdefault(tokens[1].lower(), [])
+        elif low.startswith(".ends"):
+            cur = None
+        elif low[0] == "x":
+            (top if cur is None else cur).append(tokens)
+
+    def count(rows: list[list[str]], seen: frozenset) -> int:
+        n = 0
+        for tokens in rows:
+            bare = [t for t in tokens[1:] if "=" not in t]
+            if not bare:
+                continue
+            model = bare[-1].lower()
+            mult = 1
+            for t in tokens[1:]:
+                key, _, val = t.partition("=")
+                if key.lower() == "m":
+                    num = netlistlib.spice_number(val)
+                    if num is not None:
+                        mult = int(round(num))
+            if model in bodies and model not in seen:
+                n += mult * count(bodies[model], seen | {model})
+            elif model.startswith(MIM_MODEL):
+                n += mult
+        return n
+    rows = bodies.get(cell.lower(), top)
+    return count(rows, frozenset({cell.lower()}))
+
+
+def merged_mim_finding(ref_text: str, ref_cell: str, extracted_text: str,
+                       topcell: str, rel_gds: str) -> dict | None:
+    """A `pex_devices_merged` finding when the extraction of `topcell` has
+    fewer MIM caps than the reference's `ref_cell`; None otherwise."""
+    want = mim_count(ref_text, ref_cell)
+    got = mim_count(extracted_text, topcell)
+    if got >= want:
+        return None
+    return checklib.violation(
+        "pex_sim", "error", rel_gds, topcell, "pex_devices_merged",
+        [MIM_MODEL],
+        f"the reference {ref_cell} has {want} MIM cap(s) and the "
+        f"extraction of {topcell} has {got} - two top plates drawn touching "
+        "extract as one cap, which shorts the two caps' nets, so a bench "
+        "on it is not the circuit. Fix in layout/gen_<block>.py (the "
+        "layout-fixer): place every MIM's top plate at least the MIMTM.6 "
+        "spacing (0.6 um on GF180, more is safer) from every other, at "
+        "every size the sizing bounds allow, and refuse a sizing that "
+        "cannot fit rather than draw it", "magic")
 
 
 def probed_dut_nets(bench_text: str, topcell: str,
@@ -1377,8 +1450,11 @@ def _run(argv, partial: dict):
     # the findings alone
     rel_gds = str(gds_path.relative_to(ws))
     ground = ground_finding(ref_text, ref_pins, raw_text, topcell, rel_gds)
-    unrun = ([ground] if ground is not None else []) + probe_findings(
-        bench_text, ref_text, raw_text, topcell, rel_gds)
+    merged = merged_mim_finding(ref_text, ref_cell, raw_text, topcell,
+                                rel_gds)
+    unrun = ([ground] if ground is not None else []) + ([merged] if merged
+                                                      is not None else []) \
+        + probe_findings(bench_text, ref_text, raw_text, topcell, rel_gds)
     if unrun:
         payload = checklib.report(
             SCRIPT, ws / "layout", unrun, topcell=topcell, gds=rel_gds,

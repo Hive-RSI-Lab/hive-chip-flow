@@ -1919,3 +1919,89 @@ def test_a_pex_bench_the_pad_cannot_go_in_is_refused(
     code, out = run_json(["--workspace", str(ws)], tmp_path)
     assert code == 1, out
     assert [v["kind"] for v in out["violations"]] == ["ua_pad_not_inserted"]
+
+
+# the PLL's loop filter as C11h found it: C1 and C2 drawn touching at a
+# large c1_w + c2_w extract as one cap between vfilt's and vctrl's nets
+MIM_REF = (".subckt pll vfilt vctrl vss\n"
+           "XC1 vfilt vss cap_mim_2f0_m4m5_noshield c_width=c1_w "
+           "c_length=c1_w\n"
+           "XC2 vctrl vss cap_mim_2f0_m4m5_noshield c_width=c2_w\n"
+           "+ c_length=c2_w\nXM1 vctrl vfilt vss vss nfet_03v3 w=1u l=1u\n"
+           ".ends\n")
+MIM_EXT_MERGED = (".subckt pll vfilt vctrl vss\n"
+                  "X0 vctrl vss cap_mim_2f0_m4m5_noshield c_width=0.11m "
+                  "c_length=0.11m\nX1 vctrl vctrl vss vss nfet_03v3 w=1u "
+                  "l=1u\nC0 vctrl vss 1f\n.ends\n")
+
+
+def test_mim_count_follows_subckts_and_m():
+    text = (".subckt unit a b\nX1 a b cap_mim_2f0_m4m5_noshield "
+            "c_width=5u c_length=5u\n.ends\n"
+            ".subckt top a b\nXU1 a b unit m=3\nXU2 a b unit\n"
+            "XC a b cap_mim_2f0_m4m5_noshield c_width=1u c_length=1u\n"
+            ".ends\n")
+    assert check_pex_sim.mim_count(text, "top") == 5
+    assert check_pex_sim.mim_count(text, "unit") == 1
+    assert check_pex_sim.mim_count(MIM_REF, "pll") == 2
+    # a flat deck with no .subckt for the cell counts its top level
+    assert check_pex_sim.mim_count(
+        "X1 a b cap_mim_2f0_m4m5_noshield\n", "pll") == 1
+
+
+def test_merged_mims_are_a_finding():
+    v = check_pex_sim.merged_mim_finding(
+        MIM_REF, "pll", MIM_EXT_MERGED, "pll", "layout/pll.gds")
+    assert v["kind"] == "pex_devices_merged"
+    assert v["refs"] == ["cap_mim"]
+    assert "2 MIM" in v["msg"] and "has 1" in v["msg"]
+    assert "layout-fixer" in v["msg"]
+
+
+def test_every_mim_extracted_is_no_finding():
+    ext = MIM_EXT_MERGED.replace(
+        "X1 vctrl", "X2 vfilt vss cap_mim_2f0_m4m5_noshield c_width=50u "
+        "c_length=50u\nX1 vctrl")
+    assert check_pex_sim.merged_mim_finding(
+        MIM_REF, "pll", ext, "pll", "g") is None
+    # a layout that splits one cap into parallel plates has more, not fewer
+    assert check_pex_sim.merged_mim_finding(
+        MIM_REF, "pll", ext.replace("X2 ", "X3 vfilt vss cap_mim_2f0_m4m5_"
+                                    "noshield\nX2 "), "pll", "g") is None
+
+
+def test_merged_mims_refuse_and_no_bench_runs(unlaunchable_eda, tmp_path,
+                                              monkeypatch):
+    import layoutlib
+    ws = unlaunchable_eda
+    (ws / "netlist" / "blk.cir").write_text(
+        ".subckt blk a b\nXC1 a b cap_mim_2f0_m4m5_noshield c_width=9u "
+        "c_length=9u\nXC2 b 0 cap_mim_2f0_m4m5_noshield c_width=9u "
+        "c_length=9u\n.ends\n", encoding="utf-8")
+
+    def extracted(work_dir, gds, cell, parasitics):
+        p = work_dir / f"{cell}.pex.spice"
+        p.write_text(".subckt blk a b\nX0 a b cap_mim_2f0_m4m5_noshield "
+                     "c_width=18u c_length=18u\nC0 a b 0.1f\nR0 b 0 1\n"
+                     ".ends\n", encoding="utf-8")
+        return p, ""
+
+    def no_sim(*a, **k):
+        raise AssertionError("the bench ran on merged MIM caps")
+
+    monkeypatch.setattr(layoutlib, "run_magic_extract", extracted)
+    monkeypatch.setattr(layoutlib, "run_eda", no_sim)
+    code, out = run_json(["--workspace", str(ws)], tmp_path)
+    assert code == 1, out
+    assert [v["kind"] for v in out["violations"]] == ["pex_devices_merged"]
+    assert out["measured"] == {}
+
+
+def test_mim_count_reads_m_as_a_spice_number():
+    # m=2.0 and m=2 are the same two caps; a value that is no number
+    # (a parameter) leaves the instance counted once
+    for m in ("2", "2.0", "2e0"):
+        assert check_pex_sim.mim_count(
+            f"X1 a b cap_mim_2f0_m4m5_noshield m={m}\n", "pll") == 2
+    assert check_pex_sim.mim_count(
+        "X1 a b cap_mim_2f0_m4m5_noshield m={nm}\n", "pll") == 1
