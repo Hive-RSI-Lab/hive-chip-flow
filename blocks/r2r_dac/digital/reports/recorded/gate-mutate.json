@@ -3,7 +3,7 @@
  "gate": "mutate",
  "phase": "P4",
  "tool": "mutate",
- "input_digest": "dir_text:5b5e3748612f45afdfaedc1d7e6daa228ca0e64c09072bc4ac8b8b6275a6d995",
+ "input_digest": "dir_text:860c50b565f75723f1b0e83db10b1d3a1344384904f2517c97529b5b50baee13",
  "status": "pass",
  "criteria": {
   "fail_severities": [
@@ -27,6 +27,8 @@
   "scored_mutants": 23,
   "killed": 23,
   "survived": 0,
+  "timeouts": 0,
+  "timeout_ids": [],
   "kill_rate": 1.0,
   "survivors_by_class": {},
   "equivalent_by": {},
@@ -56,21 +58,33 @@
    "23": "sim",
    "24": "sim"
   },
+  "survivor_causes": {},
+  "survivor_cause_by_id": {},
+  "causes_skipped": null,
+  "proof_budget_s": 150.0,
+  "proofs_cut_by_budget": [],
   "formal_kills": 0,
   "formal_skipped": null,
   "formal_survivors": {},
+  "points": 8470,
+  "rtl_lines": 315,
+  "size": 24,
+  "size_rule": "fixed",
+  "sampled_fraction": 0.0027,
   "sim_seed": 1143272811,
+  "baseline_sim_s": 1.19,
+  "sim_limit_s": 60.0,
   "sim_replay": "bin/eda python engine/scripts/check_mutate.py --workspace <ws> --sim-seed 1143272811",
-  "wall_s": 2.84
+  "wall_s": 4.95
  },
  "inputs_at_start": {
-  "rtl": "dir_text:5b5e3748612f45afdfaedc1d7e6daa228ca0e64c09072bc4ac8b8b6275a6d995",
+  "rtl": "dir_text:860c50b565f75723f1b0e83db10b1d3a1344384904f2517c97529b5b50baee13",
   "tb": "dir_text:04af66bc6eb7fca3a2248c8ba77586ee3233d41be6fc978dfde7a7fb936be615",
-  "formal": "dir_text:08afbef661d005669823e3e3ad631918a42bfd611bd5042ac8b6ed3fe5e6ce46",
-  "spec_yaml": "json_canonical:316aabe3e699eb67a766fb42296b9a90d765394b6deefb2d5178cc8865c08bbf",
+  "formal": "dir_text:029dc7928679f38b3e0488d67d91eee0b3c4120b1c8a92d9c296a048a3fcc535",
+  "spec_yaml": "json_canonical:735b21a65d8c17b04ed8d5ffdcdff6568e85a93e4897d269f32f745cff7a2090",
   "mutant_rulings": null
  },
  "strength_at_start": 0,
- "recorded_ts": "2026-11-18T18:23:12",
- "attempts": 12
+ "recorded_ts": "2026-11-30T15:47:37",
+ "attempts": 13
 }

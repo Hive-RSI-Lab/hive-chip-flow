@@ -2452,28 +2452,28 @@ module tt_um_r2r_dac_digital(ui_in, uo_out, uio_in, uio_out, uio_oe, ena, clk, r
     .Z(_312_)
   );
   gf180mcu_fd_sc_mcu7t5v0__tieh _678_ (
-    .Z(uio_oe[0])
-  );
-  gf180mcu_fd_sc_mcu7t5v0__tieh _679_ (
-    .Z(uio_oe[1])
-  );
-  gf180mcu_fd_sc_mcu7t5v0__tieh _680_ (
-    .Z(uio_oe[2])
-  );
-  gf180mcu_fd_sc_mcu7t5v0__tieh _681_ (
     .Z(uio_oe[3])
   );
-  gf180mcu_fd_sc_mcu7t5v0__tieh _682_ (
+  gf180mcu_fd_sc_mcu7t5v0__tieh _679_ (
     .Z(uio_oe[4])
   );
-  gf180mcu_fd_sc_mcu7t5v0__tieh _683_ (
+  gf180mcu_fd_sc_mcu7t5v0__tieh _680_ (
     .Z(uio_oe[5])
   );
-  gf180mcu_fd_sc_mcu7t5v0__tieh _684_ (
+  gf180mcu_fd_sc_mcu7t5v0__tieh _681_ (
     .Z(uio_oe[6])
   );
-  gf180mcu_fd_sc_mcu7t5v0__tieh _685_ (
+  gf180mcu_fd_sc_mcu7t5v0__tieh _682_ (
     .Z(uio_oe[7])
+  );
+  gf180mcu_fd_sc_mcu7t5v0__tiel _683_ (
+    .ZN(uio_oe[0])
+  );
+  gf180mcu_fd_sc_mcu7t5v0__tiel _684_ (
+    .ZN(uio_oe[1])
+  );
+  gf180mcu_fd_sc_mcu7t5v0__tiel _685_ (
+    .ZN(uio_oe[2])
   );
   gf180mcu_fd_sc_mcu7t5v0__buf_1 _686_ (
     .I(uio_out[0]),

@@ -7,10 +7,12 @@ module r2r_dac_digital_formal (
     input  wire [1:0] mode,
     input  wire       slow,
     output wire [7:0] dac_code,
-    output wire [7:0] uo_out
+    output wire [7:0] uo_out,
+    output wire [7:0] uio_en
 );
   r2r_dac_digital dut (.clk(clk), .rst_n(rst_n), .ena(ena), .ui_in(ui_in),
-                       .mode(mode), .slow(slow), .dac_code(dac_code), .uo_out(uo_out));
+                       .mode(mode), .slow(slow), .dac_code(dac_code), .uo_out(uo_out),
+                       .uio_en(uio_en));
 
 `ifdef FORMAL
   reg past_valid = 0;
@@ -37,6 +39,10 @@ module r2r_dac_digital_formal (
   // REQ-ECHO: uo_out always equals dac_code.
   always @(*)
     REQ_ECHO: assert (uo_out == dac_code);
+
+  // REQ-UIO-EN: uio[2:0] stay inputs, uio[7:3] drive dac_code[7:3].
+  always @(*)
+    REQ_UIO_EN: assert (uio_en == 8'b1111_1000);
 
   always @(posedge clk) begin
     COVER_FULL: cover (dac_code == 8'hFF);

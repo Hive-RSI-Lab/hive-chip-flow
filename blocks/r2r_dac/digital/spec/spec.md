@@ -58,18 +58,19 @@ of three sources chosen by mode pins:
 | slow          | in  | 1 | counter prescale: 0 = step every clk, 1 = every 256 clks; = TT `uio_in[2]` |
 | dac_code      | out | 8 | the DAC code to the analog macro - the d2a crossing signal in ../../interface.yaml |
 | uo_out        | out | 8 | = dac_code, for observation and standalone release |
+| uio_en        | out | 8 | constant 8'b11111000 = TT `uio_oe[7:0]`: uio[2:0] inputs, uio[7:3] outputs |
 
 `dac_code` is the crossing signal ../../interface.yaml names, direction
 d2a, level cmos_3v3, domain clk_sys, width 8. It is a top-level port of
 exactly that name on this block. For the standalone digital release it is
-mapped to spare TT pins (`uio_out[7:0]`, with `uio_oe` driven high on
-those bits) as well as being what the analog macro's `dac_code[7:0]` pins
+mapped to spare TT pins (`uio_out[7:0]`, with `uio_en` driving `uio_oe`
+high on bits 7:3 only, since bits 2:0 carry mode and slow in, so only
+`dac_code[7:3]` reaches a pin there) as well as being what the analog macro's `dac_code[7:0]` pins
 connect to at `top_harden`; the ladder side sees only CMOS gate inputs
 (one gf180mcu_fd_sc_mcu7t5v0 buffer input per bit), so no special drive
 strength is required on this side.
 
-`uio_in[7:3]` are unused inputs; `uio_oe`/`uio_out` bits not used above
-are driven 0.
+`uio_in[7:3]` are unused inputs (those pins are outputs).
 
 ## Requirements the top-level brief puts on this side
 
@@ -105,6 +106,7 @@ are driven 0.
 - REQ-SWITCH: a mode change never produces a cycle where dac_code is neither the old source's value nor the new source's value.
 - REQ-REGISTERED: dac_code changes only on a rising clk edge - a ui_in change between edges is not visible until the next edge.
 - REQ-ECHO: uo_out always equals dac_code.
+- REQ-UIO-EN: uio_en is always 8'b11111000.
 
 ## Architecture
 
@@ -115,7 +117,7 @@ cnt_p1 (cnt + 1), sine_val (the table's entry for cnt). Next dac_code = mux(mode
 cnt_p1, loaded into sine_val when cnt steps; reset gives the entry for 0, so sine_val equals
 sine(cnt) on every cycle and the code seen at dac_code is unchanged. uo_out = dac_code (wire).
 TT standalone pins: ui_in -> ui_in, mode -> uio_in[1:0], slow -> uio_in[2], dac_code -> uio_out[7:0]
-(uio_oe driven by the wrapper), uo_out -> uo_out[7:0], rst_n -> rst_n (active-low, no inversion).
+(uio_en -> uio_oe[7:0] = 8'b11111000, so only bits 7:3 leave the chip), uo_out -> uo_out[7:0], rst_n -> rst_n (active-low, no inversion).
 
 ## Timing at the slow corner
 

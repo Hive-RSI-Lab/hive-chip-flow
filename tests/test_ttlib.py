@@ -153,22 +153,54 @@ BUS_SPEC = {
     "top": "bus",
     "ports": {"d": {"dir": "input", "width": 2},
               "q": {"dir": "output", "width": 2},
-              "q_oe": {"dir": "output", "width": 1},
+              "q_oe": {"dir": "output", "width": 2},
               "x": {"dir": "output", "width": 1}},
     "tt_pins": {"d": "uio_in[1:0]", "q": "uio_out[1:0]",
-                "q_oe": "uio_oe[0]", "x": "uio_out[5]"},
+                "q_oe": "uio_oe[1:0]", "x": "uio_out[5]"},
 }
 
 
 def test_generate_tt_wrapper_lets_a_port_drive_uio_oe():
-    # a tri-state bus: the design turns uio[0] around itself; uio[1] and
-    # uio[5] are driven with no port on their enables, so they stay outputs
+    # a tri-state bus: the design turns uio[1:0] around itself; uio[5] is
+    # driven with no port on its enable, so it stays an output
     assert ttlib.validate_tt_pins(BUS_SPEC) == []
     v = ttlib.generate_tt_wrapper(BUS_SPEC)
-    assert ("assign uio_oe = {1'b0, 1'b0, 1'b1, 1'b0, 1'b0, 1'b0, 1'b1, "
-            "w_q_oe};") in v
+    assert ("assign uio_oe = {1'b0, 1'b0, 1'b1, 1'b0, 1'b0, 1'b0, "
+            "w_q_oe[1], w_q_oe[0]};") in v
     h = ttlib.generate_glsim_harness(BUS_SPEC)
-    assert "assign q_oe = tt_uio_oe[0];" in h
+    assert "assign q_oe = tt_uio_oe[1:0];" in h
+
+
+def test_uio_in_and_uio_out_with_no_uio_oe_is_a_problem():
+    # the wrapper would tie those enables high: the pins never turn around
+    # and the input only reads back the design's own output (#511)
+    spec = {"top": "bus",
+            "ports": {"d": {"dir": "input", "width": 4},
+                      "q": {"dir": "output", "width": 4}},
+            "tt_pins": {"d": "uio_in[3:0]", "q": "uio_out[3:0]"}}
+    problems = ttlib.validate_tt_pins(spec)
+    hits = [p for p in problems if "uio_oe_constant_bidir" in p]
+    assert len(hits) == 1
+    assert "uio[0, 1, 2, 3]" in hits[0]
+    assert "uio_oe[0, 1, 2, 3]" in hits[0]
+    spec["ports"]["q_oe"] = {"dir": "output", "width": 4}
+    spec["tt_pins"]["q_oe"] = "uio_oe[3:0]"
+    assert ttlib.validate_tt_pins(spec) == []
+
+
+def test_every_spec_in_the_repo_drives_its_bidir_uio_oe():
+    import yaml
+    root = Path(__file__).resolve().parents[1]
+    seen = 0
+    for path in sorted(root.glob("*/**/spec.yaml")):
+        spec = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if not isinstance(spec, dict) or not spec.get("tt_pins"):
+            continue
+        seen += 1
+        bad = [p for p in ttlib.validate_tt_pins(spec)
+               if "uio_oe_constant_bidir" in p]
+        assert bad == [], f"{path.relative_to(root)}: {bad}"
+    assert seen
 
 
 def test_uio_oe_with_no_uio_out_is_a_problem():

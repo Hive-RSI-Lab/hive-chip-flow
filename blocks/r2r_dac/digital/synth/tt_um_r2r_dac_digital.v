@@ -37,6 +37,7 @@ module tt_um_r2r_dac_digital (
   assign w_slow = uio_in[2];
   wire [7:0] w_ui_in;
   assign w_ui_in = ui_in[7:0];
+  wire [7:0] w_uio_en;
   wire [7:0] w_uo_out;
 
   r2r_dac_digital u_r2r_dac_digital (
@@ -47,12 +48,13 @@ module tt_um_r2r_dac_digital (
       .rst_n(w_rst_n),
       .slow(w_slow),
       .ui_in(w_ui_in),
+      .uio_en(w_uio_en),
       .uo_out(w_uo_out)
   );
 
   assign uo_out = {w_uo_out[7], w_uo_out[6], w_uo_out[5], w_uo_out[4], w_uo_out[3], w_uo_out[2], w_uo_out[1], w_uo_out[0]};
   assign uio_out = {w_dac_code[7], w_dac_code[6], w_dac_code[5], w_dac_code[4], w_dac_code[3], w_dac_code[2], w_dac_code[1], w_dac_code[0]};
-  assign uio_oe = 8'b11111111;
+  assign uio_oe = {w_uio_en[7], w_uio_en[6], w_uio_en[5], w_uio_en[4], w_uio_en[3], w_uio_en[2], w_uio_en[1], w_uio_en[0]};
   wire _unused = &{ena, uio_in[3], uio_in[4], uio_in[5], uio_in[6], uio_in[7], 1'b0};
 endmodule
 `default_nettype wire

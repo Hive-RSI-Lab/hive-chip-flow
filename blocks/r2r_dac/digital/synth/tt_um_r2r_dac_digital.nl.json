@@ -13157,7 +13157,7 @@
       "attributes": {
         "hdlname": "tt_um_r2r_dac_digital",
         "top": "00000000000000000000000000000001",
-        "src": "synth/tt_um_r2r_dac_digital.v:4.1-57.10"
+        "src": "synth/tt_um_r2r_dac_digital.v:4.1-59.10"
       },
       "ports": {
         "ui_in": {
@@ -19314,7 +19314,7 @@
             "ZN": [ 398 ]
           }
         },
-        "$auto$ff.cc:337:slice$1135": {
+        "$auto$ff.cc:337:slice$1129": {
           "hide_name": 1,
           "type": "gf180mcu_fd_sc_mcu7t5v0__dffrnq_1",
           "parameters": {
@@ -19335,7 +19335,7 @@
             "RN": [ 44 ]
           }
         },
-        "$auto$ff.cc:337:slice$1136": {
+        "$auto$ff.cc:337:slice$1130": {
           "hide_name": 1,
           "type": "gf180mcu_fd_sc_mcu7t5v0__dffrnq_1",
           "parameters": {
@@ -19362,7 +19362,7 @@
           "parameters": {
           },
           "attributes": {
-            "src": "rtl/r2r_dac_digital.v:306.3-306.40"
+            "src": "rtl/r2r_dac_digital.v:307.3-307.40"
           },
           "port_directions": {
             "CLK": "input",
@@ -19525,7 +19525,7 @@
           "parameters": {
           },
           "attributes": {
-            "src": "rtl/r2r_dac_digital.v:308.3-334.6"
+            "src": "rtl/r2r_dac_digital.v:309.3-335.6"
           },
           "port_directions": {
             "CLK": "input",
@@ -19544,7 +19544,7 @@
           "parameters": {
           },
           "attributes": {
-            "src": "rtl/r2r_dac_digital.v:308.3-334.6"
+            "src": "rtl/r2r_dac_digital.v:309.3-335.6"
           },
           "port_directions": {
             "CLK": "input",
@@ -19563,7 +19563,7 @@
           "parameters": {
           },
           "attributes": {
-            "src": "rtl/r2r_dac_digital.v:308.3-334.6"
+            "src": "rtl/r2r_dac_digital.v:309.3-335.6"
           },
           "port_directions": {
             "CLK": "input",
@@ -19582,7 +19582,7 @@
           "parameters": {
           },
           "attributes": {
-            "src": "rtl/r2r_dac_digital.v:308.3-334.6"
+            "src": "rtl/r2r_dac_digital.v:309.3-335.6"
           },
           "port_directions": {
             "CLK": "input",
@@ -19601,7 +19601,7 @@
           "parameters": {
           },
           "attributes": {
-            "src": "rtl/r2r_dac_digital.v:308.3-334.6"
+            "src": "rtl/r2r_dac_digital.v:309.3-335.6"
           },
           "port_directions": {
             "CLK": "input",
@@ -19620,7 +19620,7 @@
           "parameters": {
           },
           "attributes": {
-            "src": "rtl/r2r_dac_digital.v:308.3-334.6"
+            "src": "rtl/r2r_dac_digital.v:309.3-335.6"
           },
           "port_directions": {
             "CLK": "input",
@@ -19639,7 +19639,7 @@
           "parameters": {
           },
           "attributes": {
-            "src": "rtl/r2r_dac_digital.v:308.3-334.6"
+            "src": "rtl/r2r_dac_digital.v:309.3-335.6"
           },
           "port_directions": {
             "CLK": "input",
@@ -19658,7 +19658,7 @@
           "parameters": {
           },
           "attributes": {
-            "src": "rtl/r2r_dac_digital.v:308.3-334.6"
+            "src": "rtl/r2r_dac_digital.v:309.3-335.6"
           },
           "port_directions": {
             "CLK": "input",
@@ -19677,7 +19677,7 @@
           "parameters": {
           },
           "attributes": {
-            "src": "rtl/r2r_dac_digital.v:308.3-334.6"
+            "src": "rtl/r2r_dac_digital.v:309.3-335.6"
           },
           "port_directions": {
             "CLK": "input",
@@ -19696,7 +19696,7 @@
           "parameters": {
           },
           "attributes": {
-            "src": "rtl/r2r_dac_digital.v:308.3-334.6"
+            "src": "rtl/r2r_dac_digital.v:309.3-335.6"
           },
           "port_directions": {
             "CLK": "input",
@@ -19715,7 +19715,7 @@
           "parameters": {
           },
           "attributes": {
-            "src": "rtl/r2r_dac_digital.v:308.3-334.6"
+            "src": "rtl/r2r_dac_digital.v:309.3-335.6"
           },
           "port_directions": {
             "CLK": "input",
@@ -19734,7 +19734,7 @@
           "parameters": {
           },
           "attributes": {
-            "src": "rtl/r2r_dac_digital.v:308.3-334.6"
+            "src": "rtl/r2r_dac_digital.v:309.3-335.6"
           },
           "port_directions": {
             "CLK": "input",
@@ -19753,7 +19753,7 @@
           "parameters": {
           },
           "attributes": {
-            "src": "rtl/r2r_dac_digital.v:308.3-334.6"
+            "src": "rtl/r2r_dac_digital.v:309.3-335.6"
           },
           "port_directions": {
             "CLK": "input",
@@ -19772,7 +19772,7 @@
           "parameters": {
           },
           "attributes": {
-            "src": "rtl/r2r_dac_digital.v:308.3-334.6"
+            "src": "rtl/r2r_dac_digital.v:309.3-335.6"
           },
           "port_directions": {
             "CLK": "input",
@@ -19791,7 +19791,7 @@
           "parameters": {
           },
           "attributes": {
-            "src": "rtl/r2r_dac_digital.v:308.3-334.6"
+            "src": "rtl/r2r_dac_digital.v:309.3-335.6"
           },
           "port_directions": {
             "CLK": "input",
@@ -19810,7 +19810,7 @@
           "parameters": {
           },
           "attributes": {
-            "src": "rtl/r2r_dac_digital.v:308.3-334.6"
+            "src": "rtl/r2r_dac_digital.v:309.3-335.6"
           },
           "port_directions": {
             "CLK": "input",
@@ -19829,7 +19829,7 @@
           "parameters": {
           },
           "attributes": {
-            "src": "rtl/r2r_dac_digital.v:308.3-334.6"
+            "src": "rtl/r2r_dac_digital.v:309.3-335.6"
           },
           "port_directions": {
             "CLK": "input",
@@ -19848,7 +19848,7 @@
           "parameters": {
           },
           "attributes": {
-            "src": "rtl/r2r_dac_digital.v:308.3-334.6"
+            "src": "rtl/r2r_dac_digital.v:309.3-335.6"
           },
           "port_directions": {
             "CLK": "input",
@@ -19867,7 +19867,7 @@
           "parameters": {
           },
           "attributes": {
-            "src": "rtl/r2r_dac_digital.v:308.3-334.6"
+            "src": "rtl/r2r_dac_digital.v:309.3-335.6"
           },
           "port_directions": {
             "CLK": "input",
@@ -19886,7 +19886,7 @@
           "parameters": {
           },
           "attributes": {
-            "src": "rtl/r2r_dac_digital.v:308.3-334.6"
+            "src": "rtl/r2r_dac_digital.v:309.3-335.6"
           },
           "port_directions": {
             "CLK": "input",
@@ -19905,7 +19905,7 @@
           "parameters": {
           },
           "attributes": {
-            "src": "rtl/r2r_dac_digital.v:308.3-334.6"
+            "src": "rtl/r2r_dac_digital.v:309.3-335.6"
           },
           "port_directions": {
             "CLK": "input",
@@ -19924,7 +19924,7 @@
           "parameters": {
           },
           "attributes": {
-            "src": "rtl/r2r_dac_digital.v:308.3-334.6"
+            "src": "rtl/r2r_dac_digital.v:309.3-335.6"
           },
           "port_directions": {
             "CLK": "input",
@@ -19943,7 +19943,7 @@
           "parameters": {
           },
           "attributes": {
-            "src": "rtl/r2r_dac_digital.v:308.3-334.6"
+            "src": "rtl/r2r_dac_digital.v:309.3-335.6"
           },
           "port_directions": {
             "CLK": "input",
@@ -19962,7 +19962,7 @@
           "parameters": {
           },
           "attributes": {
-            "src": "rtl/r2r_dac_digital.v:308.3-334.6"
+            "src": "rtl/r2r_dac_digital.v:309.3-335.6"
           },
           "port_directions": {
             "CLK": "input",
@@ -19981,7 +19981,7 @@
           "parameters": {
           },
           "attributes": {
-            "src": "rtl/r2r_dac_digital.v:308.3-334.6"
+            "src": "rtl/r2r_dac_digital.v:309.3-335.6"
           },
           "port_directions": {
             "CLK": "input",
@@ -20000,7 +20000,7 @@
           "parameters": {
           },
           "attributes": {
-            "src": "rtl/r2r_dac_digital.v:308.3-334.6"
+            "src": "rtl/r2r_dac_digital.v:309.3-335.6"
           },
           "port_directions": {
             "CLK": "input",
@@ -20019,7 +20019,7 @@
           "parameters": {
           },
           "attributes": {
-            "src": "rtl/r2r_dac_digital.v:308.3-334.6"
+            "src": "rtl/r2r_dac_digital.v:309.3-335.6"
           },
           "port_directions": {
             "CLK": "input",
@@ -20038,7 +20038,7 @@
           "parameters": {
           },
           "attributes": {
-            "src": "rtl/r2r_dac_digital.v:308.3-334.6"
+            "src": "rtl/r2r_dac_digital.v:309.3-335.6"
           },
           "port_directions": {
             "CLK": "input",
@@ -20057,7 +20057,7 @@
           "parameters": {
           },
           "attributes": {
-            "src": "rtl/r2r_dac_digital.v:308.3-334.6"
+            "src": "rtl/r2r_dac_digital.v:309.3-335.6"
           },
           "port_directions": {
             "CLK": "input",
@@ -20076,7 +20076,7 @@
           "parameters": {
           },
           "attributes": {
-            "src": "rtl/r2r_dac_digital.v:308.3-334.6"
+            "src": "rtl/r2r_dac_digital.v:309.3-335.6"
           },
           "port_directions": {
             "CLK": "input",
@@ -20095,7 +20095,7 @@
           "parameters": {
           },
           "attributes": {
-            "src": "rtl/r2r_dac_digital.v:308.3-334.6"
+            "src": "rtl/r2r_dac_digital.v:309.3-335.6"
           },
           "port_directions": {
             "CLK": "input",
@@ -20114,7 +20114,7 @@
           "parameters": {
           },
           "attributes": {
-            "src": "rtl/r2r_dac_digital.v:308.3-334.6"
+            "src": "rtl/r2r_dac_digital.v:309.3-335.6"
           },
           "port_directions": {
             "CLK": "input",
@@ -20133,7 +20133,7 @@
           "parameters": {
           },
           "attributes": {
-            "src": "rtl/r2r_dac_digital.v:308.3-334.6"
+            "src": "rtl/r2r_dac_digital.v:309.3-335.6"
           },
           "port_directions": {
             "CLK": "input",
@@ -20152,7 +20152,7 @@
           "parameters": {
           },
           "attributes": {
-            "src": "rtl/r2r_dac_digital.v:308.3-334.6"
+            "src": "rtl/r2r_dac_digital.v:309.3-335.6"
           },
           "port_directions": {
             "CLK": "input",
@@ -20171,7 +20171,7 @@
           "parameters": {
           },
           "attributes": {
-            "src": "rtl/r2r_dac_digital.v:308.3-334.6"
+            "src": "rtl/r2r_dac_digital.v:309.3-335.6"
           },
           "port_directions": {
             "CLK": "input",
@@ -20190,7 +20190,7 @@
           "parameters": {
           },
           "attributes": {
-            "src": "rtl/r2r_dac_digital.v:308.3-334.6"
+            "src": "rtl/r2r_dac_digital.v:309.3-335.6"
           },
           "port_directions": {
             "CLK": "input",
@@ -20209,7 +20209,7 @@
           "parameters": {
           },
           "attributes": {
-            "src": "rtl/r2r_dac_digital.v:308.3-334.6"
+            "src": "rtl/r2r_dac_digital.v:309.3-335.6"
           },
           "port_directions": {
             "CLK": "input",
@@ -20228,7 +20228,7 @@
           "parameters": {
           },
           "attributes": {
-            "src": "rtl/r2r_dac_digital.v:308.3-334.6"
+            "src": "rtl/r2r_dac_digital.v:309.3-335.6"
           },
           "port_directions": {
             "CLK": "input",
@@ -20247,7 +20247,7 @@
           "parameters": {
           },
           "attributes": {
-            "src": "rtl/r2r_dac_digital.v:308.3-334.6"
+            "src": "rtl/r2r_dac_digital.v:309.3-335.6"
           },
           "port_directions": {
             "CLK": "input",
@@ -20266,7 +20266,7 @@
           "parameters": {
           },
           "attributes": {
-            "src": "rtl/r2r_dac_digital.v:308.3-334.6"
+            "src": "rtl/r2r_dac_digital.v:309.3-335.6"
           },
           "port_directions": {
             "CLK": "input",
@@ -20285,7 +20285,7 @@
           "parameters": {
           },
           "attributes": {
-            "src": "rtl/r2r_dac_digital.v:308.3-334.6"
+            "src": "rtl/r2r_dac_digital.v:309.3-335.6"
           },
           "port_directions": {
             "CLK": "input",
@@ -20310,48 +20310,6 @@
           },
           "connections": {
             "Z": [ 399 ]
-          }
-        },
-        "$auto$hilomap.cc:40:hilomap_worker$2757": {
-          "hide_name": 1,
-          "type": "gf180mcu_fd_sc_mcu7t5v0__tieh",
-          "parameters": {
-          },
-          "attributes": {
-          },
-          "port_directions": {
-            "Z": "output"
-          },
-          "connections": {
-            "Z": [ 34 ]
-          }
-        },
-        "$auto$hilomap.cc:40:hilomap_worker$2759": {
-          "hide_name": 1,
-          "type": "gf180mcu_fd_sc_mcu7t5v0__tieh",
-          "parameters": {
-          },
-          "attributes": {
-          },
-          "port_directions": {
-            "Z": "output"
-          },
-          "connections": {
-            "Z": [ 35 ]
-          }
-        },
-        "$auto$hilomap.cc:40:hilomap_worker$2761": {
-          "hide_name": 1,
-          "type": "gf180mcu_fd_sc_mcu7t5v0__tieh",
-          "parameters": {
-          },
-          "attributes": {
-          },
-          "port_directions": {
-            "Z": "output"
-          },
-          "connections": {
-            "Z": [ 36 ]
           }
         },
         "$auto$hilomap.cc:40:hilomap_worker$2763": {
@@ -20422,6 +20380,48 @@
           },
           "connections": {
             "Z": [ 41 ]
+          }
+        },
+        "$auto$hilomap.cc:48:hilomap_worker$2757": {
+          "hide_name": 1,
+          "type": "gf180mcu_fd_sc_mcu7t5v0__tiel",
+          "parameters": {
+          },
+          "attributes": {
+          },
+          "port_directions": {
+            "ZN": "output"
+          },
+          "connections": {
+            "ZN": [ 34 ]
+          }
+        },
+        "$auto$hilomap.cc:48:hilomap_worker$2759": {
+          "hide_name": 1,
+          "type": "gf180mcu_fd_sc_mcu7t5v0__tiel",
+          "parameters": {
+          },
+          "attributes": {
+          },
+          "port_directions": {
+            "ZN": "output"
+          },
+          "connections": {
+            "ZN": [ 35 ]
+          }
+        },
+        "$auto$hilomap.cc:48:hilomap_worker$2761": {
+          "hide_name": 1,
+          "type": "gf180mcu_fd_sc_mcu7t5v0__tiel",
+          "parameters": {
+          },
+          "attributes": {
+          },
+          "port_directions": {
+            "ZN": "output"
+          },
+          "connections": {
+            "ZN": [ 36 ]
           }
         },
         "$auto$insbuf.cc:97:execute$2772": {
@@ -22472,7 +22472,7 @@
           "bits": [ 121 ],
           "attributes": {
             "hdlname": "u_r2r_dac_digital cnt",
-            "src": "rtl/r2r_dac_digital.v:15.13-15.16"
+            "src": "rtl/r2r_dac_digital.v:16.13-16.16"
           }
         },
         "u_r2r_dac_digital.cnt[1]": {
@@ -22481,7 +22481,7 @@
           "offset": 1,
           "attributes": {
             "hdlname": "u_r2r_dac_digital cnt",
-            "src": "rtl/r2r_dac_digital.v:15.13-15.16"
+            "src": "rtl/r2r_dac_digital.v:16.13-16.16"
           }
         },
         "u_r2r_dac_digital.cnt[2]": {
@@ -22490,7 +22490,7 @@
           "offset": 2,
           "attributes": {
             "hdlname": "u_r2r_dac_digital cnt",
-            "src": "rtl/r2r_dac_digital.v:15.13-15.16"
+            "src": "rtl/r2r_dac_digital.v:16.13-16.16"
           }
         },
         "u_r2r_dac_digital.cnt[3]": {
@@ -22499,7 +22499,7 @@
           "offset": 3,
           "attributes": {
             "hdlname": "u_r2r_dac_digital cnt",
-            "src": "rtl/r2r_dac_digital.v:15.13-15.16"
+            "src": "rtl/r2r_dac_digital.v:16.13-16.16"
           }
         },
         "u_r2r_dac_digital.cnt[4]": {
@@ -22508,7 +22508,7 @@
           "offset": 4,
           "attributes": {
             "hdlname": "u_r2r_dac_digital cnt",
-            "src": "rtl/r2r_dac_digital.v:15.13-15.16"
+            "src": "rtl/r2r_dac_digital.v:16.13-16.16"
           }
         },
         "u_r2r_dac_digital.cnt[5]": {
@@ -22517,7 +22517,7 @@
           "offset": 5,
           "attributes": {
             "hdlname": "u_r2r_dac_digital cnt",
-            "src": "rtl/r2r_dac_digital.v:15.13-15.16"
+            "src": "rtl/r2r_dac_digital.v:16.13-16.16"
           }
         },
         "u_r2r_dac_digital.cnt[6]": {
@@ -22526,7 +22526,7 @@
           "offset": 6,
           "attributes": {
             "hdlname": "u_r2r_dac_digital cnt",
-            "src": "rtl/r2r_dac_digital.v:15.13-15.16"
+            "src": "rtl/r2r_dac_digital.v:16.13-16.16"
           }
         },
         "u_r2r_dac_digital.cnt[7]": {
@@ -22535,7 +22535,7 @@
           "offset": 7,
           "attributes": {
             "hdlname": "u_r2r_dac_digital cnt",
-            "src": "rtl/r2r_dac_digital.v:15.13-15.16"
+            "src": "rtl/r2r_dac_digital.v:16.13-16.16"
           }
         },
         "u_r2r_dac_digital.cnt_p1[0]": {
@@ -22543,7 +22543,7 @@
           "bits": [ 63 ],
           "attributes": {
             "hdlname": "u_r2r_dac_digital cnt_p1",
-            "src": "rtl/r2r_dac_digital.v:29.13-29.19"
+            "src": "rtl/r2r_dac_digital.v:30.13-30.19"
           }
         },
         "u_r2r_dac_digital.cnt_p1[1]": {
@@ -22552,7 +22552,7 @@
           "offset": 1,
           "attributes": {
             "hdlname": "u_r2r_dac_digital cnt_p1",
-            "src": "rtl/r2r_dac_digital.v:29.13-29.19"
+            "src": "rtl/r2r_dac_digital.v:30.13-30.19"
           }
         },
         "u_r2r_dac_digital.cnt_p1[2]": {
@@ -22561,7 +22561,7 @@
           "offset": 2,
           "attributes": {
             "hdlname": "u_r2r_dac_digital cnt_p1",
-            "src": "rtl/r2r_dac_digital.v:29.13-29.19"
+            "src": "rtl/r2r_dac_digital.v:30.13-30.19"
           }
         },
         "u_r2r_dac_digital.cnt_p1[3]": {
@@ -22570,7 +22570,7 @@
           "offset": 3,
           "attributes": {
             "hdlname": "u_r2r_dac_digital cnt_p1",
-            "src": "rtl/r2r_dac_digital.v:29.13-29.19"
+            "src": "rtl/r2r_dac_digital.v:30.13-30.19"
           }
         },
         "u_r2r_dac_digital.cnt_p1[4]": {
@@ -22579,7 +22579,7 @@
           "offset": 4,
           "attributes": {
             "hdlname": "u_r2r_dac_digital cnt_p1",
-            "src": "rtl/r2r_dac_digital.v:29.13-29.19"
+            "src": "rtl/r2r_dac_digital.v:30.13-30.19"
           }
         },
         "u_r2r_dac_digital.cnt_p1[5]": {
@@ -22588,7 +22588,7 @@
           "offset": 5,
           "attributes": {
             "hdlname": "u_r2r_dac_digital cnt_p1",
-            "src": "rtl/r2r_dac_digital.v:29.13-29.19"
+            "src": "rtl/r2r_dac_digital.v:30.13-30.19"
           }
         },
         "u_r2r_dac_digital.cnt_p1[6]": {
@@ -22597,7 +22597,7 @@
           "offset": 6,
           "attributes": {
             "hdlname": "u_r2r_dac_digital cnt_p1",
-            "src": "rtl/r2r_dac_digital.v:29.13-29.19"
+            "src": "rtl/r2r_dac_digital.v:30.13-30.19"
           }
         },
         "u_r2r_dac_digital.cnt_p1[7]": {
@@ -22606,7 +22606,7 @@
           "offset": 7,
           "attributes": {
             "hdlname": "u_r2r_dac_digital cnt_p1",
-            "src": "rtl/r2r_dac_digital.v:29.13-29.19"
+            "src": "rtl/r2r_dac_digital.v:30.13-30.19"
           }
         },
         "u_r2r_dac_digital.code_reg[0]": {
@@ -22614,7 +22614,7 @@
           "bits": [ 90 ],
           "attributes": {
             "hdlname": "u_r2r_dac_digital code_reg",
-            "src": "rtl/r2r_dac_digital.v:14.13-14.21"
+            "src": "rtl/r2r_dac_digital.v:15.13-15.21"
           }
         },
         "u_r2r_dac_digital.code_reg[1]": {
@@ -22623,7 +22623,7 @@
           "offset": 1,
           "attributes": {
             "hdlname": "u_r2r_dac_digital code_reg",
-            "src": "rtl/r2r_dac_digital.v:14.13-14.21"
+            "src": "rtl/r2r_dac_digital.v:15.13-15.21"
           }
         },
         "u_r2r_dac_digital.code_reg[2]": {
@@ -22632,7 +22632,7 @@
           "offset": 2,
           "attributes": {
             "hdlname": "u_r2r_dac_digital code_reg",
-            "src": "rtl/r2r_dac_digital.v:14.13-14.21"
+            "src": "rtl/r2r_dac_digital.v:15.13-15.21"
           }
         },
         "u_r2r_dac_digital.code_reg[3]": {
@@ -22641,7 +22641,7 @@
           "offset": 3,
           "attributes": {
             "hdlname": "u_r2r_dac_digital code_reg",
-            "src": "rtl/r2r_dac_digital.v:14.13-14.21"
+            "src": "rtl/r2r_dac_digital.v:15.13-15.21"
           }
         },
         "u_r2r_dac_digital.code_reg[4]": {
@@ -22650,7 +22650,7 @@
           "offset": 4,
           "attributes": {
             "hdlname": "u_r2r_dac_digital code_reg",
-            "src": "rtl/r2r_dac_digital.v:14.13-14.21"
+            "src": "rtl/r2r_dac_digital.v:15.13-15.21"
           }
         },
         "u_r2r_dac_digital.code_reg[5]": {
@@ -22659,7 +22659,7 @@
           "offset": 5,
           "attributes": {
             "hdlname": "u_r2r_dac_digital code_reg",
-            "src": "rtl/r2r_dac_digital.v:14.13-14.21"
+            "src": "rtl/r2r_dac_digital.v:15.13-15.21"
           }
         },
         "u_r2r_dac_digital.code_reg[6]": {
@@ -22668,7 +22668,7 @@
           "offset": 6,
           "attributes": {
             "hdlname": "u_r2r_dac_digital code_reg",
-            "src": "rtl/r2r_dac_digital.v:14.13-14.21"
+            "src": "rtl/r2r_dac_digital.v:15.13-15.21"
           }
         },
         "u_r2r_dac_digital.code_reg[7]": {
@@ -22677,7 +22677,7 @@
           "offset": 7,
           "attributes": {
             "hdlname": "u_r2r_dac_digital code_reg",
-            "src": "rtl/r2r_dac_digital.v:14.13-14.21"
+            "src": "rtl/r2r_dac_digital.v:15.13-15.21"
           }
         },
         "u_r2r_dac_digital.presc[0]": {
@@ -22685,7 +22685,7 @@
           "bits": [ 146 ],
           "attributes": {
             "hdlname": "u_r2r_dac_digital presc",
-            "src": "rtl/r2r_dac_digital.v:16.13-16.18"
+            "src": "rtl/r2r_dac_digital.v:17.13-17.18"
           }
         },
         "u_r2r_dac_digital.presc[1]": {
@@ -22694,7 +22694,7 @@
           "offset": 1,
           "attributes": {
             "hdlname": "u_r2r_dac_digital presc",
-            "src": "rtl/r2r_dac_digital.v:16.13-16.18"
+            "src": "rtl/r2r_dac_digital.v:17.13-17.18"
           }
         },
         "u_r2r_dac_digital.presc[2]": {
@@ -22703,7 +22703,7 @@
           "offset": 2,
           "attributes": {
             "hdlname": "u_r2r_dac_digital presc",
-            "src": "rtl/r2r_dac_digital.v:16.13-16.18"
+            "src": "rtl/r2r_dac_digital.v:17.13-17.18"
           }
         },
         "u_r2r_dac_digital.presc[3]": {
@@ -22712,7 +22712,7 @@
           "offset": 3,
           "attributes": {
             "hdlname": "u_r2r_dac_digital presc",
-            "src": "rtl/r2r_dac_digital.v:16.13-16.18"
+            "src": "rtl/r2r_dac_digital.v:17.13-17.18"
           }
         },
         "u_r2r_dac_digital.presc[4]": {
@@ -22721,7 +22721,7 @@
           "offset": 4,
           "attributes": {
             "hdlname": "u_r2r_dac_digital presc",
-            "src": "rtl/r2r_dac_digital.v:16.13-16.18"
+            "src": "rtl/r2r_dac_digital.v:17.13-17.18"
           }
         },
         "u_r2r_dac_digital.presc[5]": {
@@ -22730,7 +22730,7 @@
           "offset": 5,
           "attributes": {
             "hdlname": "u_r2r_dac_digital presc",
-            "src": "rtl/r2r_dac_digital.v:16.13-16.18"
+            "src": "rtl/r2r_dac_digital.v:17.13-17.18"
           }
         },
         "u_r2r_dac_digital.presc[6]": {
@@ -22739,7 +22739,7 @@
           "offset": 6,
           "attributes": {
             "hdlname": "u_r2r_dac_digital presc",
-            "src": "rtl/r2r_dac_digital.v:16.13-16.18"
+            "src": "rtl/r2r_dac_digital.v:17.13-17.18"
           }
         },
         "u_r2r_dac_digital.presc[7]": {
@@ -22748,7 +22748,7 @@
           "offset": 7,
           "attributes": {
             "hdlname": "u_r2r_dac_digital presc",
-            "src": "rtl/r2r_dac_digital.v:16.13-16.18"
+            "src": "rtl/r2r_dac_digital.v:17.13-17.18"
           }
         },
         "u_r2r_dac_digital.presc_tc": {
@@ -22756,7 +22756,7 @@
           "bits": [ 65 ],
           "attributes": {
             "hdlname": "u_r2r_dac_digital presc_tc",
-            "src": "rtl/r2r_dac_digital.v:28.13-28.21"
+            "src": "rtl/r2r_dac_digital.v:29.13-29.21"
           }
         },
         "u_r2r_dac_digital.rst_q": {
@@ -22764,7 +22764,7 @@
           "bits": [ 75 ],
           "attributes": {
             "hdlname": "u_r2r_dac_digital rst_q",
-            "src": "rtl/r2r_dac_digital.v:305.7-305.12"
+            "src": "rtl/r2r_dac_digital.v:306.7-306.12"
           }
         },
         "u_r2r_dac_digital.sine_val[0]": {
@@ -22772,7 +22772,7 @@
           "bits": [ 254 ],
           "attributes": {
             "hdlname": "u_r2r_dac_digital sine_val",
-            "src": "rtl/r2r_dac_digital.v:17.13-17.21"
+            "src": "rtl/r2r_dac_digital.v:18.13-18.21"
           }
         },
         "u_r2r_dac_digital.sine_val[1]": {
@@ -22781,7 +22781,7 @@
           "offset": 1,
           "attributes": {
             "hdlname": "u_r2r_dac_digital sine_val",
-            "src": "rtl/r2r_dac_digital.v:17.13-17.21"
+            "src": "rtl/r2r_dac_digital.v:18.13-18.21"
           }
         },
         "u_r2r_dac_digital.sine_val[2]": {
@@ -22790,7 +22790,7 @@
           "offset": 2,
           "attributes": {
             "hdlname": "u_r2r_dac_digital sine_val",
-            "src": "rtl/r2r_dac_digital.v:17.13-17.21"
+            "src": "rtl/r2r_dac_digital.v:18.13-18.21"
           }
         },
         "u_r2r_dac_digital.sine_val[3]": {
@@ -22799,7 +22799,7 @@
           "offset": 3,
           "attributes": {
             "hdlname": "u_r2r_dac_digital sine_val",
-            "src": "rtl/r2r_dac_digital.v:17.13-17.21"
+            "src": "rtl/r2r_dac_digital.v:18.13-18.21"
           }
         },
         "u_r2r_dac_digital.sine_val[4]": {
@@ -22808,7 +22808,7 @@
           "offset": 4,
           "attributes": {
             "hdlname": "u_r2r_dac_digital sine_val",
-            "src": "rtl/r2r_dac_digital.v:17.13-17.21"
+            "src": "rtl/r2r_dac_digital.v:18.13-18.21"
           }
         },
         "u_r2r_dac_digital.sine_val[5]": {
@@ -22817,7 +22817,7 @@
           "offset": 5,
           "attributes": {
             "hdlname": "u_r2r_dac_digital sine_val",
-            "src": "rtl/r2r_dac_digital.v:17.13-17.21"
+            "src": "rtl/r2r_dac_digital.v:18.13-18.21"
           }
         },
         "u_r2r_dac_digital.sine_val[6]": {
@@ -22826,7 +22826,7 @@
           "offset": 6,
           "attributes": {
             "hdlname": "u_r2r_dac_digital sine_val",
-            "src": "rtl/r2r_dac_digital.v:17.13-17.21"
+            "src": "rtl/r2r_dac_digital.v:18.13-18.21"
           }
         },
         "u_r2r_dac_digital.sine_val[7]": {
@@ -22835,7 +22835,7 @@
           "offset": 7,
           "attributes": {
             "hdlname": "u_r2r_dac_digital sine_val",
-            "src": "rtl/r2r_dac_digital.v:17.13-17.21"
+            "src": "rtl/r2r_dac_digital.v:18.13-18.21"
           }
         },
         "ui_in": {
