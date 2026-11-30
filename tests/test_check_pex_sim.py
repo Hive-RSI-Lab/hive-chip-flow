@@ -1977,6 +1977,25 @@ def test_a_pex_bench_the_pad_cannot_go_in_is_refused(
     assert [v["kind"] for v in out["violations"]] == ["ua_pad_not_inserted"]
 
 
+def test_a_pex_pad_deck_that_lost_its_pad_is_refused(
+        unlaunchable_eda, tmp_path, monkeypatch):
+    # planted (#549): a padlib that drops the last ua pin's pad must not
+    # pass the bare pin off as the pad run
+    import layoutlib
+    import padlib
+    ws = unlaunchable_eda
+    _pad_ws(ws, monkeypatch)
+    real = padlib._pad_line
+    monkeypatch.setattr(padlib, "_pad_line", lambda tag, die, node: (
+        "* pad dropped" if tag == "xd_b" else real(tag, die, node)))
+    monkeypatch.setattr(layoutlib, "run_ngspice",
+                        lambda *a, **k: pytest.fail("no bench may run"))
+    code, out = run_json(["--workspace", str(ws)], tmp_path)
+    assert code == 1, out
+    assert [v["kind"] for v in out["violations"]] == ["ua_pad_not_inserted"]
+    assert "xd b" in out["violations"][0]["msg"]
+
+
 # the PLL's loop filter as C11h found it: C1 and C2 drawn touching at a
 # large c1_w + c2_w extract as one cap between vfilt's and vctrl's nets
 MIM_REF = (".subckt pll vfilt vctrl vss\n"

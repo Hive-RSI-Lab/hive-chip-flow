@@ -377,6 +377,27 @@ def test_cosim_refuses_a_bench_with_a_ua_pin_and_no_pad_model(
     assert [v["kind"] for v in out["violations"]] == ["ua_pad_not_inserted"]
 
 
+def test_cosim_refuses_a_padded_netlist_that_lost_its_pad(
+        tmp_path, monkeypatch, capsys):
+    # planted (#549): a padlib that drops the last ua pin's pad must not
+    # pass the bare pin off as the padded run
+    import padlib
+    ws = _pad_cosim_ws(tmp_path)
+    seen = []
+    _no_toolchain(monkeypatch)
+    real = padlib._pad_line
+    monkeypatch.setattr(padlib, "_pad_line", lambda tag, die, node: (
+        "* pad dropped" if tag == "vout" else real(tag, die, node)))
+    monkeypatch.setattr(check_cosim.cocotblib, "run_cocotb", _fake_cocotb(
+        ws, {"no_pad": {"m": 0.5}}, seen))
+    code = check_cosim.main(["--workspace", str(ws)])
+    out = json.loads(capsys.readouterr().out)
+    assert code == 1, out
+    assert [c for c, _ in seen] in ([], ["no_pad"])
+    bad = [v for v in out["violations"] if v["kind"] == "ua_pad_not_inserted"]
+    assert len(bad) == 1 and "xcore vout" in bad[0]["msg"], out
+
+
 def test_cosim_refuses_a_bench_that_never_loads_its_netlist(
         tmp_path, monkeypatch, capsys):
     ws = _pad_cosim_ws(tmp_path, bench_names_netlist=False)

@@ -308,7 +308,7 @@ def insert_pads(bench_text: str, top: str, ports: list[str],
             # each through its own pad, never shorted on the die
             die = f"{node}{DIE_SUFFIX}_{toks[0]}_{pin}"
             new_nodes[k] = die
-            pads.append(f"xuapad_{toks[0]}_{pin} {die} {node} {SUBCKT}")
+            pads.append(_pad_line(f"{toks[0]}_{pin}", die, node))
             inserted.append({"instance": toks[0], "port": pin, "node": node})
         params = [t for t in toks[1:] if "=" in t]
         line = " ".join([toks[0], *new_nodes, names[-1], *params])
@@ -321,8 +321,67 @@ def insert_pads(bench_text: str, top: str, ports: list[str],
         raw[a:b + 1] = [new]
     first = edits[0][0]
     raw[first:first] = [pad_text.rstrip("\n")]
-    return "\n".join(raw) + ("\n" if bench_text.endswith("\n") else ""), \
-        inserted
+    text = "\n".join(raw) + ("\n" if bench_text.endswith("\n") else "")
+    check_pads(text, top, ports, ua_pins)
+    return text, inserted
+
+
+def _pad_line(tag: str, die: str, node: str) -> str:
+    """One pad instance: `die` on the core's side, `node` outside."""
+    return f"xuapad_{tag} {die} {node} {SUBCKT}"
+
+
+def check_pads(text: str, top: str, ports: list[str],
+               ua_pins: list[str], within: str | None = None) -> None:
+    """Read a padded deck back: every instance of `top` (inside subckt
+    `within` only, when given) must reach each ua pin through exactly one
+    tt_ua_pad, which joins the die node the instance takes on that pin
+    to a different outside node (the wrapper's own port, in a cosim
+    wrapper). Insertion puts the pads in by construction; this catches a
+    change that drops one, so a bare pin can never pass as padded.
+    Raises PadRefused (ua_pad_not_inserted) naming each pin that fails."""
+    lower = [p.lower() for p in ports]
+    idx = [lower.index(p.lower()) for p in ua_pins]
+    tops: list[tuple[str, list[str]]] = []
+    pads: list[list[str]] = []
+    current = None
+    for _a, _b, joined in _logical_lines(text):
+        toks = joined.split()
+        word = toks[0].lower()
+        if word == ".subckt" and len(toks) > 1:
+            current = toks[1].lower()
+            continue
+        if word.startswith(".ends"):
+            current = None
+            continue
+        if word[0] != "x" or (within and current != within.lower()):
+            continue
+        names = [t for t in toks[1:] if "=" not in t]
+        if not names:
+            continue
+        if names[-1].lower() == SUBCKT.lower():
+            pads.append([n.lower() for n in names[:-1]])
+        elif names[-1].lower() == top.lower():
+            tops.append((toks[0], names[:-1]))
+    if not tops:
+        raise PadRefused("ua_pad_not_inserted",
+                         f"the padded deck has no instance of {top}, so "
+                         "no ua pin reaches it through a pad")
+    bad = []
+    for inst, nodes in tops:
+        for k, pin in zip(idx, ua_pins):
+            die = nodes[k].lower() if k < len(nodes) else ""
+            hits = [n for n in pads if len(n) == 2 and n[0] == die]
+            out = pin.lower() if within else None
+            ok = (len(hits) == 1 and hits[0][1] != die
+                  and (out is None or hits[0][1] == out))
+            if not ok:
+                bad.append(f"{inst} {pin}")
+    if bad:
+        raise PadRefused("ua_pad_not_inserted",
+                         "the padded deck reaches these ua pins without "
+                         f"exactly one {SUBCKT} between the core and the "
+                         f"outside node: {', '.join(bad)}")
 
 
 CORE_SUFFIX = "__core"
@@ -397,7 +456,7 @@ def wrap_subckt_pads(netlist_text: str, ua_pins: list[str],
             inside = False
     core = [f"{q}{DIE_SUFFIX}_{q}" if q.lower() in want else q
             for q in ports]
-    pads = [f"xuapad_{q} {q}{DIE_SUFFIX}_{q} {q} {SUBCKT}"
+    pads = [_pad_line(q, f"{q}{DIE_SUFFIX}_{q}", q)
             for q in ports if q.lower() in want]
     wrapper = [
         "",
@@ -411,7 +470,9 @@ def wrap_subckt_pads(netlist_text: str, ua_pins: list[str],
     ]
     inserted = [{"instance": name, "port": q, "node": q}
                 for q in ports if q.lower() in want]
-    return "\n".join(raw + wrapper) + "\n", name, inserted
+    text = "\n".join(raw + wrapper) + "\n"
+    check_pads(text, name + CORE_SUFFIX, ports, ua_pins, within=name)
+    return text, name, inserted
 
 
 def tau_s(r_source: float, c_extra: float = 0.0,
