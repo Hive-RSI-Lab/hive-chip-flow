@@ -30,6 +30,10 @@ requirements:
     text: uo_out equals dac_code at all times
     check: both
     property: REQ_ECHO
+  - id: REQ-UIO-EN
+    text: uio_en is 8'b11111000 at all times, so uio[2:0] stay inputs for mode and slow and uio[7:3] drive dac_code[7:3]
+    check: formal
+    property: REQ_UIO_EN
 ports:
   clk: {dir: input, width: 1}
   rst_n: {dir: input, width: 1}
@@ -39,6 +43,7 @@ ports:
   slow: {dir: input, width: 1}
   dac_code: {dir: output, width: 8}
   uo_out: {dir: output, width: 8}
+  uio_en: {dir: output, width: 8}
 clock:
   period_ns: 20
   domains: [clk]
@@ -56,3 +61,4 @@ tt_pins:
   slow: uio_in[2]
   dac_code: uio_out[7:0]
   uo_out: uo_out[7:0]
+  uio_en: uio_oe[7:0]

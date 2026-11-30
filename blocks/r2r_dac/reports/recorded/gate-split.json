@@ -3,7 +3,7 @@
  "gate": "split",
  "phase": "P1",
  "tool": "split",
- "input_digest": "json_canonical:b317b0c3e311adfb5ad2db6738f43e6e1c4a839c10c8d785d0ebda5c0505c87e",
+ "input_digest": "json_canonical:02469e30056c34cd354de06bbb7104b375d3d33b0c7a4c543cc917934852383d",
  "status": "pass",
  "criteria": {
   "fail_severities": [
@@ -30,13 +30,13 @@
   }
  },
  "inputs_at_start": {
-  "interface": "json_canonical:b317b0c3e311adfb5ad2db6738f43e6e1c4a839c10c8d785d0ebda5c0505c87e",
+  "interface": "json_canonical:02469e30056c34cd354de06bbb7104b375d3d33b0c7a4c543cc917934852383d",
   "digital_side_spec": "json_canonical:b4d4ce6522e1867dcc286eae58d46471389ad997bf8092c2c5a71298fb2e46f7",
   "analog_side_spec": "json_canonical:e77fc80a59dd66aa87d97c7911c9a67a90f1325ba0ef1f7a3e0fb2f220436611",
-  "digital_spec": "json_canonical:316aabe3e699eb67a766fb42296b9a90d765394b6deefb2d5178cc8865c08bbf",
+  "digital_spec": "json_canonical:735b21a65d8c17b04ed8d5ffdcdff6568e85a93e4897d269f32f745cff7a2090",
   "digital_cdc": null
  },
  "strength_at_start": 0,
- "recorded_ts": "2026-11-12T23:31:23",
- "attempts": 12
+ "recorded_ts": "2026-11-30T16:25:32",
+ "attempts": 14
 }

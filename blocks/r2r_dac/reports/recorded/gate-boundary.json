@@ -3,7 +3,7 @@
  "gate": "boundary",
  "phase": "P3",
  "tool": "boundary",
- "input_digest": "json_canonical:b317b0c3e311adfb5ad2db6738f43e6e1c4a839c10c8d785d0ebda5c0505c87e",
+ "input_digest": "json_canonical:02469e30056c34cd354de06bbb7104b375d3d33b0c7a4c543cc917934852383d",
  "status": "pass",
  "criteria": {
   "fail_severities": [
@@ -109,7 +109,7 @@
   }
  },
  "inputs_at_start": {
-  "interface": "json_canonical:b317b0c3e311adfb5ad2db6738f43e6e1c4a839c10c8d785d0ebda5c0505c87e",
+  "interface": "json_canonical:02469e30056c34cd354de06bbb7104b375d3d33b0c7a4c543cc917934852383d",
   "analog_netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
   "analog_sizing": "json_canonical:143a2b2839438ea425c0134de50627081e87e3d5ec338449012b3e9fc831a8df",
   "analog_spec": "json_canonical:bea97fb251ebda8c3059ca750c9247e051bdd64946a521b40eb21ee20fe77e64",
@@ -118,6 +118,6 @@
   "pdk_liberty": "dir_bytes:f09377f057ab484ec9e5a45b205c99a5de399e2bdca886531bf9eefa57783f32"
  },
  "strength_at_start": 1,
- "recorded_ts": "2026-11-12T23:34:13",
- "attempts": 2
+ "recorded_ts": "2026-11-30T16:28:20",
+ "attempts": 4
 }

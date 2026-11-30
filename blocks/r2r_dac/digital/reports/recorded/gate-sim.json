@@ -3,7 +3,7 @@
  "gate": "sim",
  "phase": "P4",
  "tool": "sim",
- "input_digest": "dir_text:5b5e3748612f45afdfaedc1d7e6daa228ca0e64c09072bc4ac8b8b6275a6d995",
+ "input_digest": "dir_text:860c50b565f75723f1b0e83db10b1d3a1344384904f2517c97529b5b50baee13",
  "status": "pass",
  "criteria": {
   "fail_severities": [
@@ -31,14 +31,44 @@
    "test_sine_table_all_entries",
    "test_slow_prescale"
   ],
-  "tests_passed": 8
+  "tests_passed": 8,
+  "seed": 1143272811,
+  "replay": "bin/eda python engine/scripts/check_sim.py --workspace <ws> --seed 1143272811",
+  "extra_seeds": [],
+  "seed_failures": {},
+  "x_monitor": {
+   "on": true,
+   "clock": "clk",
+   "reset": "rst_n",
+   "reset_active": "low",
+   "latency": 2,
+   "watched": [
+    "dac_code",
+    "uo_out",
+    "uio_en"
+   ],
+   "x_ok": {}
+  },
+  "output_record": {
+   "on": true,
+   "clock": "clk",
+   "outputs": [
+    "dac_code",
+    "uo_out",
+    "uio_en"
+   ],
+   "dir": "log/sim_record",
+   "compared": 0,
+   "diverged": 0,
+   "saved": 8
+  }
  },
  "inputs_at_start": {
-  "rtl": "dir_text:5b5e3748612f45afdfaedc1d7e6daa228ca0e64c09072bc4ac8b8b6275a6d995",
+  "rtl": "dir_text:860c50b565f75723f1b0e83db10b1d3a1344384904f2517c97529b5b50baee13",
   "tb": "dir_text:04af66bc6eb7fca3a2248c8ba77586ee3233d41be6fc978dfde7a7fb936be615",
-  "spec_yaml_sans_formal": "json_canonical_sans_formal:ed8f31d7b49d1395e51d6ee5b8f5bdd0ed70710413c640dc29961fe29e015119"
+  "spec_yaml_sans_formal": "json_canonical_sans_formal:9e9f14b5081707356099aa8748b81b20b2ff8b7da4f932d97d0083f497e6c127"
  },
  "strength_at_start": 0,
- "recorded_ts": "2026-11-05T19:26:27",
- "attempts": 12
+ "recorded_ts": "2026-11-30T15:39:22",
+ "attempts": 13
 }

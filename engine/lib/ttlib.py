@@ -419,6 +419,15 @@ def validate_tt_pins(spec: dict, tiles: str | None = None) -> list[str]:
             problems.append(f"port {name!r} claims {base}{sorted(overlap)} "
                             "already used by another port")
         claimed[base].update(range(lo, hi + 1))
+    both = sorted((claimed["uio_in"] & claimed["uio_out"])
+                  - claimed["uio_oe"])
+    if both:
+        # the wrapper ties these uio_oe bits high, so the pin never turns
+        # around and the input only reads back the design's own output
+        problems.append(
+            "uio_oe_constant_bidir: uio"
+            f"{both} is mapped to both uio_in and uio_out but no port "
+            f"drives uio_oe{both}; map an output-enable port to uio_oe")
     for b in sorted(claimed["uio_oe"] - claimed["uio_out"]):
         problems.append(f"uio_oe[{b}] is driven by a port but no port "
                         f"drives uio_out[{b}]: the pin would only ever "

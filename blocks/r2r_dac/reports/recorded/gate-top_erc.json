@@ -3,7 +3,7 @@
  "gate": "top_erc",
  "phase": "P3",
  "tool": "top_erc",
- "input_digest": "dir_text:ea26285dbdeb9e5fe4b61caf6d9390ca1e6674369adf11a48156fca862113880",
+ "input_digest": "dir_text:d06a160c5445858331b4bb32d96cadd531988e185c82faa8d11d68d00f217426",
  "status": "pass",
  "criteria": {
   "fail_severities": [
@@ -1309,7 +1309,7 @@
   "vdd": 3.3,
   "modes": {
    "operating": {
-    "devices": 16086,
+    "devices": 16020,
     "grounds": [
      "VGND"
     ],
@@ -1318,7 +1318,7 @@
     }
    },
    "held": {
-    "devices": 16086,
+    "devices": 16020,
     "grounds": [
      "/u_analog.dac_code[0]",
      "/u_analog.dac_code[1]",
@@ -1347,15 +1347,15 @@
   "report": "log/top_erc"
  },
  "inputs_at_start": {
-  "top_pnl": "dir_text:ea26285dbdeb9e5fe4b61caf6d9390ca1e6674369adf11a48156fca862113880",
-  "top_spec": "json_canonical:d863d5e4ac42eb90b849bfae8bc19ecdb8167ca2c310bd40cdb64c48a4355186",
-  "top_macros": "dir_text:feb98f553e4b8d3de7d0a65cb175323e865ba7e6cb3ac36dd261122fc947301b",
-  "interface": "json_canonical:b317b0c3e311adfb5ad2db6738f43e6e1c4a839c10c8d785d0ebda5c0505c87e",
+  "top_pnl": "dir_text:d06a160c5445858331b4bb32d96cadd531988e185c82faa8d11d68d00f217426",
+  "top_spec": "json_canonical:ff2d62a33d88a82f3f7624df32fffda80a96e3ae13a19e611ccafbc1dafb330b",
+  "top_macros": "dir_text:3ee4a68d8549928c72c652479993396e37ca7e544d731702917abe0ed0906ee1",
+  "interface": "json_canonical:02469e30056c34cd354de06bbb7104b375d3d33b0c7a4c543cc917934852383d",
   "analog_spec": "json_canonical:bea97fb251ebda8c3059ca750c9247e051bdd64946a521b40eb21ee20fe77e64",
   "erc_waivers": null,
   "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2"
  },
  "strength_at_start": 0,
- "recorded_ts": "2026-11-28T17:42:13",
- "attempts": 5
+ "recorded_ts": "2026-11-30T16:58:13",
+ "attempts": 7
 }

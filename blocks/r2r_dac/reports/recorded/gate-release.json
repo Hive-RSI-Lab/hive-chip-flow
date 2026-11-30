@@ -3,7 +3,7 @@
  "gate": "release",
  "phase": "P4",
  "tool": "release",
- "input_digest": "json_canonical:b317b0c3e311adfb5ad2db6738f43e6e1c4a839c10c8d785d0ebda5c0505c87e",
+ "input_digest": "json_canonical:02469e30056c34cd354de06bbb7104b375d3d33b0c7a4c543cc917934852383d",
  "status": "pass",
  "criteria": {
   "fail_severities": [
@@ -21,7 +21,7 @@
  "violations": [],
  "facts": {
   "attestation": "reports/checks.json",
-  "attestation_sha256": "a0874275447e3488418cf6e6615b11d18d41b6dca500935656fc204d318170ac",
+  "attestation_sha256": "ce7bfaafc3d99cfd600975afe886ee145e7085b3cfe0bbd91cfbe42db55bfd88",
   "disposition": "gates-green",
   "waived": [],
   "tt_submission": {
@@ -43,11 +43,11 @@
     "librelane_pdk": "f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7",
     "tt_support_tools": "0922544e6c7f6126047c3fba720b0437fa32a1b8",
     "gds": "top/harden/runs/run/final/gds/tt_um_r2r_dac_digital.gds",
-    "gds_sha256": "f6592138b7ea68a056cd06ddbce6c7418677b4c426f86e2b667902d4248cae43",
+    "gds_sha256": "b3c932e50ed18ef69d30a9841a4667bd00eca8a5bc26ceb3c1c7247955a0c4a4",
     "lef": "top/harden/runs/run/final/lef/tt_um_r2r_dac_digital.lef",
-    "lef_sha256": "3767a280979a3da86f3caf0b88be46415733dde6dbee705db5e503058f2797c8",
+    "lef_sha256": "017fa9ef7a6fab97d4023100aed0913da1a7f45cf725a1129a3e8b04f6600b4e",
     "gl": "top/harden/runs/run/final/pnl/tt_um_r2r_dac_digital.pnl.v",
-    "gl_sha256": "efa2308de5886521e8efae87e93a31ffa3777764393cdc558926ecf591f95da8",
+    "gl_sha256": "1f40f84e92b26cb6de24af02efb0f0958b9196ba5998bff0a90e1033c37ad313",
     "gl_is_shipped": false,
     "glsim_gl_sha256": null
    },
@@ -59,32 +59,35 @@
      "top_module": "tt_um_r2r_dac_digital",
      "pdk": "gf180mcuD",
      "gds_path": "gds/tt_um_r2r_dac_digital.gds",
-     "gds_sha256": "f6592138b7ea68a056cd06ddbce6c7418677b4c426f86e2b667902d4248cae43",
+     "gds_sha256": "b3c932e50ed18ef69d30a9841a4667bd00eca8a5bc26ceb3c1c7247955a0c4a4",
      "lef_path": "lef/tt_um_r2r_dac_digital.lef",
-     "lef_sha256": "3767a280979a3da86f3caf0b88be46415733dde6dbee705db5e503058f2797c8",
+     "lef_sha256": "017fa9ef7a6fab97d4023100aed0913da1a7f45cf725a1129a3e8b04f6600b4e",
      "verilog_path": "src/project.v",
-     "verilog_sha256": "0ca31f69c2a1a55d1d167208cf33a5223c2fcadfae8aba9e6f3d009d0e0f8041"
+     "verilog_sha256": "1abeaa9157fc7d93ec4d3aefd3d31667906dc8ad893953c68c4d2c5d116dbf7b"
     }
    ]
   },
   "manifest": "release/manifest.json",
-  "manifest_released": true
+  "manifest_released": true,
+  "private_scan": {
+   "tracked_files": 141
+  }
  },
  "inputs_at_start": {
-  "interface": "json_canonical:b317b0c3e311adfb5ad2db6738f43e6e1c4a839c10c8d785d0ebda5c0505c87e",
-  "digital_rtl": "dir_text:5b5e3748612f45afdfaedc1d7e6daa228ca0e64c09072bc4ac8b8b6275a6d995",
+  "interface": "json_canonical:02469e30056c34cd354de06bbb7104b375d3d33b0c7a4c543cc917934852383d",
+  "digital_rtl": "dir_text:860c50b565f75723f1b0e83db10b1d3a1344384904f2517c97529b5b50baee13",
   "analog_layout": "dir_text:0e70004ef7ec01fff4a595cd07d638e11de9e4cc13b19173de7d027b54f419c9",
-  "digital_spec": "json_canonical:316aabe3e699eb67a766fb42296b9a90d765394b6deefb2d5178cc8865c08bbf",
+  "digital_spec": "json_canonical:735b21a65d8c17b04ed8d5ffdcdff6568e85a93e4897d269f32f745cff7a2090",
   "analog_netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
   "analog_sizing": "json_canonical:143a2b2839438ea425c0134de50627081e87e3d5ec338449012b3e9fc831a8df",
   "digital_side_spec": "json_canonical:b4d4ce6522e1867dcc286eae58d46471389ad997bf8092c2c5a71298fb2e46f7",
   "analog_side_spec": "json_canonical:e77fc80a59dd66aa87d97c7911c9a67a90f1325ba0ef1f7a3e0fb2f220436611",
-  "top_lef": "dir_text:70db9e2df6cafc8565215bc2d2bc478ee695550de0975f32d561989c31ed3d02",
-  "top_sdf": "dir_text:daba5a2d3b3c38cb35758c05dde80c518e79cded34659e772d099ecc71df54fa",
-  "top_spef": "dir_text:467047c990590bdfe6250972cf92f52f384d5c8619a0f49b3a8fd725732b5048",
+  "top_lef": "dir_text:5578f9a46208e9c48443e93739938bc4cdb24f1b7e23330dab8f42d59c47bde4",
+  "top_sdf": "dir_text:453f757a7dcaac321bac8c2e339c08ca73d635251a387a7c1d61426142e4a7d0",
+  "top_spef": "dir_text:aa18c872fbe8a50970dd02ae8462999a87d68b52eb055ca2b5160ce294df10a7",
   "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2"
  },
  "strength_at_start": 0,
- "recorded_ts": "2026-11-28T17:49:43",
- "attempts": 38
+ "recorded_ts": "2026-11-30T17:04:18",
+ "attempts": 40
 }

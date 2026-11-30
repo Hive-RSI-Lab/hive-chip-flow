@@ -1,0 +1,7 @@
+{
+  "//": "The digital tile's override (digital/harden/config.override.json, which says why each key is there) plus a 20% post-route cap margin, the margin the placement repair already uses (DESIGN_REPAIR_MAX_CAP_PCT). With dac_code also on uio_out in the top (#511), the default 10% left place117/Z, which drives dac_code[2] to the macro, its uo_out buffer and its pad, at 0.204 pF against the 0.2 pF limit after detailed routing.",
+  "GRT_DESIGN_REPAIR_MAX_SLEW_PCT": 20,
+  "GRT_DESIGN_REPAIR_MAX_CAP_PCT": 20,
+  "PL_TIMING_DRIVEN": true,
+  "RUN_POST_GRT_RESIZER_TIMING": true
+}

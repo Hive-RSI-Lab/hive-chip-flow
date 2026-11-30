@@ -3,7 +3,7 @@
  "gate": "top_stress",
  "phase": "P3",
  "tool": "top_stress",
- "input_digest": "dir_text:ea26285dbdeb9e5fe4b61caf6d9390ca1e6674369adf11a48156fca862113880",
+ "input_digest": "dir_text:d06a160c5445858331b4bb32d96cadd531988e185c82faa8d11d68d00f217426",
  "status": "pass",
  "criteria": {
   "fail_severities": [
@@ -36,7 +36,7 @@
   "cells": [
    {
     "cell": "gf180mcu_fd_sc_mcu7t5v0__and2_1",
-    "instances": 10,
+    "instances": 11,
     "inputs": [
      "A1",
      "A2"
@@ -46,8 +46,8 @@
     ],
     "loads_pf": {
      "Z": {
-      "min": 0.0047990490000000005,
-      "max": 0.03702484,
+      "min": 0.004957327,
+      "max": 0.0498016,
       "ports": 0
      }
     },
@@ -57,7 +57,7 @@
      "device": "gf180mcu_fd_sc_mcu7t5v0__and2_1/X_i_2",
      "pair": "Vsb",
      "class": "junction",
-     "peak_v": 4.034501216431944,
+     "peak_v": 4.034425259286354,
      "limit_v": 5.5,
      "corner": "sf",
      "load": "min"
@@ -65,7 +65,7 @@
    },
    {
     "cell": "gf180mcu_fd_sc_mcu7t5v0__and2_2",
-    "instances": 2,
+    "instances": 1,
     "inputs": [
      "A1",
      "A2"
@@ -75,8 +75,8 @@
     ],
     "loads_pf": {
      "Z": {
-      "min": 0.0508308,
-      "max": 0.0631936,
+      "min": 0.0762194,
+      "max": 0.0820481,
       "ports": 0
      }
     },
@@ -86,14 +86,14 @@
      "device": "gf180mcu_fd_sc_mcu7t5v0__and2_2/X_i_2",
      "pair": "Vsb",
      "class": "junction",
-     "peak_v": 3.9937497445681056,
+     "peak_v": 3.9930406206500906,
      "limit_v": 5.5,
      "corner": "sf",
      "load": "min"
     }
    },
    {
-    "cell": "gf180mcu_fd_sc_mcu7t5v0__and3_1",
+    "cell": "gf180mcu_fd_sc_mcu7t5v0__and3_2",
     "instances": 1,
     "inputs": [
      "A1",
@@ -105,18 +105,18 @@
     ],
     "loads_pf": {
      "Z": {
-      "min": 0.0418304,
-      "max": 0.047194599999999996,
+      "min": 0.049999199999999994,
+      "max": 0.0566672,
       "ports": 0
      }
     },
-    "devices": 8,
+    "devices": 10,
     "not_scored": [],
     "worst": {
-     "device": "gf180mcu_fd_sc_mcu7t5v0__and3_1/X_i_3",
+     "device": "gf180mcu_fd_sc_mcu7t5v0__and3_2/X_i_3",
      "pair": "Vgd",
      "class": "gate",
-     "peak_v": 4.071869101175832,
+     "peak_v": 4.083934539207766,
      "limit_v": 5.5,
      "corner": "sf",
      "load": "min"
@@ -136,8 +136,8 @@
     ],
     "loads_pf": {
      "Z": {
-      "min": 0.0038731300000000002,
-      "max": 0.009822039999999999,
+      "min": 0.003241532,
+      "max": 0.01235122,
       "ports": 0
      }
     },
@@ -147,7 +147,7 @@
      "device": "gf180mcu_fd_sc_mcu7t5v0__and4_1/X_i_3",
      "pair": "Vgd",
      "class": "gate",
-     "peak_v": 4.089701012638751,
+     "peak_v": 4.089701014765979,
      "limit_v": 5.5,
      "corner": "fs",
      "load": "min"
@@ -155,7 +155,7 @@
    },
    {
     "cell": "gf180mcu_fd_sc_mcu7t5v0__aoi211_1",
-    "instances": 5,
+    "instances": 7,
     "inputs": [
      "A1",
      "A2",
@@ -167,8 +167,8 @@
     ],
     "loads_pf": {
      "ZN": {
-      "min": 0.002712336,
-      "max": 0.0101576,
+      "min": 0.004640655,
+      "max": 0.011872480000000001,
       "ports": 0
      }
     },
@@ -178,7 +178,7 @@
      "device": "gf180mcu_fd_sc_mcu7t5v0__aoi211_1/X_i_5",
      "pair": "Vds",
      "class": "junction",
-     "peak_v": 4.420147232275524,
+     "peak_v": 4.413770313416872,
      "limit_v": 5.5,
      "corner": "fs",
      "load": "min"
@@ -186,7 +186,7 @@
    },
    {
     "cell": "gf180mcu_fd_sc_mcu7t5v0__aoi211_2",
-    "instances": 4,
+    "instances": 2,
     "inputs": [
      "A1",
      "A2",
@@ -198,8 +198,8 @@
     ],
     "loads_pf": {
      "ZN": {
-      "min": 0.01081627,
-      "max": 0.01590072,
+      "min": 0.01327838,
+      "max": 0.0177286,
       "ports": 0
      }
     },
@@ -209,7 +209,7 @@
      "device": "gf180mcu_fd_sc_mcu7t5v0__aoi211_2/X_i_5_1",
      "pair": "Vds",
      "class": "junction",
-     "peak_v": 4.414390169380137,
+     "peak_v": 4.411907797914016,
      "limit_v": 5.5,
      "corner": "fs",
      "load": "min"
@@ -217,7 +217,7 @@
    },
    {
     "cell": "gf180mcu_fd_sc_mcu7t5v0__aoi21_1",
-    "instances": 52,
+    "instances": 50,
     "inputs": [
      "A1",
      "A2",
@@ -228,8 +228,8 @@
     ],
     "loads_pf": {
      "ZN": {
-      "min": 0.0026989279999999997,
-      "max": 0.021256,
+      "min": 0.002720159,
+      "max": 0.022975000000000002,
       "ports": 0
      }
     },
@@ -239,7 +239,7 @@
      "device": "gf180mcu_fd_sc_mcu7t5v0__aoi21_1/X_i_4",
      "pair": "Vds",
      "class": "junction",
-     "peak_v": 4.400775591023657,
+     "peak_v": 4.400696758935155,
      "limit_v": 5.5,
      "corner": "fs",
      "load": "min"
@@ -247,7 +247,7 @@
    },
    {
     "cell": "gf180mcu_fd_sc_mcu7t5v0__aoi21_2",
-    "instances": 2,
+    "instances": 3,
     "inputs": [
      "A1",
      "A2",
@@ -258,8 +258,8 @@
     ],
     "loads_pf": {
      "ZN": {
-      "min": 0.01944456,
-      "max": 0.0267388,
+      "min": 0.01994593,
+      "max": 0.02983396,
       "ports": 0
      }
     },
@@ -269,7 +269,37 @@
      "device": "gf180mcu_fd_sc_mcu7t5v0__aoi21_2/X_i_4_0",
      "pair": "Vds",
      "class": "junction",
-     "peak_v": 4.3869904522015695,
+     "peak_v": 4.386694928257252,
+     "limit_v": 5.5,
+     "corner": "fs",
+     "load": "min"
+    }
+   },
+   {
+    "cell": "gf180mcu_fd_sc_mcu7t5v0__aoi21_4",
+    "instances": 1,
+    "inputs": [
+     "A1",
+     "A2",
+     "B"
+    ],
+    "outputs": [
+     "ZN"
+    ],
+    "loads_pf": {
+     "ZN": {
+      "min": 0.05763999999999999,
+      "max": 0.06252699999999999,
+      "ports": 0
+     }
+    },
+    "devices": 24,
+    "not_scored": [],
+    "worst": {
+     "device": "gf180mcu_fd_sc_mcu7t5v0__aoi21_4/X_i_4_3",
+     "pair": "Vds",
+     "class": "junction",
+     "peak_v": 4.384395284716717,
      "limit_v": 5.5,
      "corner": "fs",
      "load": "min"
@@ -290,8 +320,8 @@
     ],
     "loads_pf": {
      "ZN": {
-      "min": 0.003252454,
-      "max": 0.0045744900000000005,
+      "min": 0.003146635,
+      "max": 0.00742957,
       "ports": 0
      }
     },
@@ -301,7 +331,7 @@
      "device": "gf180mcu_fd_sc_mcu7t5v0__aoi221_1/X_i_6",
      "pair": "Vds",
      "class": "junction",
-     "peak_v": 4.569799898461448,
+     "peak_v": 4.580158732386049,
      "limit_v": 5.5,
      "corner": "fs",
      "load": "max"
@@ -309,7 +339,7 @@
    },
    {
     "cell": "gf180mcu_fd_sc_mcu7t5v0__aoi221_2",
-    "instances": 1,
+    "instances": 2,
     "inputs": [
      "A1",
      "A2",
@@ -322,8 +352,8 @@
     ],
     "loads_pf": {
      "ZN": {
-      "min": 0.00886285,
-      "max": 0.01008646,
+      "min": 0.00990328,
+      "max": 0.01377809,
       "ports": 0
      }
     },
@@ -333,7 +363,7 @@
      "device": "gf180mcu_fd_sc_mcu7t5v0__aoi221_2/X_i_5_1",
      "pair": "Vds",
      "class": "junction",
-     "peak_v": 4.570683856997064,
+     "peak_v": 4.5759802853137,
      "limit_v": 5.5,
      "corner": "fs",
      "load": "max"
@@ -341,7 +371,7 @@
    },
    {
     "cell": "gf180mcu_fd_sc_mcu7t5v0__aoi221_4",
-    "instances": 3,
+    "instances": 2,
     "inputs": [
      "A1",
      "A2",
@@ -354,8 +384,8 @@
     ],
     "loads_pf": {
      "ZN": {
-      "min": 0.00960681,
-      "max": 0.0270913,
+      "min": 0.020602099999999998,
+      "max": 0.0276699,
       "ports": 0
      }
     },
@@ -365,7 +395,7 @@
      "device": "gf180mcu_fd_sc_mcu7t5v0__aoi221_4/X_i_5_3",
      "pair": "Vds",
      "class": "junction",
-     "peak_v": 4.572033628215434,
+     "peak_v": 4.57255046436282,
      "limit_v": 5.5,
      "corner": "fs",
      "load": "max"
@@ -373,7 +403,7 @@
    },
    {
     "cell": "gf180mcu_fd_sc_mcu7t5v0__aoi22_1",
-    "instances": 21,
+    "instances": 20,
     "inputs": [
      "A1",
      "A2",
@@ -385,8 +415,8 @@
     ],
     "loads_pf": {
      "ZN": {
-      "min": 0.005033661,
-      "max": 0.020117,
+      "min": 0.004987425,
+      "max": 0.0164893,
       "ports": 0
      }
     },
@@ -396,7 +426,38 @@
      "device": "gf180mcu_fd_sc_mcu7t5v0__aoi22_1/X_i_4",
      "pair": "Vds",
      "class": "junction",
-     "peak_v": 4.343775871579739,
+     "peak_v": 4.343817161564534,
+     "limit_v": 5.5,
+     "corner": "fs",
+     "load": "min"
+    }
+   },
+   {
+    "cell": "gf180mcu_fd_sc_mcu7t5v0__aoi22_2",
+    "instances": 1,
+    "inputs": [
+     "A1",
+     "A2",
+     "B1",
+     "B2"
+    ],
+    "outputs": [
+     "ZN"
+    ],
+    "loads_pf": {
+     "ZN": {
+      "min": 0.0178891,
+      "max": 0.0209512,
+      "ports": 0
+     }
+    },
+    "devices": 16,
+    "not_scored": [],
+    "worst": {
+     "device": "gf180mcu_fd_sc_mcu7t5v0__aoi22_2/X_i_5_1",
+     "pair": "Vds",
+     "class": "junction",
+     "peak_v": 4.340306971444876,
      "limit_v": 5.5,
      "corner": "fs",
      "load": "min"
@@ -404,7 +465,7 @@
    },
    {
     "cell": "gf180mcu_fd_sc_mcu7t5v0__buf_1",
-    "instances": 13,
+    "instances": 12,
     "inputs": [
      "I"
     ],
@@ -413,8 +474,8 @@
     ],
     "loads_pf": {
      "Z": {
-      "min": 0.011929649999999998,
-      "max": 0.0311721,
+      "min": 0.011844279999999999,
+      "max": 0.045994400000000005,
       "ports": 0
      }
     },
@@ -424,7 +485,7 @@
      "device": "gf180mcu_fd_sc_mcu7t5v0__buf_1/X_i_2",
      "pair": "Vds",
      "class": "junction",
-     "peak_v": 3.9373148168923997,
+     "peak_v": 3.9373273741089663,
      "limit_v": 5.5,
      "corner": "sf",
      "load": "min"
@@ -432,7 +493,7 @@
    },
    {
     "cell": "gf180mcu_fd_sc_mcu7t5v0__buf_2",
-    "instances": 1,
+    "instances": 11,
     "inputs": [
      "I"
     ],
@@ -441,9 +502,9 @@
     ],
     "loads_pf": {
      "Z": {
-      "min": 0.041699299999999995,
-      "max": 0.04597839999999999,
-      "ports": 0
+      "min": 0.000572653,
+      "max": 0.0634124,
+      "ports": 8
      }
     },
     "devices": 6,
@@ -452,15 +513,15 @@
      "device": "gf180mcu_fd_sc_mcu7t5v0__buf_2/X_i_2",
      "pair": "Vds",
      "class": "junction",
-     "peak_v": 3.974638290899217,
+     "peak_v": 3.9738828659578913,
      "limit_v": 5.5,
      "corner": "sf",
-     "load": "min"
+     "load": "max"
     }
    },
    {
     "cell": "gf180mcu_fd_sc_mcu7t5v0__buf_8",
-    "instances": 62,
+    "instances": 53,
     "inputs": [
      "I"
     ],
@@ -469,8 +530,8 @@
     ],
     "loads_pf": {
      "Z": {
-      "min": 0.00853488,
-      "max": 0.12354170000000002,
+      "min": 0.0159095,
+      "max": 0.1348262,
       "ports": 8
      }
     },
@@ -480,10 +541,10 @@
      "device": "gf180mcu_fd_sc_mcu7t5v0__buf_8/X_i_2_0",
      "pair": "Vds",
      "class": "junction",
-     "peak_v": 3.975250289959225,
+     "peak_v": 3.9759726553705153,
      "limit_v": 5.5,
      "corner": "sf",
-     "load": "max"
+     "load": "min"
     }
    },
    {
@@ -497,8 +558,8 @@
     ],
     "loads_pf": {
      "Z": {
-      "min": 0.018810603999999998,
-      "max": 0.022871319999999997,
+      "min": 0.0185846,
+      "max": 0.0217766,
       "ports": 0
      }
     },
@@ -508,7 +569,7 @@
      "device": "gf180mcu_fd_sc_mcu7t5v0__clkbuf_1/X_i_2",
      "pair": "Vds",
      "class": "junction",
-     "peak_v": 4.248034666301537,
+     "peak_v": 4.248055892955447,
      "limit_v": 5.5,
      "corner": "sf",
      "load": "min"
@@ -553,8 +614,8 @@
     ],
     "loads_pf": {
      "Z": {
-      "min": 0.031235299999999994,
-      "max": 0.11552809999999997,
+      "min": 0.03190584,
+      "max": 0.11801389999999998,
       "ports": 0
      }
     },
@@ -564,7 +625,7 @@
      "device": "gf180mcu_fd_sc_mcu7t5v0__clkbuf_8/X_i_2_0",
      "pair": "Vds",
      "class": "junction",
-     "peak_v": 3.9990352373573224,
+     "peak_v": 3.9989826529501453,
      "limit_v": 5.5,
      "corner": "sf",
      "load": "min"
@@ -572,7 +633,7 @@
    },
    {
     "cell": "gf180mcu_fd_sc_mcu7t5v0__clkinv_1",
-    "instances": 14,
+    "instances": 13,
     "inputs": [
      "I"
     ],
@@ -581,8 +642,8 @@
     ],
     "loads_pf": {
      "ZN": {
-      "min": 0.00629475,
-      "max": 0.0508141,
+      "min": 0.004862198000000001,
+      "max": 0.059025799999999996,
       "ports": 0
      }
     },
@@ -592,7 +653,7 @@
      "device": "gf180mcu_fd_sc_mcu7t5v0__clkinv_1/X_i_0",
      "pair": "Vds",
      "class": "junction",
-     "peak_v": 3.92114277919236,
+     "peak_v": 3.9852888968055002,
      "limit_v": 5.5,
      "corner": "sf",
      "load": "min"
@@ -600,7 +661,7 @@
    },
    {
     "cell": "gf180mcu_fd_sc_mcu7t5v0__dffq_1",
-    "instances": 47,
+    "instances": 43,
     "inputs": [
      "D",
      "CLK"
@@ -610,8 +671,8 @@
     ],
     "loads_pf": {
      "Q": {
-      "min": 0.0049694579999999995,
-      "max": 0.04963266000000001,
+      "min": 0.005033343,
+      "max": 0.03266394,
       "ports": 0
      }
     },
@@ -621,7 +682,7 @@
      "device": "gf180mcu_fd_sc_mcu7t5v0__dffq_1/X_tp6",
      "pair": "Vds",
      "class": "junction",
-     "peak_v": 4.622908757407422,
+     "peak_v": 4.622908756476425,
      "limit_v": 5.5,
      "corner": "fs",
      "load": "min"
@@ -629,7 +690,7 @@
    },
    {
     "cell": "gf180mcu_fd_sc_mcu7t5v0__dffq_2",
-    "instances": 3,
+    "instances": 7,
     "inputs": [
      "D",
      "CLK"
@@ -639,8 +700,8 @@
     ],
     "loads_pf": {
      "Q": {
-      "min": 0.0550095,
-      "max": 0.07210149999999999,
+      "min": 0.0196745,
+      "max": 0.0707719,
       "ports": 0
      }
     },
@@ -650,7 +711,7 @@
      "device": "gf180mcu_fd_sc_mcu7t5v0__dffq_2/X_tp6",
      "pair": "Vds",
      "class": "junction",
-     "peak_v": 4.622906720145468,
+     "peak_v": 4.622906749540694,
      "limit_v": 5.5,
      "corner": "fs",
      "load": "min"
@@ -669,8 +730,8 @@
     ],
     "loads_pf": {
      "Q": {
-      "min": 0.00382621,
-      "max": 0.0041316700000000005,
+      "min": 0.003622545,
+      "max": 0.00591766,
       "ports": 0
      }
     },
@@ -680,7 +741,7 @@
      "device": "gf180mcu_fd_sc_mcu7t5v0__dffrnq_1/X_tp7",
      "pair": "Vds",
      "class": "junction",
-     "peak_v": 4.445567683850708,
+     "peak_v": 4.445567979248633,
      "limit_v": 5.5,
      "corner": "fs",
      "load": "min"
@@ -698,7 +759,7 @@
    },
    {
     "cell": "gf180mcu_fd_sc_mcu7t5v0__fill_1",
-    "instances": 307,
+    "instances": 286,
     "inputs": [],
     "outputs": [],
     "loads_pf": {},
@@ -708,7 +769,7 @@
    },
    {
     "cell": "gf180mcu_fd_sc_mcu7t5v0__fill_2",
-    "instances": 191,
+    "instances": 182,
     "inputs": [],
     "outputs": [],
     "loads_pf": {},
@@ -718,7 +779,7 @@
    },
    {
     "cell": "gf180mcu_fd_sc_mcu7t5v0__fillcap_16",
-    "instances": 58,
+    "instances": 55,
     "inputs": [],
     "outputs": [],
     "loads_pf": {},
@@ -736,7 +797,7 @@
    },
    {
     "cell": "gf180mcu_fd_sc_mcu7t5v0__fillcap_32",
-    "instances": 164,
+    "instances": 142,
     "inputs": [],
     "outputs": [],
     "loads_pf": {},
@@ -754,7 +815,7 @@
    },
    {
     "cell": "gf180mcu_fd_sc_mcu7t5v0__fillcap_4",
-    "instances": 381,
+    "instances": 378,
     "inputs": [],
     "outputs": [],
     "loads_pf": {},
@@ -772,7 +833,7 @@
    },
    {
     "cell": "gf180mcu_fd_sc_mcu7t5v0__fillcap_64",
-    "instances": 170,
+    "instances": 189,
     "inputs": [],
     "outputs": [],
     "loads_pf": {},
@@ -790,7 +851,7 @@
    },
    {
     "cell": "gf180mcu_fd_sc_mcu7t5v0__fillcap_8",
-    "instances": 238,
+    "instances": 212,
     "inputs": [],
     "outputs": [],
     "loads_pf": {},
@@ -818,7 +879,7 @@
    },
    {
     "cell": "gf180mcu_fd_sc_mcu7t5v0__inv_2",
-    "instances": 3,
+    "instances": 4,
     "inputs": [
      "I"
     ],
@@ -827,8 +888,8 @@
     ],
     "loads_pf": {
      "ZN": {
-      "min": 0.03470867,
-      "max": 0.0749963,
+      "min": 0.05638830000000001,
+      "max": 0.0854747,
       "ports": 0
      }
     },
@@ -838,7 +899,7 @@
      "device": "gf180mcu_fd_sc_mcu7t5v0__inv_2/X_i_0_0",
      "pair": "Vds",
      "class": "junction",
-     "peak_v": 3.7476427161608585,
+     "peak_v": 3.7068159330909456,
      "limit_v": 5.5,
      "corner": "sf",
      "load": "min"
@@ -857,8 +918,8 @@
     ],
     "loads_pf": {
      "Z": {
-      "min": 0.0072085,
-      "max": 0.02824122,
+      "min": 0.005035383,
+      "max": 0.022203,
       "ports": 0
      }
     },
@@ -868,7 +929,7 @@
      "device": "gf180mcu_fd_sc_mcu7t5v0__mux2_2/X_MP8",
      "pair": "Vds",
      "class": "junction",
-     "peak_v": 4.571888649736487,
+     "peak_v": 4.571859668201578,
      "limit_v": 5.5,
      "corner": "fs",
      "load": "max"
@@ -890,8 +951,8 @@
     ],
     "loads_pf": {
      "Z": {
-      "min": 0.009737079,
-      "max": 0.009970948,
+      "min": 0.01021748,
+      "max": 0.01058656,
       "ports": 0
      }
     },
@@ -901,7 +962,7 @@
      "device": "gf180mcu_fd_sc_mcu7t5v0__mux4_1/X_MN9",
      "pair": "Vdb",
      "class": "junction",
-     "peak_v": 4.521501218330536,
+     "peak_v": 4.521497470289431,
      "limit_v": 5.5,
      "corner": "fs",
      "load": "min"
@@ -919,8 +980,8 @@
     ],
     "loads_pf": {
      "ZN": {
-      "min": 0.004087898,
-      "max": 0.042653300000000005,
+      "min": 0.003748841,
+      "max": 0.0361771,
       "ports": 0
      }
     },
@@ -930,7 +991,7 @@
      "device": "gf180mcu_fd_sc_mcu7t5v0__nand2_1/X_i_0",
      "pair": "Vds",
      "class": "junction",
-     "peak_v": 4.06263761585502,
+     "peak_v": 4.058044514132824,
      "limit_v": 5.5,
      "corner": "sf",
      "load": "max"
@@ -948,18 +1009,18 @@
     ],
     "loads_pf": {
      "ZN": {
-      "min": 0.0524801,
-      "max": 0.056559700000000004,
+      "min": 0.053824500000000004,
+      "max": 0.058609800000000004,
       "ports": 0
      }
     },
     "devices": 8,
     "not_scored": [],
     "worst": {
-     "device": "gf180mcu_fd_sc_mcu7t5v0__nand2_2/X_i_0_1",
+     "device": "gf180mcu_fd_sc_mcu7t5v0__nand2_2/X_i_0_0",
      "pair": "Vds",
      "class": "junction",
-     "peak_v": 4.050091854278442,
+     "peak_v": 4.05132533932965,
      "limit_v": 5.5,
      "corner": "sf",
      "load": "max"
@@ -967,7 +1028,7 @@
    },
    {
     "cell": "gf180mcu_fd_sc_mcu7t5v0__nand3_1",
-    "instances": 13,
+    "instances": 14,
     "inputs": [
      "A1",
      "A2",
@@ -978,50 +1039,20 @@
     ],
     "loads_pf": {
      "ZN": {
-      "min": 0.0032672480000000004,
-      "max": 0.01724467,
+      "min": 0.002759665,
+      "max": 0.0316927,
       "ports": 0
      }
     },
     "devices": 6,
     "not_scored": [],
     "worst": {
-     "device": "gf180mcu_fd_sc_mcu7t5v0__nand3_1/X_i_1",
-     "pair": "Vgs",
+     "device": "gf180mcu_fd_sc_mcu7t5v0__nand3_1/X_i_5",
+     "pair": "Vgd",
      "class": "gate",
-     "peak_v": 4.084033240171963,
+     "peak_v": 4.0916212777688425,
      "limit_v": 5.5,
-     "corner": "sf",
-     "load": "min"
-    }
-   },
-   {
-    "cell": "gf180mcu_fd_sc_mcu7t5v0__nand3_2",
-    "instances": 1,
-    "inputs": [
-     "A1",
-     "A2",
-     "A3"
-    ],
-    "outputs": [
-     "ZN"
-    ],
-    "loads_pf": {
-     "ZN": {
-      "min": 0.0376887,
-      "max": 0.042951800000000005,
-      "ports": 0
-     }
-    },
-    "devices": 12,
-    "not_scored": [],
-    "worst": {
-     "device": "gf180mcu_fd_sc_mcu7t5v0__nand3_2/X_i_1_0",
-     "pair": "Vgs",
-     "class": "gate",
-     "peak_v": 4.0840332347277855,
-     "limit_v": 5.5,
-     "corner": "sf",
+     "corner": "fs",
      "load": "min"
     }
    },
@@ -1039,8 +1070,8 @@
     ],
     "loads_pf": {
      "ZN": {
-      "min": 0.004543345,
-      "max": 0.0082282,
+      "min": 0.004974724,
+      "max": 0.00622211,
       "ports": 0
      }
     },
@@ -1050,7 +1081,7 @@
      "device": "gf180mcu_fd_sc_mcu7t5v0__nand4_1/X_i_1",
      "pair": "Vgs",
      "class": "gate",
-     "peak_v": 4.1022098683908865,
+     "peak_v": 4.102209768704414,
      "limit_v": 5.5,
      "corner": "fs",
      "load": "min"
@@ -1068,8 +1099,8 @@
     ],
     "loads_pf": {
      "ZN": {
-      "min": 0.0026795010000000004,
-      "max": 0.0252168,
+      "min": 0.0028181620000000004,
+      "max": 0.0250709,
       "ports": 0
      }
     },
@@ -1079,7 +1110,7 @@
      "device": "gf180mcu_fd_sc_mcu7t5v0__nor2_1/X_i_2",
      "pair": "Vds",
      "class": "junction",
-     "peak_v": 4.518546825878038,
+     "peak_v": 4.518334429640823,
      "limit_v": 5.5,
      "corner": "fs",
      "load": "max"
@@ -1097,8 +1128,8 @@
     ],
     "loads_pf": {
      "ZN": {
-      "min": 0.022246799999999997,
-      "max": 0.034549,
+      "min": 0.022917299999999998,
+      "max": 0.038051499999999995,
       "ports": 0
      }
     },
@@ -1108,7 +1139,7 @@
      "device": "gf180mcu_fd_sc_mcu7t5v0__nor2_2/X_i_2_1",
      "pair": "Vds",
      "class": "junction",
-     "peak_v": 4.503477665406609,
+     "peak_v": 4.507546267163431,
      "limit_v": 5.5,
      "corner": "fs",
      "load": "max"
@@ -1127,8 +1158,8 @@
     ],
     "loads_pf": {
      "ZN": {
-      "min": 0.00503462,
-      "max": 0.01065854,
+      "min": 0.005261256000000001,
+      "max": 0.01183698,
       "ports": 0
      }
     },
@@ -1138,7 +1169,7 @@
      "device": "gf180mcu_fd_sc_mcu7t5v0__nor3_1/X_i_3",
      "pair": "Vds",
      "class": "junction",
-     "peak_v": 4.538568702781452,
+     "peak_v": 4.543256467746852,
      "limit_v": 5.5,
      "corner": "fs",
      "load": "max"
@@ -1157,8 +1188,8 @@
     ],
     "loads_pf": {
      "ZN": {
-      "min": 0.003979306,
-      "max": 0.024164690000000003,
+      "min": 0.0057355,
+      "max": 0.010832290000000001,
       "ports": 0
      }
     },
@@ -1168,10 +1199,10 @@
      "device": "gf180mcu_fd_sc_mcu7t5v0__nor3_2/X_i_3_0",
      "pair": "Vds",
      "class": "junction",
-     "peak_v": 4.544163120489905,
+     "peak_v": 4.531658244507251,
      "limit_v": 5.5,
      "corner": "fs",
-     "load": "max"
+     "load": "min"
     }
    },
    {
@@ -1188,8 +1219,8 @@
     ],
     "loads_pf": {
      "ZN": {
-      "min": 0.01120694,
-      "max": 0.01231541,
+      "min": 0.01036127,
+      "max": 0.01103922,
       "ports": 0
      }
     },
@@ -1199,7 +1230,7 @@
      "device": "gf180mcu_fd_sc_mcu7t5v0__nor4_2/X_i_4_1",
      "pair": "Vds",
      "class": "junction",
-     "peak_v": 4.531127343110207,
+     "peak_v": 4.526860127513696,
      "limit_v": 5.5,
      "corner": "fs",
      "load": "max"
@@ -1219,18 +1250,18 @@
     ],
     "loads_pf": {
      "ZN": {
-      "min": 0.015937516,
-      "max": 0.01614369,
+      "min": 0.01902377,
+      "max": 0.02021423,
       "ports": 0
      }
     },
     "devices": 32,
     "not_scored": [],
     "worst": {
-     "device": "gf180mcu_fd_sc_mcu7t5v0__nor4_4/X_i_4_2",
+     "device": "gf180mcu_fd_sc_mcu7t5v0__nor4_4/X_i_4_3",
      "pair": "Vds",
      "class": "junction",
-     "peak_v": 4.523740008589316,
+     "peak_v": 4.524969101774209,
      "limit_v": 5.5,
      "corner": "fs",
      "load": "max"
@@ -1238,7 +1269,7 @@
    },
    {
     "cell": "gf180mcu_fd_sc_mcu7t5v0__oai211_1",
-    "instances": 9,
+    "instances": 11,
     "inputs": [
      "A1",
      "A2",
@@ -1250,8 +1281,8 @@
     ],
     "loads_pf": {
      "ZN": {
-      "min": 0.004337522,
-      "max": 0.022345399999999998,
+      "min": 0.004284482,
+      "max": 0.0233481,
       "ports": 0
      }
     },
@@ -1261,7 +1292,7 @@
      "device": "gf180mcu_fd_sc_mcu7t5v0__oai211_1/X_i_4",
      "pair": "Vds",
      "class": "junction",
-     "peak_v": 4.443231976658008,
+     "peak_v": 4.447369658035654,
      "limit_v": 5.5,
      "corner": "fs",
      "load": "max"
@@ -1269,7 +1300,7 @@
    },
    {
     "cell": "gf180mcu_fd_sc_mcu7t5v0__oai211_2",
-    "instances": 3,
+    "instances": 1,
     "inputs": [
      "A1",
      "A2",
@@ -1281,8 +1312,8 @@
     ],
     "loads_pf": {
      "ZN": {
-      "min": 0.022838,
-      "max": 0.0344272,
+      "min": 0.0269043,
+      "max": 0.031307,
       "ports": 0
      }
     },
@@ -1292,7 +1323,7 @@
      "device": "gf180mcu_fd_sc_mcu7t5v0__oai211_2/X_i_4_1",
      "pair": "Vds",
      "class": "junction",
-     "peak_v": 4.416568317843157,
+     "peak_v": 4.406002985237937,
      "limit_v": 5.5,
      "corner": "fs",
      "load": "max"
@@ -1311,8 +1342,8 @@
     ],
     "loads_pf": {
      "ZN": {
-      "min": 0.003654409,
-      "max": 0.0227015,
+      "min": 0.004324818,
+      "max": 0.01796542,
       "ports": 0
      }
     },
@@ -1322,7 +1353,7 @@
      "device": "gf180mcu_fd_sc_mcu7t5v0__oai21_1/X_i_3",
      "pair": "Vds",
      "class": "junction",
-     "peak_v": 4.451148092975192,
+     "peak_v": 4.428980896103176,
      "limit_v": 5.5,
      "corner": "fs",
      "load": "max"
@@ -1341,8 +1372,8 @@
     ],
     "loads_pf": {
      "ZN": {
-      "min": 0.021458730000000002,
-      "max": 0.0335925,
+      "min": 0.019752642,
+      "max": 0.035453,
       "ports": 0
      }
     },
@@ -1352,7 +1383,7 @@
      "device": "gf180mcu_fd_sc_mcu7t5v0__oai21_2/X_i_3_1",
      "pair": "Vds",
      "class": "junction",
-     "peak_v": 4.421781577031736,
+     "peak_v": 4.427318724690963,
      "limit_v": 5.5,
      "corner": "fs",
      "load": "max"
@@ -1373,8 +1404,8 @@
     ],
     "loads_pf": {
      "ZN": {
-      "min": 0.00989944,
-      "max": 0.01369501,
+      "min": 0.01171316,
+      "max": 0.0199519,
       "ports": 0
      }
     },
@@ -1384,14 +1415,14 @@
      "device": "gf180mcu_fd_sc_mcu7t5v0__oai221_2/X_i_8_0",
      "pair": "Vds",
      "class": "junction",
-     "peak_v": 4.549777185127641,
+     "peak_v": 4.541301446526704,
      "limit_v": 5.5,
      "corner": "fs",
-     "load": "min"
+     "load": "max"
     }
    },
    {
-    "cell": "gf180mcu_fd_sc_mcu7t5v0__oai22_2",
+    "cell": "gf180mcu_fd_sc_mcu7t5v0__oai22_4",
     "instances": 1,
     "inputs": [
      "A1",
@@ -1404,26 +1435,26 @@
     ],
     "loads_pf": {
      "ZN": {
-      "min": 0.003381691,
-      "max": 0.0035357899999999996,
+      "min": 0.0260784,
+      "max": 0.029181700000000005,
       "ports": 0
      }
     },
-    "devices": 16,
+    "devices": 32,
     "not_scored": [],
     "worst": {
-     "device": "gf180mcu_fd_sc_mcu7t5v0__oai22_2/X_i_6_0",
+     "device": "gf180mcu_fd_sc_mcu7t5v0__oai22_4/X_i_6_3",
      "pair": "Vds",
      "class": "junction",
-     "peak_v": 4.651290626665866,
+     "peak_v": 4.507185582354502,
      "limit_v": 5.5,
      "corner": "fs",
-     "load": "min"
+     "load": "max"
     }
    },
    {
-    "cell": "gf180mcu_fd_sc_mcu7t5v0__oai31_2",
-    "instances": 5,
+    "cell": "gf180mcu_fd_sc_mcu7t5v0__oai31_1",
+    "instances": 1,
     "inputs": [
      "A1",
      "A2",
@@ -1435,8 +1466,39 @@
     ],
     "loads_pf": {
      "ZN": {
-      "min": 0.00625837,
-      "max": 0.015984619,
+      "min": 0.006607719999999999,
+      "max": 0.0072108499999999996,
+      "ports": 0
+     }
+    },
+    "devices": 8,
+    "not_scored": [],
+    "worst": {
+     "device": "gf180mcu_fd_sc_mcu7t5v0__oai31_1/X_i_4",
+     "pair": "Vds",
+     "class": "junction",
+     "peak_v": 4.766856688881267,
+     "limit_v": 5.5,
+     "corner": "fs",
+     "load": "max"
+    }
+   },
+   {
+    "cell": "gf180mcu_fd_sc_mcu7t5v0__oai31_2",
+    "instances": 4,
+    "inputs": [
+     "A1",
+     "A2",
+     "A3",
+     "B"
+    ],
+    "outputs": [
+     "ZN"
+    ],
+    "loads_pf": {
+     "ZN": {
+      "min": 0.009366581,
+      "max": 0.014405230000000002,
       "ports": 0
      }
     },
@@ -1446,7 +1508,7 @@
      "device": "gf180mcu_fd_sc_mcu7t5v0__oai31_2/X_i_4_0",
      "pair": "Vds",
      "class": "junction",
-     "peak_v": 4.776475428680953,
+     "peak_v": 4.765959399385239,
      "limit_v": 5.5,
      "corner": "fs",
      "load": "max"
@@ -1464,8 +1526,8 @@
     ],
     "loads_pf": {
      "Z": {
-      "min": 0.0036582800000000003,
-      "max": 0.02274048,
+      "min": 0.0028959780000000004,
+      "max": 0.02755003,
       "ports": 0
      }
     },
@@ -1475,7 +1537,7 @@
      "device": "gf180mcu_fd_sc_mcu7t5v0__or2_1/X_i_4",
      "pair": "Vds",
      "class": "junction",
-     "peak_v": 4.50577870637106,
+     "peak_v": 4.5059831687213485,
      "limit_v": 5.5,
      "corner": "fs",
      "load": "min"
@@ -1494,8 +1556,8 @@
     ],
     "loads_pf": {
      "Z": {
-      "min": 0.01238604,
-      "max": 0.01333854,
+      "min": 0.01232273,
+      "max": 0.013418049999999999,
       "ports": 0
      }
     },
@@ -1505,7 +1567,7 @@
      "device": "gf180mcu_fd_sc_mcu7t5v0__or3_1/X_i_5",
      "pair": "Vds",
      "class": "junction",
-     "peak_v": 4.540242441304671,
+     "peak_v": 4.540244933327546,
      "limit_v": 5.5,
      "corner": "fs",
      "load": "min"
@@ -1525,8 +1587,8 @@
     ],
     "loads_pf": {
      "Z": {
-      "min": 0.009465083000000001,
-      "max": 0.01013376,
+      "min": 0.005776760000000001,
+      "max": 0.010173016,
       "ports": 0
      }
     },
@@ -1536,7 +1598,7 @@
      "device": "gf180mcu_fd_sc_mcu7t5v0__or4_1/X_i_6",
      "pair": "Vds",
      "class": "junction",
-     "peak_v": 4.540664199249021,
+     "peak_v": 4.541028062394042,
      "limit_v": 5.5,
      "corner": "fs",
      "load": "min"
@@ -1544,16 +1606,16 @@
    },
    {
     "cell": "gf180mcu_fd_sc_mcu7t5v0__tieh",
-    "instances": 1,
+    "instances": 6,
     "inputs": [],
     "outputs": [
      "Z"
     ],
     "loads_pf": {
      "Z": {
-      "min": 0.003482486,
-      "max": 0.003558967,
-      "ports": 0
+      "min": 0.000299838,
+      "max": 0.003783105,
+      "ports": 5
      }
     },
     "devices": 2,
@@ -1562,24 +1624,24 @@
      "device": "gf180mcu_fd_sc_mcu7t5v0__tieh/X_p_tran_2",
      "pair": "Vgs",
      "class": "gate",
-     "peak_v": 3.6300000000000203,
+     "peak_v": 3.630000000000017,
      "limit_v": 5.5,
-     "corner": "ff",
-     "load": "min"
+     "corner": "fs",
+     "load": "max"
     }
    },
    {
     "cell": "gf180mcu_fd_sc_mcu7t5v0__tiel",
-    "instances": 16,
+    "instances": 3,
     "inputs": [],
     "outputs": [
      "ZN"
     ],
     "loads_pf": {
      "ZN": {
-      "min": 0.000419546,
-      "max": 0.000975849,
-      "ports": 16
+      "min": 0.000564964,
+      "max": 0.000639415,
+      "ports": 3
      }
     },
     "devices": 2,
@@ -1588,7 +1650,7 @@
      "device": "gf180mcu_fd_sc_mcu7t5v0__tiel/X_n_tran_1",
      "pair": "Vgs",
      "class": "gate",
-     "peak_v": 3.6300000000000257,
+     "peak_v": 3.630000000000026,
      "limit_v": 5.5,
      "corner": "fs",
      "load": "min"
@@ -1606,8 +1668,8 @@
     ],
     "loads_pf": {
      "ZN": {
-      "min": 0.02552997,
-      "max": 0.026472429999999998,
+      "min": 0.028614,
+      "max": 0.032157099999999994,
       "ports": 0
      }
     },
@@ -1617,7 +1679,7 @@
      "device": "gf180mcu_fd_sc_mcu7t5v0__xnor2_2/X_i_10",
      "pair": "Vds",
      "class": "junction",
-     "peak_v": 4.537120501932024,
+     "peak_v": 4.537105717184394,
      "limit_v": 5.5,
      "corner": "fs",
      "load": "min"
@@ -1625,7 +1687,7 @@
    },
    {
     "cell": "gf180mcu_fd_sc_mcu7t5v0__xor2_1",
-    "instances": 3,
+    "instances": 4,
     "inputs": [
      "A1",
      "A2"
@@ -1635,8 +1697,8 @@
     ],
     "loads_pf": {
      "Z": {
-      "min": 0.004624191,
-      "max": 0.018554677,
+      "min": 0.004323441,
+      "max": 0.018827655,
       "ports": 0
      }
     },
@@ -1646,36 +1708,7 @@
      "device": "gf180mcu_fd_sc_mcu7t5v0__xor2_1/X_i_8",
      "pair": "Vds",
      "class": "junction",
-     "peak_v": 4.536963079554351,
-     "limit_v": 5.5,
-     "corner": "fs",
-     "load": "min"
-    }
-   },
-   {
-    "cell": "gf180mcu_fd_sc_mcu7t5v0__xor2_2",
-    "instances": 1,
-    "inputs": [
-     "A1",
-     "A2"
-    ],
-    "outputs": [
-     "Z"
-    ],
-    "loads_pf": {
-     "Z": {
-      "min": 0.030802000000000003,
-      "max": 0.0338947,
-      "ports": 0
-     }
-    },
-    "devices": 14,
-    "not_scored": [],
-    "worst": {
-     "device": "gf180mcu_fd_sc_mcu7t5v0__xor2_2/X_i_5",
-     "pair": "Vds",
-     "class": "junction",
-     "peak_v": 4.443176008737423,
+     "peak_v": 4.537587273892905,
      "limit_v": 5.5,
      "corner": "fs",
      "load": "min"
@@ -1708,8 +1741,8 @@
      "junction_citation": "GF180MCU design rule manual 14.1.2 (drain voltage within 10% over the 5 V maximum operating voltage) and 14.1.4.1 (hot carriers, supply within 10% over Vdd). Breakdown: the minimum BVDSS of the PDK electrical specification 3.0, 5 V devices (NE2 W/L 10/0.6, PE2 W/L 10/0.5), 8.5 V for both."
     }
    },
-   "runs": 336,
-   "devices": 681,
+   "runs": 342,
+   "devices": 721,
    "other_models_not_scored": {},
    "devices_failing": [],
    "allowance_only": [],
@@ -1721,14 +1754,14 @@
   "narrowed_to": null
  },
  "inputs_at_start": {
-  "top_pnl": "dir_text:ea26285dbdeb9e5fe4b61caf6d9390ca1e6674369adf11a48156fca862113880",
-  "top_spef": "dir_text:467047c990590bdfe6250972cf92f52f384d5c8619a0f49b3a8fd725732b5048",
-  "top_spec": "json_canonical:d863d5e4ac42eb90b849bfae8bc19ecdb8167ca2c310bd40cdb64c48a4355186",
-  "top_macros": "dir_text:feb98f553e4b8d3de7d0a65cb175323e865ba7e6cb3ac36dd261122fc947301b",
+  "top_pnl": "dir_text:d06a160c5445858331b4bb32d96cadd531988e185c82faa8d11d68d00f217426",
+  "top_spef": "dir_text:aa18c872fbe8a50970dd02ae8462999a87d68b52eb055ca2b5160ce294df10a7",
+  "top_spec": "json_canonical:ff2d62a33d88a82f3f7624df32fffda80a96e3ae13a19e611ccafbc1dafb330b",
+  "top_macros": "dir_text:3ee4a68d8549928c72c652479993396e37ca7e544d731702917abe0ed0906ee1",
   "analog_spec": "json_canonical:bea97fb251ebda8c3059ca750c9247e051bdd64946a521b40eb21ee20fe77e64",
   "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2"
  },
  "strength_at_start": 0,
- "recorded_ts": "2026-11-28T17:48:33",
- "attempts": 5
+ "recorded_ts": "2026-11-30T17:03:40",
+ "attempts": 7
 }

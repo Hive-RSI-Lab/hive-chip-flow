@@ -3,7 +3,7 @@
  "gate": "formal",
  "phase": "P4",
  "tool": "formal",
- "input_digest": "dir_text:5b5e3748612f45afdfaedc1d7e6daa228ca0e64c09072bc4ac8b8b6275a6d995",
+ "input_digest": "dir_text:860c50b565f75723f1b0e83db10b1d3a1344384904f2517c97529b5b50baee13",
  "status": "pass",
  "criteria": {
   "fail_severities": [
@@ -31,18 +31,27 @@
   "proven": [
    "REQ-ECHO",
    "REQ-HOLD",
-   "REQ-RESET"
+   "REQ-RESET",
+   "REQ-UIO-EN"
   ],
   "proven_by": {
    "REQ-ECHO": "k-induction",
    "REQ-HOLD": "k-induction",
-   "REQ-RESET": "k-induction"
+   "REQ-RESET": "k-induction",
+   "REQ-UIO-EN": "k-induction"
   },
   "bounded": [],
   "failed": [],
   "vacuous": [],
+  "undecided": [],
   "smt_status": "PASS",
   "pdr_status": "PASS",
+  "pdr_by_property": {
+   "REQ_ECHO": "PASS",
+   "REQ_HOLD": "PASS",
+   "REQ_RESET": "PASS",
+   "REQ_UIO_EN": "PASS"
+  },
   "cover_points": [
    "COVER_FULL",
    "COVER_HOLD"
@@ -51,11 +60,11 @@
   "async_reset_cuts_note": null
  },
  "inputs_at_start": {
-  "rtl": "dir_text:5b5e3748612f45afdfaedc1d7e6daa228ca0e64c09072bc4ac8b8b6275a6d995",
-  "formal": "dir_text:08afbef661d005669823e3e3ad631918a42bfd611bd5042ac8b6ed3fe5e6ce46",
-  "spec_yaml": "json_canonical:316aabe3e699eb67a766fb42296b9a90d765394b6deefb2d5178cc8865c08bbf"
+  "rtl": "dir_text:860c50b565f75723f1b0e83db10b1d3a1344384904f2517c97529b5b50baee13",
+  "formal": "dir_text:029dc7928679f38b3e0488d67d91eee0b3c4120b1c8a92d9c296a048a3fcc535",
+  "spec_yaml": "json_canonical:735b21a65d8c17b04ed8d5ffdcdff6568e85a93e4897d269f32f745cff7a2090"
  },
  "strength_at_start": 0,
- "recorded_ts": "2026-11-05T19:28:05",
- "attempts": 9
+ "recorded_ts": "2026-11-30T15:39:16",
+ "attempts": 11
 }
