@@ -135,7 +135,11 @@ CHECK_KINDS = {"sim", "formal", "both", "measure"}
 #     pex_corners: "all" | [name, ...]   optional; the corners of the
 #                        spec's sweep pex_sim runs its bench at. Absent:
 #                        typical, slow/hot and sim_pvt's worst per measure
-#                        (check_pex_sim.py's docstring)
+#                        (check_pex_sim.py's docstring). A list that
+#                        leaves out the slow/hot corner or sim_pvt's
+#                        worst one is refused unless...
+#     pex_corners_reason: str   ...says why those need no post-layout
+#                        run; recorded in pex_sim's report (#545)
 #     pex_rc_knobs: "all" | [name, ...]   optional; scaled R and C runs of the
 #                        pex bench, from engine/reference/pex_rc_knobs.yaml. An
 #                        approximation, each knob one more ngspice run. Absent:
@@ -407,6 +411,16 @@ def lint_spec_ade(spec: dict, rel_path: str = "spec/spec.yaml") -> list[dict]:
                 isinstance(n, str) for n in field)):
             bad("bad_pex_corners", "spec.yaml 'pex_corners' must be \"all\" "
                                    "or a non-empty list of corner names")
+
+    if "pex_corners_reason" in spec:
+        why = spec["pex_corners_reason"]
+        if not (isinstance(why, str) and why.strip()):
+            bad("bad_pex_corners_reason", "spec.yaml 'pex_corners_reason' "
+                "must be a non-empty string")
+        elif not isinstance(spec.get("pex_corners"), list):
+            bad("bad_pex_corners_reason", "spec.yaml 'pex_corners_reason' "
+                "explains corners a pex_corners list leaves out; with no "
+                "such list it explains nothing: remove it")
 
     if "pex_fill" in spec:
         import filllib

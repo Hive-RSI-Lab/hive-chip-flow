@@ -128,12 +128,12 @@ this run just produced), so it runs unchanged on any host, and per corner
 (the passive .lib sections, res_<p> and mimcap_<p>), `{temp_c}` and `{vdd}`.
 A bench that hard-codes any of these while the corner set moves it would run
 every corner as typical and pass them unseen, so it is a
-`pex_bench_not_corner_aware` finding and nothing is run. `pex_corners:
-[<typical>]` is the one way to keep a typical-only bench. The bench instantiates
-the extracted cell positionally in the pin order of M8's netlist, and magic
-numbers ports in an order of its own, so the extracted `.subckt` line is
-rewritten into the reference's pin order first; a pin set that differs is
-a refusal.
+`pex_bench_not_corner_aware` finding and nothing is run. A typical-only
+bench needs `pex_corners: [<typical>]` and a `pex_corners_reason`. The
+bench instantiates the extracted cell positionally in the pin order of
+M8's netlist, and magic numbers ports in an order of its own, so the
+extracted `.subckt` line is rewritten into the reference's pin order
+first; a pin set that differs is a refusal.
 
 Ground is checked before the bench runs. A reference subckt that reaches
 ngspice's global ground (a node `0`, or its alias `gnd`) without a port for
@@ -898,6 +898,13 @@ def worst_corners(sweep: list[dict], bounds: list[dict],
     """For each bound, the sweep corner where sim_pvt's value of that measure
     (`results`, its report's) has the least margin to this bound. A measure
     sim_pvt did not print contributes nothing. Pure."""
+    return [c for _m, c in worst_by_measure(sweep, bounds, results)]
+
+
+def worst_by_measure(sweep: list[dict], bounds: list[dict],
+                     results: list[dict]) -> list[tuple[str, str]]:
+    """worst_corners' (measure, corner) pairs, one per bound sim_pvt
+    measured. Pure."""
     worst = []
     for b in bounds:
         key = b["measure"].lower()
@@ -914,7 +921,7 @@ def worst_corners(sweep: list[dict], bounds: list[dict],
                         if best is None or m < best[0]:
                             best = (m, c["name"])
         if best is not None:
-            worst.append(best[1])
+            worst.append((b["measure"], best[1]))
     return worst
 
 
@@ -979,6 +986,26 @@ def select_corners(field, sweep: list[dict], bounds: list[dict],
             unswept.append(b)
     names = {c["name"] for c in picked}
     return [c for c in sweep if c["name"] in names], source, unswept
+
+
+def dropped_corners(field, sweep: list[dict], bounds: list[dict],
+                    results: list[dict] | None,
+                    picked: list[dict]) -> list[dict]:
+    """The corners the default set would run that a declared `pex_corners`
+    list leaves out (#545), each {corner, for: [why]}: the sweep's slow/hot
+    corner always, and, with a fresh sim_pvt record (`results`), each
+    bounded measure's worst corner. [] unless `field` is a list. Pure."""
+    if not isinstance(field, list):
+        return []
+    have = {c["name"] for c in picked}
+    want: dict[str, list[str]] = {}
+    slow = slow_corner(sweep)
+    if slow:
+        want.setdefault(slow["name"], []).append("slow/hot corner")
+    for measure, name in worst_by_measure(sweep, bounds, results or []):
+        want.setdefault(name, []).append(f"worst for {measure}")
+    return [{"corner": n, "for": why} for n, why in want.items()
+            if n not in have]
 
 
 def pex_corners_problem(field, sweep: list[dict]) -> str | None:
@@ -1384,15 +1411,20 @@ def _run(argv, partial: dict):
         # bare workspace has no sweep to read, so typical is all there is
         sweep, field, nominal_vdd = [dict(BASE, name="tt")], None, None
         corner_list, source, unswept = sweep, "no spec.yaml: typical only", []
+        dropped, reason = [], None
         knob_runs, variant_runs, fill_modes = [], [], []
         ua_pins, board = [], {}
     else:
         sweep, _scoped = sim_run.spec_sweep(ws)
         field, nominal_vdd = spec.get("pex_corners"), (spec.get("supply")
                                                        or {}).get("vdd")
+        pvt = (fresh_sim_pvt_results(ws)
+               if field is None or isinstance(field, list) else None)
         corner_list, source, unswept = select_corners(
-            field, sweep, bound_rows,
-            None if field is not None else fresh_sim_pvt_results(ws))
+            field, sweep, bound_rows, None if field is not None else pvt)
+        dropped = dropped_corners(field, sweep, bound_rows, pvt,
+                                  corner_list)
+        reason = spec.get("pex_corners_reason")
         knob_runs = rc_knob_runs(spec.get("pex_rc_knobs"), sweep)
         variant_runs = rc_variant_runs(spec.get("pex_rc_corners"), sweep)
         try:
@@ -1491,8 +1523,10 @@ def _run(argv, partial: dict):
         [token], f"{bench_tpl.name} never uses {{{token}}}, and this run's "
         f"corners ({', '.join(corner_names)}) move it: every corner would "
         "simulate as typical and pass unseen. Use the token in the bench (the "
-        f"bench-writer), or keep it typical-only with `pex_corners: "
-        f"[{typical_corner(sweep)['name']}]` in spec.yaml", "check_pex_sim")
+        "bench-writer). A typical-only bench needs `pex_corners: "
+        f"[{typical_corner(sweep)['name']}]` and a `pex_corners_reason` "
+        "saying why the slow and worst corners need no post-layout run",
+        "check_pex_sim")
         for token in unaware_tokens(
             template, corner_list + [k["corner"] for k in knob_runs + variant_runs],
             passives)]
@@ -1505,6 +1539,18 @@ def _run(argv, partial: dict):
             "netlists: every run would simulate the nominal wires and pass "
             "unseen. Use the token in the bench (the bench-writer)",
             "check_pex_sim"))
+    if dropped and not (isinstance(reason, str) and reason.strip()):
+        refused += [checklib.violation(
+            "pex_sim", "error", "spec/spec.yaml", topcell,
+            "pex_corners_dropped_corners", [d["corner"], *d["for"]],
+            f"spec.yaml's pex_corners leaves out {d['corner']} "
+            f"({', '.join(d['for'])}), which the default corner set runs: "
+            "its post-layout margin goes unseen. Add it to pex_corners, "
+            "drop pex_corners for the default set, or give "
+            "`pex_corners_reason` saying why it needs no post-layout run",
+            "check_pex_sim") for d in dropped]
+    corner_facts = ({"pex_corners_dropped": dropped,
+                     "pex_corners_reason": reason} if dropped else {})
     refused += [checklib.violation(
         "pex_sim", "error", rel_bounds, topcell, "sim_bound_not_swept",
         [b["measure"]], f"{b['measure']}: its bound is scoped to "
@@ -1516,7 +1562,7 @@ def _run(argv, partial: dict):
             gds=rel_gds,
             extracted=str(extracted.relative_to(ws)), parasitics=parasitics,
             measured={}, corners=corner_names, corner_source=source,
-            extractor_crosscheck=crosscheck)
+            extractor_crosscheck=crosscheck, **corner_facts)
         return payload, args.out
 
     pad_runs: list[dict] = []
@@ -1738,6 +1784,7 @@ def _run(argv, partial: dict):
         parasitics=parasitics, measured=measured, corners=corner_names,
         corner_source=source, measured_by_corner=by_corner,
         not_scored=not_scored, extractor_crosscheck=crosscheck,
+        **corner_facts,
         **({"symmetry": symmetry} if symmetry else {}),
         **({"rc_knobs": rc_runs} if rc_runs else {}),
         **({"rc_variants": variant_rows} if variant_rows else {}),
