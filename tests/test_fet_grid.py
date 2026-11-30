@@ -5,7 +5,8 @@ the 5 nm grid, rounds the gate's body down and its contact head up and
 leaves a 5 nm poly gap: an open gate. C11l found it in a PLL sweep sample
 (22.13 um over 4 units = 5.5325) and snapped the PLL's own calls; C11p
 moved the snap into layoutlib.fet(), which the corpus generators now draw
-every fet through. The test runs each generator with its fets drawn half a
+every fet through, and C11s the PLL's own fet_cell and ring_dev_cell
+onto it. The test runs each generator with its fets drawn half a
 grid step wider than its own sizing and counts each cell's gate poly."""
 from __future__ import annotations
 
@@ -31,6 +32,7 @@ GENERATORS = {
     "dac_tile": "corpus/msde/dac_tile/analog/layout/gen_dac_tile_analog.py",
     "sensor_counted":
         "corpus/msde/sensor_counted/analog/layout/gen_sensor_counted_analog.py",
+    "pll": "blocks/pll/analog/layout/gen_pll_analog.py",
 }
 
 
@@ -68,6 +70,16 @@ def test_fet_gate_poly_is_one_piece_at_half_step_widths(kind, kw, w):
     assert poly_pieces(layoutlib.fet(draw_fet, kind, w, 0.5025, **kw)) == 1
 
 
+@pytest.mark.parametrize("kind", ["n", "p"])
+@pytest.mark.parametrize("nf", [2, 3])
+@pytest.mark.parametrize("w", [5.5325, 4.0025, 1.5025])
+def test_multi_finger_fet_has_one_whole_gate_per_finger(kind, nf, w):
+    draw_fet, _ = layoutlib.gf180_cells()
+    cell = layoutlib.fet(draw_fet, kind, w, 0.5025, nf=nf,
+                         gate_con_pos="top", inter_sd_l=0.52)
+    assert poly_pieces(cell) == nf
+
+
 def test_fet_refuses_an_unknown_kind():
     draw_fet, _ = layoutlib.gf180_cells()
     with pytest.raises(layoutlib.LayoutError):
@@ -91,12 +103,14 @@ def test_generator_fets_whole_at_half_step_width(name, monkeypatch):
 
     def wider(draw_fet, kind, w, l, **kw):
         cell = real(draw_fet, kind, w + HALF, l, **kw)
-        drawn.append((kind, w + HALF, l, cell))
+        drawn.append((kind, w + HALF, l, kw.get("nf", 1), cell))
         return cell
 
     monkeypatch.setattr(layoutlib, "fet", wider)
     monkeypatch.chdir((REPO / GENERATORS[name]).parent)
     load(GENERATORS[name]).generate()
     assert drawn, f"{name} drew no fet through layoutlib.fet"
-    bad = [(k, w, l) for k, w, l, c in drawn if poly_pieces(c) != 1]
+    # one gate poly per finger: the PDK cell does not join them in poly
+    bad = [(k, w, l, nf) for k, w, l, nf, c in drawn
+           if poly_pieces(c) != nf]
     assert not bad, f"{name}: open gate poly at {bad}"
