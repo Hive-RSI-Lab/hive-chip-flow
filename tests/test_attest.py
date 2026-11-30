@@ -278,7 +278,8 @@ def test_attest_build_refuses_over_a_sealed_record(tmp_path, capsys):
     pass_every_gate(ws, "msde")
     att, problems = attest_mod.build(ws)
     assert att is not None, problems
-    att = check_release.with_tt_submission(att, {"manifest_sha256": "abc"})
+    att = check_release.with_tt_submission(
+        att, {"manifest_sha256": "ab" * 32})
     attest_mod.write_attestation(ws, att)
     before = (ws / "reports" / "checks.json").read_text(encoding="utf-8")
     code = attest_mod.main(["build", "--workspace", str(ws)])
@@ -300,6 +301,70 @@ def test_no_skill_doc_sends_an_agent_to_attest_build_after_release():
         assert "scripts/attest.py build" not in text, doc
         assert "`attest.py build`" not in text, doc
         assert "attest.py verify" in text, doc
+
+
+# ------------------------------------------- checks.schema.json on write
+
+def tt_record() -> dict:
+    return {"repo": "release/tt", "staged": ["src/project.v"],
+            "signoff": {"gl_is_shipped": True}, "shipped": [],
+            "manifest": "release/manifest.json",
+            "manifest_sha256": "0f" * 32}
+
+
+def test_a_tt_release_body_validates_and_writes(tmp_path):
+    ws = make_ws(tmp_path, skill="vde", block="counter8")
+    pass_every_gate(ws, "vde")
+    att, problems = attest_mod.build(ws)
+    assert att is not None, problems
+    att = check_release.with_tt_submission(att, tt_record())
+    path = attest_mod.write_attestation(ws, att)
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    assert doc["tt_submission"]["manifest_sha256"] == "0f" * 32
+
+
+def test_an_unknown_top_level_key_refuses_and_writes_nothing(tmp_path):
+    ws = make_ws(tmp_path, skill="vde", block="counter8")
+    pass_every_gate(ws, "vde")
+    att, problems = attest_mod.build(ws)
+    assert att is not None, problems
+    att["released_by_hand"] = True
+    try:
+        attest_mod.write_attestation(ws, att)
+    except attest_mod.checklib.CheckError as exc:
+        msg = str(exc)
+    else:
+        raise AssertionError("an off-schema record was written")
+    assert msg.startswith("checks_schema_violation"), msg
+    assert "released_by_hand" in msg, msg
+    assert not (ws / "reports" / "checks.json").exists()
+
+
+def test_a_bad_nested_field_names_its_path(tmp_path):
+    ws = make_ws(tmp_path, skill="vde", block="counter8")
+    pass_every_gate(ws, "vde")
+    att, _ = attest_mod.build(ws)
+    att["checks"][1]["waiver"] = {"reason": "", "approved_by": "rev"}
+    try:
+        attest_mod.write_attestation(ws, att)
+    except attest_mod.checklib.CheckError as exc:
+        assert "checks/1/waiver/reason" in str(exc), exc
+    else:
+        raise AssertionError("an empty waiver reason was written")
+    assert not (ws / "reports" / "checks.json").exists()
+
+
+def test_scope_out_waiver_and_tt_submission_together_validate(tmp_path):
+    ws = make_ws(tmp_path, skill="vde", block="counter8")
+    pass_every_gate(ws, "vde")
+    att, _ = attest_mod.build(ws)
+    att["scoped_out"] = [{"dimension": "mim_cap", "pinned": "typical",
+                          "quote": "MIM capacitor spread is out of scope"}]
+    att["checks"][0].update(ok=False, waived=True, waiver={
+        "reason": "proven equivalent mutant", "approved_by": "reviewer"})
+    att = check_release.with_tt_submission(att, tt_record())
+    path = attest_mod.write_attestation(ws, att)
+    assert path.is_file()
 
 
 # ------------------------------------------------- a scope-out made at H1

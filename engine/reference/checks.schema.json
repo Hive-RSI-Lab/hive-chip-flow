@@ -22,6 +22,19 @@
       }
     },
     "scoped_out": {"description": "corners scoped out at H1 (corners.recorded_scope_outs)"},
+    "tt_submission": {
+      "type": "object",
+      "description": "A Tiny Tapeout tile's submission record (check_release.with_tt_submission): ttship.release_check's record without its sources, plus the release manifest's path and digest. Its manifest_sha256 is the seal attest.sealed_problem and release.py read.",
+      "required": ["manifest_sha256"],
+      "properties": {
+        "repo": {"type": "string"},
+        "staged": {"type": "array", "items": {"type": "string"}},
+        "signoff": {"type": "object"},
+        "shipped": {"type": "array"},
+        "manifest": {"type": "string"},
+        "manifest_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      }
+    },
     "attestation_sha256": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$",
