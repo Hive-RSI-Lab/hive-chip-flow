@@ -289,6 +289,10 @@ FIXER_HINTS: dict[str, str] = {
     "clock_uncertainty_below_budget": "harden",
     "clock_jitter_unknown_clock": "review",
     "clock_jitter_source_missing": "review",
+    # a budget under its own source's figure, or a source with no figure
+    # (#535): the spec's budget or its evidence - "review".
+    "clock_jitter_below_source": "review",
+    "clock_jitter_source_unreadable": "review",
     # per-clock slack floors (#497): a clock under its floor is harden's
     # to close; a floor on a clock no SDC makes, or that times no path,
     # is the spec's - "review".
