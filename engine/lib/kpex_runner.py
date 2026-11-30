@@ -28,6 +28,14 @@ the plate metal5 is the plate's strap, and counting its area over the metal4
 bottom plate as wiring counted the MIM's own capacitance a second time
 (the device already carries it), as magic does not.
 
+The deck splits via2-via5 at fusetop into a plate via (`via2_cap`, ...)
+and the rest, and connects only the rest below the top via. On this stack
+the MIM is metal4-metal5, so a via2 or via3 under fusetop is wiring: a
+poly resistor under the plate reaches its net through one, and kpex left
+the resistor's head and half-body on a floating stub, its C off the net
+(4.2 fF of 21.5 on a PLL's bias_ref). Both are joined to their metals; via4
+under fusetop stays the plate's own.
+
 Every edit is anchored on a line of the installed kpex; a line that is gone
 (a new kpex release) exits 3 with the anchor named, so the gate refuses
 rather than running an unpatched kpex.
@@ -40,8 +48,15 @@ plain 0.4.4); the poly split on 0.6 is refused by kpex itself, whose tables
 have no "Poly2 over Nplus" for the new gate layer. 0.6 also splits the MIM
 plates off itself and, with `--blackbox true`, leaves their C to the device,
 as metal5_ncap does on 0.4 (without it, 0.6 drops the MIM device from the
-netlist and counts its C as wiring instead). So 0.6 runs its own deck and
-tech with `--blackbox true`, and only 0.4 is patched. Which release is
+netlist and counts its C as wiring instead). So 0.6 runs its own tech
+with `--blackbox true`. Its deck still splits via2 and via3 at fusetop and
+connects only the parts off the plate (`via2_cap`/`via3_cap` are derived
+and never connected on MIM option B), so it gets the via join and nothing
+else, guarded to option B on 5LM, the deck's default and this stack: on
+option A or 4LM the plate sits lower and those vias are its own. On the
+nominal PLL, on 0.6 as on 0.4, the join takes bias_ref from 16.3 to
+27.3 fF (magic 26.3) and vctrl from 68.1 to 85.8 (magic 79.8), and the
+cross-check stops disagreeing. Which release is
 installed is read from marks in both files (`release`); a deck and tech
 that carry neither release's marks whole, or some of both, exit 3 too.
 
@@ -61,7 +76,18 @@ area on one. That share is written per net pair to
 DECK_DIR/gate_poly_excluded.json, and the crosscheck subtracts it from
 kpex's nets. kpex's own netlist is left as it is. A hook point that is
 missing, or a cap with no geometry to measure, exits 3, so the share is
-never quietly zero. 0.4 writes the same file with no pairs."""
+never quietly zero. 0.4 writes the same file with no pairs.
+
+kpex 0.4's 2.5D netlist writer (`RCX25NetlistExpander.expand`), when it
+does not blackbox the devices, removes each capacitor device from the top
+circuit while it is still walking `each_device()`. Removing the device the
+walk stands on frees it, so kpex can die on SIGSEGV after writing its CSV
+and before writing its SPICE netlist. Whether it does is luck: on one OTA
+layout with a single MIM device it died on 29 of 30 runs of the same GDS.
+kpex's FasterCap writer lists the devices before removing them. On every
+release the 2.5D writer is handed a copy of the netlist with those capacitor
+devices already taken out, listed first, so its own walk finds none to
+remove. The netlist it writes is the same. A writer that is gone exits 3."""
 import copy
 import json
 import os
@@ -124,6 +150,64 @@ def upstream_args(args: list[str]) -> list[str]:
     if any(a.startswith("--blackbox") for a in args):
         return list(args)
     return [*args, "--blackbox", "true"]
+
+
+def drop_whitebox_caps(netlist, top: str, kdb):
+    """A copy of NETLIST whose circuit TOP has none of the capacitor devices
+    kpex's 2.5D writer removes when it does not blackbox them (the same
+    device classes, matched exactly), listed before any is removed. Returns
+    (the copy, the removed devices' names)."""
+    out = netlist.dup()
+    circuit = out.circuit_by_name(top)
+    if circuit is None:
+        return out, []
+    caps = (kdb.DeviceClassCapacitor, kdb.DeviceClassCapacitorWithBulk)
+    doomed = [d for d in circuit.each_device()
+              if type(d.device_class()) in caps]
+    names = [d.name or d.expanded_name() for d in doomed]
+    for d in doomed:
+        circuit.remove_device(d)
+    return out, names
+
+
+def install_whitebox_fix(cls, kdb, log=None) -> None:
+    """Wrap CLS.expand (kpex's RCX25NetlistExpander) so that, when it does
+    not blackbox the devices, it gets the netlist from drop_whitebox_caps
+    and never removes a device mid-walk (module docstring)."""
+    import inspect
+
+    orig = getattr(cls, "expand", None)
+    if not callable(orig):
+        fail(f"{getattr(cls, '__name__', cls)}.expand is gone - the installed "
+             "kpex changed its 2.5D netlist writer")
+    sig = inspect.signature(orig)
+    for name in ("extracted_netlist", "top_cell_name", "blackbox_devices"):
+        if name not in sig.parameters:
+            fail(f"{cls.__name__}.expand has no {name} argument - the "
+                 "installed kpex changed its 2.5D netlist writer")
+
+    def expand(*a, **k):
+        bound = sig.bind(*a, **k)
+        args = bound.arguments
+        if not args["blackbox_devices"]:
+            args["extracted_netlist"], names = drop_whitebox_caps(
+                args["extracted_netlist"], args["top_cell_name"], kdb)
+            for n in names:
+                if log:
+                    log(f"Removing whiteboxed device {n} (before the walk)")
+        return orig(*bound.args, **bound.kwargs)
+    cls.expand = staticmethod(expand)
+
+
+def whitebox_fix() -> None:
+    """install_whitebox_fix on the installed kpex's 2.5D netlist writer."""
+    try:
+        import klayout.db as kdb
+        from klayout_pex.rcx25.netlist_expander import RCX25NetlistExpander
+        from klayout_pex.log import info
+    except ImportError as exc:
+        fail(f"kpex 2.5D netlist writer: {exc}")
+    install_whitebox_fix(RCX25NetlistExpander, kdb, info)
 
 
 def patched_tech(tech: dict) -> dict:
@@ -199,6 +283,71 @@ def patched_tech(tech: dict) -> dict:
         c["sideoverlaps"].append({"in_layer_name": a, "out_layer_name": b,
                                   "capacitance": NONE})
     return t
+
+
+# the MIM sits between metal4 and metal5 (via4 over fusetop is its top
+# plate's via), so a via2 or via3 under fusetop is plain wiring below it;
+# neither release's deck connects them, which cut a resistor's head under
+# the plate off its net and left its C on a floating stub. Each edit is
+# anchored on a line both releases' decks carry once.
+VIA_JOIN = (
+    ("rule_decks/general_connections.lvs",
+     "  connect(via2_n_cap, metal3_con)\n",
+     "  connect(via2_n_cap, metal3_con)\n"
+     "  connect(metal2_con, via2_cap)\n"
+     "  connect(via2_cap, metal3_con)\n"),
+    ("rule_decks/general_connections.lvs",
+     "  connect(via3_n_cap, metal4_con)\n",
+     "  connect(via3_n_cap, metal4_con)\n"
+     "  connect(metal3_con, via3_cap)\n"
+     "  connect(via3_cap, metal4_con)\n"),
+)
+
+
+# kpex 0.4's GF180 deck edits (module docstring), each anchored on a line
+# of the installed deck: the gate poly split, metal5 off the MIM top plate,
+# and via2/via3 under fusetop joined to their metals
+DECK_EDITS = (
+    ("rule_decks/general_derivations.lvs",
+     "poly2_con       = poly2.not(res_mk).not(plfuse)\n",
+     "poly2_con       = poly2.not(res_mk).not(plfuse)\n"
+     "poly2_wire      = poly2_con.not(tgate)\n"
+     "poly2_gate      = poly2_con.and(tgate)\n"),
+    ("rule_decks/general_connections.lvs",
+     "connect(poly2_con, contact)\n",
+     "connect(poly2_con, contact)\nconnect(poly2_con, poly2_wire)\n"
+     "connect(poly2_con, poly2_gate)\n"),
+    ("gf180mcu.lvs", " poly2_con pgate_lv_base",
+     " poly2_con poly2_wire poly2_gate pgate_lv_base"),
+    ("rule_decks/general_derivations.lvs",
+     "  metal5_con = metal5.not(metal5_res)\n",
+     "  metal5_con = metal5.not(metal5_res)\n"
+     "  metal5_ncap = metal5_con.not(fusetop)\n"),
+    ("rule_decks/general_connections.lvs",
+     "  connect(via4_n_cap, metal5_con)\n",
+     "  connect(via4_n_cap, metal5_con)\n"
+     "  connect(metal5_con, metal5_ncap)\n"),
+    ("gf180mcu.lvs", " metal5_con via4_n_cap",
+     " metal5_con metal5_ncap via4_n_cap"),
+    *VIA_JOIN,
+)
+
+
+def guarded(edits, cond: str):
+    """EDITS with each added line run only when the Ruby COND holds"""
+    out = []
+    for rel, old, new in edits:
+        assert new.startswith(old)
+        add = new[len(old):]
+        out.append((rel, old, old + f"  if {cond}\n"
+                    + "".join("  " + ln + "\n" for ln in add.splitlines())
+                    + "  end\n"))
+    return tuple(out)
+
+
+# kpex 0.6's GF180 deck edits: the via join only, on the stack where the
+# MIM is metal4-metal5 (option B, 5LM); elsewhere the deck's split is right
+DECK_EDITS_06 = guarded(VIA_JOIN, "MIM_OPTION == 'B' && METAL_LEVEL == '5LM'")
 
 
 EXCLUDED = "gate_poly_excluded.json"
@@ -378,8 +527,13 @@ def main() -> int:
         # upstream counts gate poly and files metal5 itself (docstring)
         sys.argv = ["kpex", *upstream_args(sys.argv[2:])]
         shutil.rmtree(work, ignore_errors=True)
+        shutil.copytree(os.path.dirname(cfg.pex_lvs_script_path), work)
+        for rel, old, new in DECK_EDITS_06:
+            patch(work, rel, old, new)
+        cfg.pex_lvs_script_path = os.path.join(work, "gf180mcu.lvs")
         share = GatePolyShare()
         share.install()
+        whitebox_fix()
         rc = kpex_main()
         if share.errors:
             fail("kpex 0.6 hook: " + "; ".join(share.errors[:5]))
@@ -390,27 +544,8 @@ def main() -> int:
         return rc
     shutil.rmtree(work, ignore_errors=True)
     shutil.copytree(os.path.dirname(cfg.pex_lvs_script_path), work)
-    patch(work, "rule_decks/general_derivations.lvs",
-          "poly2_con       = poly2.not(res_mk).not(plfuse)\n",
-          "poly2_con       = poly2.not(res_mk).not(plfuse)\n"
-          "poly2_wire      = poly2_con.not(tgate)\n"
-          "poly2_gate      = poly2_con.and(tgate)\n")
-    patch(work, "rule_decks/general_connections.lvs",
-          "connect(poly2_con, contact)\n",
-          "connect(poly2_con, contact)\nconnect(poly2_con, poly2_wire)\n"
-          "connect(poly2_con, poly2_gate)\n")
-    patch(work, "gf180mcu.lvs", " poly2_con pgate_lv_base",
-          " poly2_con poly2_wire poly2_gate pgate_lv_base")
-    patch(work, "rule_decks/general_derivations.lvs",
-          "  metal5_con = metal5.not(metal5_res)\n",
-          "  metal5_con = metal5.not(metal5_res)\n"
-          "  metal5_ncap = metal5_con.not(fusetop)\n")
-    patch(work, "rule_decks/general_connections.lvs",
-          "  connect(via4_n_cap, metal5_con)\n",
-          "  connect(via4_n_cap, metal5_con)\n"
-          "  connect(metal5_con, metal5_ncap)\n")
-    patch(work, "gf180mcu.lvs", " metal5_con via4_n_cap",
-          " metal5_con metal5_ncap via4_n_cap")
+    for rel, old, new in DECK_EDITS:
+        patch(work, rel, old, new)
     tech = patched_tech(tech)
     tech_path = os.path.join(work, "tech.pb.json")
     with open(tech_path, "w", encoding="utf-8") as f:
@@ -423,6 +558,7 @@ def main() -> int:
     write_excluded(work, {"release": "0.4", "gate_layer": "PolyGate",
                           "rule": "none: the patched tech's PolyGate",
                           "pairs": []})
+    whitebox_fix()
     sys.argv = ["kpex", *sys.argv[2:]]
     return kpex_main()
 

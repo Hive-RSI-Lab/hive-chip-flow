@@ -300,12 +300,243 @@ def test_kpex_runner_patch_refuses_an_anchor_not_there_once(tmp_path, text):
     assert (tmp_path / "d.lvs").read_text() == text
 
 
+def _deck_with_anchors(tmp_path):
+    import kpex_runner
+    files = {}
+    for rel, old, _ in kpex_runner.DECK_EDITS:
+        files.setdefault(rel, []).append(old)
+    for rel, olds in files.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text("x\n" + "y\n".join(olds) + "z\n")
+    return tmp_path
+
+
+def test_kpex_runner_joins_via2_and_via3_under_fusetop(tmp_path):
+    """a resistor head under the metal4-metal5 MIM reaches its net through
+    a via2 or via3 under fusetop: those are wiring, not the plate's via"""
+    import kpex_runner
+    work = _deck_with_anchors(tmp_path)
+    for rel, old, new in kpex_runner.DECK_EDITS:
+        kpex_runner.patch(str(work), rel, old, new)
+    con = (work / "rule_decks/general_connections.lvs").read_text()
+    for a, b in (("metal2_con", "via2_cap"), ("via2_cap", "metal3_con"),
+                 ("metal3_con", "via3_cap"), ("via3_cap", "metal4_con")):
+        assert f"connect({a}, {b})" in con
+    # via4 over fusetop is the top plate's via: never joined to metal4
+    assert "via4_cap" not in con
+
+
+def test_kpex_runner_deck_edits_anchor_once_on_the_installed_deck(tmp_path):
+    import kpex_runner
+    try:
+        from klayout_pex.pdk_config import PDK
+    except ImportError:
+        pytest.skip("klayout_pex is not installed here")
+    cfg = PDK.GF180MCUD.config
+    lvs = Path(cfg.pex_lvs_script_path)
+    if "poly2_con pgate_lv_base" not in lvs.read_text():
+        pytest.skip("the installed kpex is not 0.4")
+    import shutil
+    shutil.copytree(lvs.parent, tmp_path / "deck")
+    for rel, old, new in kpex_runner.DECK_EDITS:
+        kpex_runner.patch(str(tmp_path / "deck"), rel, old, new)
+
+
+def test_kpex_runner_joins_the_vias_on_0_6_only_on_option_b_5lm(tmp_path):
+    """kpex 0.6's deck derives via2_cap and via3_cap and connects neither
+    on MIM option B: the join is its only edit, and it holds only where
+    the MIM is metal4-metal5 (option B, 5LM), not where they are the
+    plate's own via"""
+    import kpex_runner
+    con = tmp_path / "rule_decks" / "general_connections.lvs"
+    con.parent.mkdir()
+    con.write_text("case METAL_LEVEL\nwhen '5LM'\n"
+                   "  connect(via2_n_cap, metal3_con)\n"
+                   "  connect(via3_n_cap, metal4_con)\nend\n")
+    assert {rel for rel, _, _ in kpex_runner.DECK_EDITS_06} == {
+        "rule_decks/general_connections.lvs"}
+    for rel, old, new in kpex_runner.DECK_EDITS_06:
+        kpex_runner.patch(str(tmp_path), rel, old, new)
+    text = con.read_text()
+    guard = "  if MIM_OPTION == 'B' && METAL_LEVEL == '5LM'\n"
+    assert text.count(guard) == 2
+    for a, b in (("metal2_con", "via2_cap"), ("via2_cap", "metal3_con"),
+                 ("metal3_con", "via3_cap"), ("via3_cap", "metal4_con")):
+        i = text.index(f"connect({a}, {b})")
+        assert text.rindex(guard, 0, i) > text.rfind("  end\n", 0, i)
+    assert text.count("  if ") == text.count("  end\n") == 2
+
+
+def test_kpex_runner_06_deck_edits_anchor_once_on_the_installed_deck(tmp_path):
+    import kpex_runner
+    try:
+        from klayout_pex.pdk_config import PDK
+    except ImportError:
+        pytest.skip("klayout_pex is not installed here")
+    lvs = Path(PDK.GF180MCUD.config.pex_lvs_script_path)
+    if "auto_name_layers!(binding)\n" not in lvs.read_text():
+        pytest.skip("the installed kpex is not 0.6")
+    import shutil
+    shutil.copytree(lvs.parent, tmp_path / "deck")
+    for rel, old, new in kpex_runner.DECK_EDITS_06:
+        kpex_runner.patch(str(tmp_path / "deck"), rel, old, new)
+    # the connections are included (through devices_connections) after
+    # MIM_OPTION and METAL_LEVEL are set
+    deck = tmp_path / "deck"
+    assert "general_connections.lvs" in (
+        deck / "rule_decks" / "devices_connections.lvs").read_text()
+    top = (deck / "gf180mcu.lvs").read_text()
+    inc = top.index("rule_decks/devices_connections.lvs")
+    assert top.index("MIM_OPTION = ") < inc
+    assert top.index("METAL_LEVEL = ") < inc
+
+
 def test_kpex_runner_leaves_mim_c_to_the_device_on_0_6():
     import kpex_runner
     args = ["--pdk", "gf180mcuD", "--2.5D"]
     assert kpex_runner.upstream_args(args) == [*args, "--blackbox", "true"]
     chosen = [*args, "--blackbox", "false"]
     assert kpex_runner.upstream_args(chosen) == chosen
+
+
+
+def _netlist_with_caps(kdb, n_caps=4):
+    """A top circuit "blk" with N_CAPS capacitors, a resistor and a MOS4."""
+    nl = kdb.Netlist()
+    top = kdb.Circuit()
+    top.name = "blk"
+    nl.add(top)
+    a, b = top.create_net("a"), top.create_net("b")
+    classes = {}
+    for cls, name in ((kdb.DeviceClassCapacitor, "cap_mim"),
+                      (kdb.DeviceClassResistor, "res"),
+                      (kdb.DeviceClassMOS4Transistor, "nfet")):
+        c = cls()
+        c.name = name
+        nl.add(c)
+        classes[name] = c
+    for i in range(n_caps):
+        d = top.create_device(classes["cap_mim"], f"C{i}")
+        d.connect_terminal("A", a)
+        d.connect_terminal("B", b)
+    top.create_device(classes["res"], "R0")
+    top.create_device(classes["nfet"], "M0")
+    return nl
+
+
+def test_kpex_runner_drops_whitebox_caps_from_a_copy():
+    kdb = pytest.importorskip("klayout.db")
+    import kpex_runner
+    nl = _netlist_with_caps(kdb)
+    out, names = kpex_runner.drop_whitebox_caps(nl, "blk", kdb)
+    assert sorted(names) == ["C0", "C1", "C2", "C3"]
+    left = sorted(d.name for d in out.circuit_by_name("blk").each_device())
+    assert left == ["M0", "R0"]
+    # the netlist kpex extracted is left whole
+    assert len(list(nl.circuit_by_name("blk").each_device())) == 6
+
+
+def test_kpex_runner_whitebox_fix_hands_the_writer_a_netlist_without_caps():
+    """kpex 0.4's 2.5D writer removes capacitor devices mid-walk, which
+    segfaults: wrapped, its walk finds none to remove, and a blackboxed run
+    gets the netlist as it was."""
+    kdb = pytest.importorskip("klayout.db")
+    import kpex_runner
+    seen = []
+
+    class Writer:
+        @staticmethod
+        def expand(extracted_netlist, top_cell_name, extraction_results,
+                   blackbox_devices):
+            top = extracted_netlist.circuit_by_name(top_cell_name)
+            seen.append(sorted(d.name for d in top.each_device()))
+            return extraction_results
+
+    kpex_runner.install_whitebox_fix(Writer, kdb)
+    nl = _netlist_with_caps(kdb)
+    assert Writer().expand(extracted_netlist=nl, top_cell_name="blk",
+                           extraction_results="r",
+                           blackbox_devices=False) == "r"
+    Writer.expand(nl, "blk", "r", True)
+    assert seen == [["M0", "R0"], ["C0", "C1", "C2", "C3", "M0", "R0"]]
+
+
+WRITER_RUN = """
+import sys
+sys.path.insert(0, sys.argv[1])
+import klayout.db as kdb
+import kpex_runner
+from klayout_pex.rcx25.netlist_expander import RCX25NetlistExpander
+kpex_runner.whitebox_fix()
+nl = kdb.Netlist()
+top = kdb.Circuit()
+top.name = "blk"
+nl.add(top)
+a, b = top.create_net("a"), top.create_net("b")
+cap = kdb.DeviceClassCapacitor()
+cap.name = "cap_mim"
+nl.add(cap)
+mos = kdb.DeviceClassMOS4Transistor()
+mos.name = "nfet"
+nl.add(mos)
+for i in range(20):
+    top.create_device(mos, f"M{i}")
+    d = top.create_device(cap, f"C{i}")
+    d.connect_terminal("A", a)
+    d.connect_terminal("B", b)
+
+
+class Summary:
+    capacitances = {}
+    resistances = {}
+
+
+class Results:
+    def summarize(self):
+        return Summary()
+
+
+for _ in range(20):
+    out = RCX25NetlistExpander().expand(
+        extracted_netlist=nl, top_cell_name="blk",
+        extraction_results=Results(), blackbox_devices=False)
+names = [d.name for d in out.circuit_by_name("blk").each_device()]
+print(sum(n.startswith("C") for n in names), sum(n.startswith("M") for n in names))
+"""
+
+
+def test_kpex_runner_whitebox_fix_keeps_the_real_writer_alive(tmp_path):
+    """The installed kpex's own 2.5D writer on 20 MIM devices among 20
+    MOSFETs: unwrapped, its walk removes devices mid-walk and dies on
+    SIGSEGV (it did on klayout 0.30.12, kpex 0.4.4); wrapped, it runs and
+    keeps the MOSFETs. In a child process, so a crash fails the test rather
+    than the suite."""
+    pytest.importorskip("klayout_pex.rcx25.netlist_expander")
+    import subprocess
+    script = tmp_path / "writer.py"
+    script.write_text(WRITER_RUN, encoding="utf-8")
+    proc = subprocess.run([sys.executable, str(script),
+                           str(REPO / "engine" / "lib")],
+                          capture_output=True, text=True, timeout=120)
+    assert proc.returncode == 0, proc.stderr[-2000:]
+    assert proc.stdout.split()[-2:] == ["0", "20"]
+
+
+def test_kpex_runner_whitebox_fix_refuses_a_changed_writer():
+    kdb = pytest.importorskip("klayout.db")
+    import kpex_runner
+
+    class Gone:
+        pass
+
+    class Renamed:
+        @staticmethod
+        def expand(netlist, top, results, blackbox):
+            return None
+    for cls in (Gone, Renamed):
+        with pytest.raises(SystemExit) as e:
+            kpex_runner.install_whitebox_fix(cls, kdb)
+        assert e.value.code == 3
 
 
 # ---- the known answer --------------------------------------------------------

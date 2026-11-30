@@ -251,9 +251,9 @@ def generate():
     cols = {}
     for i, (name, (pref, pw, pl), (nref, nw, nl)) in enumerate(COLUMNS):
         cx = X0 + i * PITCH
-        p = place(top, draw_fet.draw_pfet(l_gate=pl, w_gate=pw, bulk="Bulk Tie"),
+        p = place(top, layoutlib.fet(draw_fet, "p", pw, pl, bulk="Bulk Tie"),
                   90, cx, y_pd)
-        n = place(top, draw_fet.draw_nfet(l_gate=nl, w_gate=nw, bulk="Bulk Tie"),
+        n = place(top, layoutlib.fet(draw_fet, "n", nw, nl, bulk="Bulk Tie"),
                   -90, cx, y_nd)
         cols[name] = {"cx": cx, "p": p, "n": n}
         # gate link, left of the drain

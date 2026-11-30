@@ -194,20 +194,26 @@ def test_compare_flags_past_both_either_way_round_less_the_pin_offset():
           "tiny": 1.9, "hi_r": 10.0, "edge_r": 10.0}
     mr = {"ok": 90.0, "hi_c": 100.0, "rcx_hi": 100.0, "pinny": 5.0,
           "tiny": 12.0, "hi_r": 140.0, "edge_r": 135.0}
-    out = pexlib.compare(_nets(*sp, "gone"), sp, mc, mr, {"hi_r": 15.0})
+    cell = {"rcx_hi": 1.14, "pinny": 1.14, "hi_c": 0.0}
+    out = pexlib.compare(_nets(*sp, "gone"), sp, mc, mr, {"hi_r": 15.0},
+                         cell)
     rows = {r["net"]: r for r in out["nets"]}
     flagged = {n for n, r in rows.items() if r["c_mismatch"]}
     assert flagged == {"hi_c", "rcx_hi"}, rows
     assert rows["hi_c"]["c_ratio"] == 1.55
-    # OpenRCX reading high: magic's 7.7 fF less 3 pins x 0.4 is 6.5, so
-    # 10 against 6.5 is past x1.5 and 1 fF - though only 2.3 fF and
-    # 23 % below OpenRCX as magic read it
+    # OpenRCX reading high: magic's 7.7 fF less 1.14 in its cells and
+    # 3 pins x 0.02 is 6.5, so 10 against 6.5 is past x1.5 and 1 fF -
+    # though only 2.3 fF and 23 % below OpenRCX as magic read it
+    assert rows["rcx_hi"]["magic_in_cell_c_ff"] == 1.14
     assert rows["rcx_hi"]["magic_c_less_pins_ff"] == 6.5
     assert rows["rcx_hi"]["c_ratio_less_pins"] == pytest.approx(0.65)
-    # 2.9x as read, but 1.7 against 1.0 fF once the 3 pins are off:
-    # inside the floor; tiny is inside it as read
+    # 2.9x as read, but 1.7 against 1.0 fF once its cells' 1.14 and the
+    # 3 pins are off: inside the floor; tiny is inside it as read
     assert rows["pinny"]["c_ratio"] == 2.9
     assert rows["pinny"]["magic_c_less_pins_ff"] == 1.7
+    # with no in-cell figure pinny reads high: a false alarm, not a miss
+    bare = pexlib.compare(_nets("pinny"), sp, mc, mr, {})
+    assert bare["nets"][0]["c_mismatch"]
     # 140 ohm of wire plus 15 of vias against 100: x1.55, past 40 % and
     # 10 ohm; 135 is not past 40 %; tiny's 12 against 5 is not past 10
     assert {n for n, r in rows.items() if r["r_mismatch"]} == {"hi_r"}
@@ -215,7 +221,7 @@ def test_compare_flags_past_both_either_way_round_less_the_pin_offset():
     assert out["unmatched"] == ["gone"]
     assert out["c"]["worst_net"] == "pinny" and out["c"]["worst"] == 2.9
     assert out["thresholds"] == {
-        "c_tol": 0.5, "r_tol": 0.4, "c_floor_ff": 1.0, "c_pin_ff": 0.4,
+        "c_tol": 0.5, "r_tol": 0.4, "c_floor_ff": 1.0, "c_pin_ff": 0.02,
         "r_floor_ohm": 10.0}
 
 
@@ -263,50 +269,56 @@ def test_halving_one_nets_caps_in_the_spef_flags_it_by_name():
     [v] = check_timing.pex_violations(
         {"corner": "nom_tt_025C_3v30", **out}, "t", "error")
     assert v["kind"] == "pex_mismatch" and v["severity"] == "error"
-    # 11 fF halved to 5.5 against magic's 11 less its one pin's 0.4 fF
-    assert v["refs"] == ["n7"] and "n7 (C x1.9273" in v["msg"], v
+    # 11 fF halved to 5.5 against magic's 11 less its one pin's 0.02 fF
+    assert v["refs"] == ["n7"] and "n7 (C x1.9964" in v["msg"], v
 
 
 # counter8's 57 nets as calibrated magic and OpenRCX read them (#395),
-# recorded from one harden: OpenRCX fF, magic fF, pins on the net. The
+# recorded from one harden: OpenRCX fF, magic fF, the in-cell pin C magic
+# reads on its cells extracted alone (#581), pins on the net. The
 # slow tests run magic for real; this pins the rule to what it measured.
 COUNTER8_C = {
-    "_16_": (0.161, 1.394, 2), "net15": (0.218, 0.839, 2),
-    "_22_": (0.401, 1.604, 2), "net32": (0.441, 0.728, 2),
-    "net8": (0.485, 1.392, 2), "net2": (0.492, 1.682, 2),
-    "_01_": (0.629, 1.730, 2), "rst_n": (0.639, 0.944, 2),
-    "_23_": (0.693, 1.918, 2), "_06_": (0.696, 1.538, 2),
-    "rst_n_sync_q1": (0.955, 1.487, 2), "net5": (1.003, 1.701, 2),
-    "_07_": (1.038, 2.057, 2), "_19_": (1.075, 2.397, 2),
-    "net11": (1.208, 2.018, 2), "uo_out[5]": (1.344, 2.522, 3),
-    "net3": (1.349, 2.144, 2), "net4": (1.395, 2.665, 3),
-    "uo_out[6]": (1.472, 2.034, 3), "_15_": (1.549, 2.337, 2),
-    "net13": (1.658, 2.482, 2), "_02_": (1.677, 2.794, 2),
-    "uo_out[2]": (1.749, 2.894, 3), "uo_out[1]": (1.784, 2.918, 3),
-    "_00_": (1.809, 2.559, 2), "uo_out[3]": (1.819, 3.078, 3),
-    "uo_out[0]": (1.898, 3.122, 3), "uo_out[4]": (1.953, 3.065, 3),
-    "uo_out[7]": (2.038, 3.163, 3), "net1": (2.062, 2.943, 3),
-    "_03_": (2.084, 3.038, 2), "_17_": (2.168, 2.924, 2),
-    "_13_": (2.182, 3.697, 3), "_05_": (2.205, 2.860, 2),
-    "_09_": (2.324, 3.221, 2), "net10": (2.491, 3.657, 3),
-    "_04_": (2.511, 3.519, 2), "_21_": (2.789, 3.999, 2),
-    "_20_": (2.921, 3.872, 2), "_14_": (3.318, 5.826, 3),
-    "_24_": (3.335, 4.409, 2), "net7": (3.608, 6.372, 6),
-    "_08_": (3.651, 4.727, 2), "net9": (4.305, 5.197, 2),
-    "_18_": (4.506, 5.748, 2), "net6": (4.656, 5.803, 4),
-    "net12": (5.484, 6.827, 4), "_11_": (7.277, 8.369, 3),
-    "_12_": (7.829, 10.116, 7), "clknet_0_clk": (8.424, 10.710, 3),
-    "_10_": (8.701, 10.370, 4), "net16": (9.232, 11.570, 7),
-    "clk": (9.255, 8.407, 2), "clknet_1_0__leaf_clk": (9.419, 11.637, 7),
-    "net14": (9.882, 11.768, 6), "clknet_1_1__leaf_clk": (18.546, 19.529, 6),
-    "rst_n_sync_q2": (22.885, 24.162, 7)}
+    "_16_": (0.161, 1.394, 1.215, 2), "net15": (0.218, 0.839, 0.664, 2),
+    "_22_": (0.401, 1.604, 0.984, 2), "net32": (0.441, 0.728, 0.314, 2),
+    "net8": (0.485, 1.392, 0.783, 2), "net2": (0.492, 1.682, 1.049, 2),
+    "_01_": (0.629, 1.730, 0.994, 2), "rst_n": (0.639, 0.944, 0.273, 2),
+    "_23_": (0.693, 1.918, 1.108, 2), "_06_": (0.696, 1.538, 0.779, 2),
+    "rst_n_sync_q1": (0.955, 1.487, 0.526, 2),
+    "net5": (1.003, 1.701, 0.650, 2), "_07_": (1.038, 2.057, 0.994, 2),
+    "_19_": (1.075, 2.397, 1.078, 2), "net11": (1.208, 2.018, 0.756, 2),
+    "uo_out[5]": (1.344, 2.522, 1.098, 3), "net3": (1.349, 2.144, 0.783, 2),
+    "net4": (1.395, 2.665, 1.107, 3), "uo_out[6]": (1.472, 2.034, 0.723, 3),
+    "_15_": (1.549, 2.337, 0.851, 2), "net13": (1.658, 2.482, 0.687, 2),
+    "_02_": (1.677, 2.794, 0.994, 2), "uo_out[2]": (1.749, 2.894, 1.098, 3),
+    "uo_out[1]": (1.784, 2.918, 1.098, 3), "_00_": (1.809, 2.559, 0.779, 2),
+    "uo_out[3]": (1.819, 3.078, 1.098, 3),
+    "uo_out[0]": (1.898, 3.122, 1.098, 3),
+    "uo_out[4]": (1.953, 3.065, 1.150, 3),
+    "uo_out[7]": (2.038, 3.163, 1.098, 3), "net1": (2.062, 2.943, 1.172, 3),
+    "_03_": (2.084, 3.038, 0.779, 2), "_17_": (2.168, 2.924, 0.984, 2),
+    "_13_": (2.182, 3.697, 1.248, 3), "_05_": (2.205, 2.860, 0.579, 2),
+    "_09_": (2.324, 3.221, 0.816, 2), "net10": (2.491, 3.657, 0.988, 3),
+    "_04_": (2.511, 3.519, 0.994, 2), "_21_": (2.789, 3.999, 1.095, 2),
+    "_20_": (2.921, 3.872, 0.782, 2), "_14_": (3.318, 5.826, 2.273, 3),
+    "_24_": (3.335, 4.409, 1.078, 2), "net7": (3.608, 6.372, 2.390, 6),
+    "_08_": (3.651, 4.727, 0.943, 2), "net9": (4.305, 5.197, 0.851, 2),
+    "_18_": (4.506, 5.748, 1.108, 2), "net6": (4.656, 5.803, 1.263, 4),
+    "net12": (5.484, 6.827, 1.238, 4), "_11_": (7.277, 8.369, 1.196, 3),
+    "_12_": (7.829, 10.116, 2.111, 7),
+    "clknet_0_clk": (8.424, 10.710, 2.513, 3),
+    "_10_": (8.701, 10.370, 2.007, 4), "net16": (9.232, 11.570, 2.597, 7),
+    "clk": (9.255, 8.407, 0.375, 2),
+    "clknet_1_0__leaf_clk": (9.419, 11.637, 2.682, 7),
+    "net14": (9.882, 11.768, 2.141, 6),
+    "clknet_1_1__leaf_clk": (18.546, 19.529, 2.467, 6),
+    "rst_n_sync_q2": (22.885, 24.162, 2.854, 7)}
 
 
 def _counter8_flags(scale=1.0, at_least=0.0):
-    return [n for n, (rcx, mag, pins) in COUNTER8_C.items()
+    return [n for n, (rcx, mag, in_cell, pins) in COUNTER8_C.items()
             if rcx >= at_least and pexlib._off(
-                max(mag - pexlib.C_PIN_FF * pins, 0.0), rcx * scale,
-                pexlib.C_TOL, pexlib.C_FLOOR_FF)]
+                max(mag - in_cell - pexlib.C_PIN_FF * pins, 0.0),
+                rcx * scale, pexlib.C_TOL, pexlib.C_FLOOR_FF)]
 
 
 def test_counter8_is_clean_and_its_scaled_spef_is_caught_both_ways():
@@ -314,7 +326,7 @@ def test_counter8_is_clean_and_its_scaled_spef_is_caught_both_ways():
     is caught on nearly every net of 2 fF or more - the doubling being
     the one that hides a hold failure."""
     assert _counter8_flags() == []
-    big = [n for n, (rcx, _, _) in COUNTER8_C.items() if rcx >= 2.0]
+    big = [n for n, (rcx, *_) in COUNTER8_C.items() if rcx >= 2.0]
     assert len(big) == 29
     assert len(_counter8_flags(0.5, 2.0)) >= 26
     assert len(_counter8_flags(2.0, 2.0)) >= 28
@@ -322,6 +334,63 @@ def test_counter8_is_clean_and_its_scaled_spef_is_caught_both_ways():
     # a zero OpenRCX figure: the floor alone judges it
     assert not pexlib._off(0.9, 0.0, pexlib.C_TOL, pexlib.C_FLOOR_FF)
     assert pexlib._off(1.1, 0.0, pexlib.C_TOL, pexlib.C_FLOOR_FF)
+
+
+
+# riscv's three nets #581 flagged, from one harden: OpenRCX fF, magic fF,
+# in-cell pin C (each cell master extracted alone), pins. Short nets on
+# x4 cells, where magic's flat read carries the cell's own pin C.
+RISCV_581 = {"_01537_": (1.226, 4.444, 2.827, 2),
+             "_02012_": (0.540, 3.666, 2.652, 3),
+             "_02015_": (1.551, 4.121, 2.193, 3)}
+
+
+def test_riscvs_581_nets_are_clean_less_their_in_cell_pin_c():
+    """#581: less a flat 0.4 fF a pin all three read 2.5x to 3.7x
+    OpenRCX; less what magic reads inside their own cells they agree."""
+    sp = {n: {"c_ff": rcx, "r_ohm": 50.0, "pins": pins}
+          for n, (rcx, _, _, pins) in RISCV_581.items()}
+    mc = {n: mag for n, (_, mag, _, _) in RISCV_581.items()}
+    mr = {n: 50.0 for n in RISCV_581}
+    cell = {n: inc for n, (_, _, inc, _) in RISCV_581.items()}
+    out = pexlib.compare(_nets(*RISCV_581), sp, mc, mr, {}, cell)
+    assert [r["net"] for r in out["nets"] if r["c_mismatch"]] == []
+    for n, (rcx, mag, _, pins) in RISCV_581.items():
+        assert pexlib._off(mag - 0.4 * pins, rcx, pexlib.C_TOL,
+                           pexlib.C_FLOOR_FF), n
+
+
+def test_def_net_pins_reads_masters_and_each_nets_cell_pins():
+    text = ("COMPONENTS 3 ;\n"
+            "- u1 gf180mcu_fd_sc_mcu7t5v0__nor2_4 + PLACED ( 0 0 ) N ;\n"
+            "- cnt\\[3\\] gf180mcu_fd_sc_mcu7t5v0__dffq_1 + PLACED"
+            " ( 9 0 ) N ;\n"
+            "- u2 gf180mcu_fd_sc_mcu7t5v0__inv_1\n  + PLACED ( 5 0 ) N ;\n"
+            "END COMPONENTS\n"
+            "NETS 2 ;\n"
+            "- n1 ( u1 ZN ) ( cnt\\[3\\] D )\n  ( u2 I ) + USE SIGNAL\n"
+            "  + ROUTED Metal2 ( 0 0 ) ( 10 0 ) Via1_HV ;\n"
+            "- io ( PIN io ) ( u2 ZN ) + ROUTED Metal1 ( 1 1 ) ( 2 1 ) ;\n"
+            "END NETS\n")
+    masters, conn = pexlib.def_net_pins(text)
+    assert masters == {"u1": "gf180mcu_fd_sc_mcu7t5v0__nor2_4",
+                       "cnt[3]": "gf180mcu_fd_sc_mcu7t5v0__dffq_1",
+                       "u2": "gf180mcu_fd_sc_mcu7t5v0__inv_1"}
+    assert conn == {"n1": [("u1", "ZN"), ("cnt[3]", "D"), ("u2", "I")],
+                    "io": [("u2", "ZN")]}
+    assert pexlib.def_net_pins("nothing\n") == ({}, {})
+
+
+def test_net_cell_c_sums_each_pins_in_cell_c_and_misses_count_zero():
+    pin_c = pexlib.cell_pin_c({
+        "nor2_4": "C0 ZN VSS 2.5f\nC1 A1 ZN 0.3f\n",
+        "inv_1": "C0 I VSS 0.4f\n"})
+    assert pin_c["nor2_4"]["ZN"] == pytest.approx(2.8)
+    masters = {"u1": "nor2_4", "u2": "inv_1", "u3": "unknown"}
+    conn = {"n1": [("u1", "ZN"), ("u2", "I")],
+            "n2": [("u3", "Z"), ("u2", "ZN")]}
+    got = pexlib.net_cell_c(masters, conn, pin_c)
+    assert got["n1"] == pytest.approx(3.2) and got["n2"] == 0.0
 
 
 # ------------------------------------------------------------ real tools
@@ -393,6 +462,68 @@ def test_magic_script_loads_the_calibrated_tech_first(tmp_path):
     plain = pexlib.magic_script(tmp_path / "t.tlef", [], tmp_path / "d.def",
                                 "top")
     assert "tech load" not in plain
+
+
+def test_magic_script_builds_no_resistor_network(tmp_path):
+    """#579: `extract do resistance` is full R extraction since magic
+    8.3.597 and stalls on a big die's power nets; parse_ext_r() needs only
+    the .ext's area and perimeter, so the script must not ask for it."""
+    script = pexlib.magic_script(tmp_path / "t.tlef", [],
+                                 tmp_path / "d.def", "top")
+    assert "extract do resistance" not in script
+    assert "extract do capacitance" in script
+    assert "extract do coupling" in script
+
+
+
+def test_magic_script_extracts_each_named_cell_alone_after_the_flat(
+        tmp_path):
+    script = pexlib.magic_script(tmp_path / "t.tlef", [],
+                                 tmp_path / "d.def", "top",
+                                 cells=["nor2_4", "inv_1"])
+    lines = script.splitlines()
+    flat = lines.index("ext2spice -o flat.spice")
+    assert lines[flat + 1:] == [
+        "load nor2_4", "select top cell", "extract all",
+        "ext2spice -o cells/nor2_4.spice",
+        "load inv_1", "select top cell", "extract all",
+        "ext2spice -o cells/inv_1.spice", "quit -noprompt"]
+    assert "cells/" not in pexlib.magic_script(
+        tmp_path / "t.tlef", [], tmp_path / "d.def", "top")
+
+
+
+def _fake_magic(cells_written):
+    def run(cmd, cwd, **kwargs):
+        d = Path(cwd)
+        (d / "flat.spice").write_text("C0 n1 VSS 3f\n", encoding="utf-8")
+        (d / "flat.ext").write_text("", encoding="utf-8")
+        for c in cells_written:
+            (d / "cells" / f"{c}.spice").write_text(
+                "C0 ZN VSS 2f\n", encoding="utf-8")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+    return run
+
+
+def test_extract_reads_each_cell_alone_and_refuses_a_missing_one(tmp_path):
+    files = [tmp_path / n for n in ("t.tlef", "c.lef", "d.def")]
+    for f in files:
+        f.write_text("x", encoding="utf-8")
+    args = (Path("eda"), None, files[0], [files[1]], files[2], "top",
+            tmp_path / "w", 10)
+    old = tmp_path / "w" / "cells"
+    old.mkdir(parents=True)
+    (old / "inv_1.spice").write_text("C0 I VSS 9f\n", encoding="utf-8")
+    two = (args[0], _fake_magic([]), *args[2:])
+    assert len(pexlib.extract(*two)) == 2
+    caps, _, pin_c = pexlib.extract(args[0], _fake_magic(["nor2_4"]),
+                                    *args[2:], cells=["nor2_4"])
+    assert caps["n1"] == 3.0 and pin_c["nor2_4"]["ZN"] == 2.0
+    assert list(pin_c) == ["nor2_4"]
+    # an old run's netlist is cleared, so a cell magic skipped refuses
+    with pytest.raises(pexlib.PexError, match="inv_1"):
+        pexlib.extract(args[0], _fake_magic(["nor2_4"]), *args[2:],
+                       cells=["nor2_4", "inv_1"])
 
 
 def _magic_tech(pdk_root: Path) -> Path:

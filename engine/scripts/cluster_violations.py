@@ -289,6 +289,12 @@ FIXER_HINTS: dict[str, str] = {
     "clock_uncertainty_below_budget": "harden",
     "clock_jitter_unknown_clock": "review",
     "clock_jitter_source_missing": "review",
+    # per-clock slack floors (#497): a clock under its floor is harden's
+    # to close; a floor on a clock no SDC makes, or that times no path,
+    # is the spec's - "review".
+    "clock_slack_below": "harden",
+    "clock_slack_unknown_clock": "review",
+    "clock_slack_no_path": "review",
 
     # drc (check_drc.py)
     "magic_drc_violation": "harden",

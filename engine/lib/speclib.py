@@ -29,6 +29,9 @@ exists, is the only artifact early enough):
     clock: {period_ns, domains, primary?}  optional, loose; primary must
                                  name a domain, and is required by harden
                                  when there is more than one
+    timing: {min_slack_ns: {clock: {setup?, hold?}}}  optional (#497);
+                                 each clock in clock.domains or
+                                 clock.jitter, each floor ns >= 0
     must_keep: [str]             optional
     regmap: rtl/<file>.rdl       optional (#95); the block's registers in
                                  SystemRDL, which engine/scripts/regmap.py
@@ -701,6 +704,29 @@ def si_bound_waivers(spec: dict) -> dict | None:
     return w
 
 
+def clock_slack_floors(spec: dict) -> dict | None:
+    """spec.yaml `timing.min_slack_ns` ({} when absent), or None when
+    malformed: {SDC clock name: {setup?: ns, hold?: ns}}, each floor a
+    number >= 0 and each clock naming at least one side (#497). The
+    timing gate holds that clock's worst slack at every corner to it."""
+    timing = spec.get("timing", {}) if isinstance(spec, dict) else {}
+    if not isinstance(timing, dict):
+        return {}
+    floors = timing.get("min_slack_ns", {})
+    if not isinstance(floors, dict):
+        return None
+    for name, sides in floors.items():
+        if (not isinstance(name, str) or not name.strip()
+                or not isinstance(sides, dict) or not sides
+                or not set(sides) <= {"setup", "hold"}):
+            return None
+        for v in sides.values():
+            if (not isinstance(v, (int, float)) or isinstance(v, bool)
+                    or not math.isfinite(v) or v < 0):
+                return None
+    return floors
+
+
 def matching_by_name(name) -> bool:
     """Does a measure's name say it is matching-sensitive? True when one
     of its `_`-separated tokens (case-insensitive) is in
@@ -1230,6 +1256,27 @@ def lint_spec(spec: dict, rel_path: str = "spec/spec.yaml") -> list[dict]:
         bad("bad_si_bound_waived",
             "'timing.si_bound_waived' takes {endpoint: non-empty reason}: "
             "each crosstalk-bound endpoint it excuses with why")
+
+    floors = clock_slack_floors(spec)
+    if floors is None:
+        bad("bad_min_slack",
+            "'timing.min_slack_ns' takes {clock: {setup?: ns, hold?: ns}}: "
+            "each floor a number >= 0, each clock with at least one side")
+    elif floors:
+        clock = spec.get("clock") if isinstance(spec.get("clock"), dict) \
+            else {}
+        domains = clock.get("domains")
+        jitter = clock.get("jitter")
+        known = set(domains if isinstance(domains, list) else []) | set(
+            jitter if isinstance(jitter, dict) else {})
+        unknown = sorted(n for n in floors if n not in known)
+        if unknown:
+            bad("min_slack_unknown_clock",
+                f"'timing.min_slack_ns' names clock(s) {unknown} that "
+                "spec.yaml declares nowhere (clock.domains, or a generated "
+                f"clock's clock.jitter entry; known: {sorted(known)}) - a "
+                "floor on no clock is checked against nothing",
+                refs=unknown)
 
     clock = spec.get("clock")
     if clock is not None:
