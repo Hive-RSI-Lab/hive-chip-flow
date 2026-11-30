@@ -424,8 +424,10 @@ def mim_count(netlist_text: str, cell: str) -> int:
             mult = 1
             for t in tokens[1:]:
                 key, _, val = t.partition("=")
-                if key.lower() == "m" and val.isdigit():
-                    mult = int(val)
+                if key.lower() == "m":
+                    num = netlistlib.spice_number(val)
+                    if num is not None:
+                        mult = int(round(num))
             if model in bodies and model not in seen:
                 n += mult * count(bodies[model], seen | {model})
             elif model.startswith(MIM_MODEL):

@@ -21,7 +21,7 @@ private routing channel above it:
            vbn_vco/vbp_vco tracks rise in metal4 at the block's left end
            to the rows above.
   mix_n    buffer NMOS pair (ABBA) and mirror load (ABBA), the vref
-           mirror bank (FLR BUFT BUFT B1 BUFT BUFT), MN_B2, startup,
+           mirror bank (FLR, m_buft BUFT about B1), MN_B2, startup,
            standby clamps, starve masters MN_V2IM/MN_ENV, V2I, ENS
   buf_p    buffer PMOS pair (ABBAABBA), PMOS mirror load (ABBA), the
            inverters' PMOS, MP_STL, UP switches, starve master PMOS pair
@@ -30,7 +30,8 @@ private routing channel above it:
   cp_n     pump NMOS mirror CPREF/CPREF2/DNS (ABCCBA), DN and trim
            switches, inverter NMOS, MN_CL
   cp_p     pump PMOS mirror CPREF/UPS (ABBA, 25 um units) and the
-           14-unit vbp bank, common centroid about its middle:
+           10 + m_buft unit vbp bank, common centroid about its middle
+           (vbp_bank); at m_buft = 4:
            BUFT T4 BUFT T4 T2 T1A B2 B1 T1B T2 T4 BUFT T4 BUFT
 
 The ring block is drawn for speed, not equal wire lengths: post-layout
@@ -215,6 +216,34 @@ RING_COLS = (
 INTERNAL = {f"n{k}" for k in range(1, 6)} | {f"p{k}" for k in range(1, 6)} \
     | {"ng"}
 
+
+def vref_bank(m: int = M_BUFT) -> list[str]:
+    """The vref mirror bank's MN_BUFT units about MN_B1: half each side,
+    the odd one on the left (FLR stands left of the bank)."""
+    left = (m + 1) // 2
+    return ["MN_BUFT"] * left + ["MN_B1"] + ["MN_BUFT"] * (m - left)
+
+
+def vbp_bank(m: int = M_BUFT) -> list[str]:
+    """The 10 + m unit vbp bank, common centroid about its middle: per
+    half, outer to inner, MP_BUFT and MP_T4 alternate (MP_BUFT first)
+    while both last, then T2 and T1; B2 B1 in the middle. An odd m puts
+    its last MP_BUFT between B2 and B1, on the centroid. m = 4 gives
+    BUFT T4 BUFT T4 T2 T1A B2 B1 T1B T2 T4 BUFT T4 BUFT."""
+    k, half = m // 2, []
+    buft, t4 = k, 2
+    while buft or t4:
+        if buft and (len(half) % 2 == 0 or not t4):
+            half.append("MP_BUFT")
+            buft -= 1
+        else:
+            half.append("MP_T4")
+            t4 -= 1
+    mid = ["MP_B2"] + ["MP_BUFT"] * (m % 2) + ["MP_B1"]
+    return (half + ["MP_T2", "MP_T1A"] + mid + ["MP_T1B", "MP_T2"]
+            + half[::-1])
+
+
 # rows bottom to top: (name, kind, items). An item is a device name (its
 # next unit) or "T" (a tap). Taps are also added wherever a row runs more
 # than TAP_RUN um without one.
@@ -222,9 +251,8 @@ ROWS = [
     ("ring", "ring", None),
     ("mix_n", "n", ["MN_BUF1", "MN_BUF2", "MN_BUF2", "MN_BUF1",
                     "MN_BUFL1", "MN_BUFL2", "MN_BUFL2", "MN_BUFL1",
-                    "MN_FLR", "MN_BUFT", "MN_BUFT", "MN_B1", "MN_BUFT",
-                    "MN_BUFT", "MN_B2", "MN_STD", "MN_STD", "MN_ST",
-                    "MN_STE", "MN_ENA", "MN_ENB",
+                    "MN_FLR", *vref_bank(), "MN_B2", "MN_STD", "MN_STD",
+                    "MN_ST", "MN_STE", "MN_ENA", "MN_ENB",
                     "MN_V2IM", "MN_ENV", "MN_V2I", "MN_V2I", "MN_ENS",
                     "MN_ENS"]),
     ("buf_p", "p", ["MP_BUF1", "MP_BUF2", "MP_BUF2", "MP_BUF1",
@@ -240,9 +268,7 @@ ROWS = [
                    "MN_SW1B", "MN_UPI", "MN_DNI", "MN_ENN", "MN_ENI",
                    "MN_CL", "MN_CL", "MN_CL", "MN_CL"]),
     ("cp_p", "p", ["MP_CPREF", "MP_UPS", "MP_UPS", "MP_CPREF",
-                   "MP_BUFT", "MP_T4", "MP_BUFT", "MP_T4", "MP_T2",
-                   "MP_T1A", "MP_B2", "MP_B1", "MP_T1B", "MP_T2",
-                   "MP_T4", "MP_BUFT", "MP_T4", "MP_BUFT"]),
+                   *vbp_bank()]),
 ]
 RES_ORDER = ["R1", "R_V2I", "RBIAS_TOP", "RBIAS_INT"]
 
@@ -833,10 +859,29 @@ MIM_ENC = 0.6      # draw_cap_mim's own bottom-plate margin
 # to the other cap's virtual plate (its top plate + 1.06), so 0.6 + 1.06
 # + 1.2 = 2.86, rounded up. Plates that met shorted vfilt to vctrl.
 CAP_SP = 3.0
+# GF180 MIMTM.8b/.11: one MIM cap, and the bottom plate it sits on, at
+# most 10000 um2. A larger side is refused, not drawn: it fails DRC, and
+# splitting it would need the schematic's C1 split the same way.
+MIM_SIDE_MAX = 100.0
 # A metal5 strap jog to another net's metal5 (a strap, or a cap counted
 # with the MIM_ENC its cell's metal5 may run past FuseTop): metal5 space
 # is under 0.5 (MT.2); 1.2 leaves room for a via landing beside it.
 M5_CLEAR = 1.2
+
+
+def check_jogs(jogs, m5):
+    """Refuse a metal5 strap jog closer than M5_CLEAR to a metal5 shape of
+    another net: a top plate with the cell's metal5 margin, a strap, or
+    another net's jog. Each shape is (net, x0, y0, x1, y1)."""
+    for i, (jnet, jx0, jy0, jx1, jy1) in enumerate(jogs):
+        for onet, ox0, oy0, ox1, oy1 in m5 + jogs[:i]:
+            if onet == jnet:
+                continue
+            gap = max(ox0 - jx1, jx0 - ox1, oy0 - jy1, jy0 - oy1)
+            if gap < M5_CLEAR:
+                raise layoutlib.LayoutError(
+                    f"the {jnet} strap jog comes {gap:.2f} um from {onet}'s "
+                    f"metal5 (< {M5_CLEAR})")
 
 
 def cap_box(name):
@@ -1006,6 +1051,11 @@ def generate():
     for cname, (ra, rb, x0, ct, cb) in sorted(CAP_PLACE.items(),
                                               key=lambda kv: kv[1][0]):
         tnet, bnet, side = CAPS[cname]
+        if side > MIM_SIDE_MAX + 1e-6:
+            raise layoutlib.LayoutError(
+                f"{cname}: a {side:g} um square MIM is over "
+                f"{MIM_SIDE_MAX:g} um a side (GF180 MIMTM.8b: at most "
+                "10000 um2 a cap)")
         fx0 = r5(x0 + MIM_ENC)
         fy0 = r5(row_y0[ra] + BOT_LIFT + MIM_ENC)
         for ox0, _oy0, ox1, oy1 in placed.values():
@@ -1060,17 +1110,7 @@ def generate():
             # column is one TRK_P away (the metal5 strap is 1.0 tall)
             via(top, px, yt, "via4", M4, M5)
             via(top, px, yt, "via3", M3, M4)
-    # a jog must clear every metal5 shape of another net (a top plate
-    # with the cell's metal5 margin, or a strap), or it shorts the nets
-    for jnet, jx0, jy0, jx1, jy1 in jogs:
-        for onet, ox0, oy0, ox1, oy1 in m5:
-            if onet == jnet:
-                continue
-            gap = max(ox0 - jx1, jx0 - ox1, oy0 - jy1, jy0 - oy1)
-            if gap < M5_CLEAR:
-                raise layoutlib.LayoutError(
-                    f"the {jnet} strap jog comes {gap:.2f} um from {onet}'s "
-                    f"metal5 (< {M5_CLEAR})")
+    check_jogs(jogs, m5)
     labels.sort(key=lambda lbl: PINS.index(lbl[0]))
     return layoutlib.finalize(top, CELL, labels)
 

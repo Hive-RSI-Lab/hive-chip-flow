@@ -1995,3 +1995,13 @@ def test_merged_mims_refuse_and_no_bench_runs(unlaunchable_eda, tmp_path,
     assert code == 1, out
     assert [v["kind"] for v in out["violations"]] == ["pex_devices_merged"]
     assert out["measured"] == {}
+
+
+def test_mim_count_reads_m_as_a_spice_number():
+    # m=2.0 and m=2 are the same two caps; a value that is no number
+    # (a parameter) leaves the instance counted once
+    for m in ("2", "2.0", "2e0"):
+        assert check_pex_sim.mim_count(
+            f"X1 a b cap_mim_2f0_m4m5_noshield m={m}\n", "pll") == 2
+    assert check_pex_sim.mim_count(
+        "X1 a b cap_mim_2f0_m4m5_noshield m={nm}\n", "pll") == 1

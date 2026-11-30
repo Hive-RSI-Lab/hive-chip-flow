@@ -93,11 +93,15 @@ r1_l:
   value: 0.00015
   min: 6e-05
   max: 0.00025
-# C1 side (square MIM): 2 fF/um2 -> 20 pF at 100 um
+# C1 side (square MIM): 2 fF/um2 -> 20 pF at 100 um. At most 100 um: one
+# MIM cap (and its shared bottom plate) is at most 10000 um2 (GF180
+# MIMTM.8b/.11); a bigger C1 needs a parallel MIM pair in the schematic
+# too (netgen does not merge unequal MIMs into one), which this block
+# does not draw
 c1_w:
   value: 0.0001
   min: 7e-05
-  max: 0.00011
+  max: 0.0001
 # C2 side (square MIM): 2 pF at 32 um, C2 <= C1/10
 c2_w:
   value: 3.2e-05
