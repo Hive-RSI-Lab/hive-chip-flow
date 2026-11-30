@@ -833,6 +833,25 @@ MIM_ENC = 0.6      # draw_cap_mim's own bottom-plate margin
 # to the other cap's virtual plate (its top plate + 1.06), so 0.6 + 1.06
 # + 1.2 = 2.86, rounded up. Plates that met shorted vfilt to vctrl.
 CAP_SP = 3.0
+# A metal5 strap jog to another net's metal5 (a strap, or a cap counted
+# with the MIM_ENC its cell's metal5 may run past FuseTop): metal5 space
+# is under 0.5 (MT.2); 1.2 leaves room for a via landing beside it.
+M5_CLEAR = 1.2
+
+
+def check_jogs(jogs, m5):
+    """Refuse a metal5 strap jog closer than M5_CLEAR to a metal5 shape of
+    another net: a top plate with the cell's metal5 margin, a strap, or
+    another net's jog. Each shape is (net, x0, y0, x1, y1)."""
+    for i, (jnet, jx0, jy0, jx1, jy1) in enumerate(jogs):
+        for onet, ox0, oy0, ox1, oy1 in m5 + jogs[:i]:
+            if onet == jnet:
+                continue
+            gap = max(ox0 - jx1, jx0 - ox1, oy0 - jy1, jy0 - oy1)
+            if gap < M5_CLEAR:
+                raise layoutlib.LayoutError(
+                    f"the {jnet} strap jog comes {gap:.2f} um from {onet}'s "
+                    f"metal5 (< {M5_CLEAR})")
 
 
 def cap_box(name):
@@ -997,6 +1016,8 @@ def generate():
     # strap runs right at its own net's track height to a via4+via3 stack
     # on that track, beside the cap.
     placed = {}   # cap -> its top plate's (x0, y0, x1, y1)
+    jogs = []     # (net, x0, y0, x1, y1) of each metal5 strap jog
+    m5 = []       # (net, x0, y0, x1, y1) of every other metal5 shape here
     for cname, (ra, rb, x0, ct, cb) in sorted(CAP_PLACE.items(),
                                               key=lambda kv: kv[1][0]):
         tnet, bnet, side = CAPS[cname]
@@ -1016,6 +1037,8 @@ def generate():
                     f"{cname}'s top plate is {max(gx, gy):.2f} um from "
                     f"{oname}'s (< {CAP_SP})")
         placed[cname] = (fx0, fy0, fx1, fy1)
+        m5.append((tnet, fx0 - MIM_ENC, fy0 - MIM_ENC, fx1 + MIM_ENC,
+                   fy1 + MIM_ENC))
         cap_top = fy1 + MIM_ENC
         if rb is not None and cap_top + M4_KEEP > chan_y[rb + 1] - TRK_W:
             raise layoutlib.LayoutError(
@@ -1027,19 +1050,32 @@ def generate():
             yt = track_y(net, ci)
             lo, hi = ((fy0 + 1.0, fy1 - 1.0) if plate == "top"
                       else (fy0 + 0.4, fy1 - 0.4))
-            if not lo <= yt <= hi:
+            px = port_x[f"{cname}.{plate}"]
+            x_from = fx1 - 1.0 if plate == "top" else vx
+            if plate == "top" and not lo <= yt <= hi:
+                # a plate shorter than the span to its net's track (C2
+                # up to ~31 um at some sizings, C11k): the strap leaves it
+                # at its nearest edge and jogs up or down to the track,
+                # in metal5, which only the caps and their straps use
+                ys = min(max(yt, lo), hi)
+                rect(top, x_from - 0.5, min(ys, yt) - 0.5, x_from + 0.5,
+                     max(ys, yt) + 0.5, M5)
+                jogs.append((net, x_from - 0.5, min(ys, yt) - 0.5,
+                             x_from + 0.5, max(ys, yt) + 0.5))
+            elif not lo <= yt <= hi:
                 raise layoutlib.LayoutError(
                     f"{cname}.{plate}: track {net} y={yt:.2f} is off the "
                     f"plate ({lo:.2f}..{hi:.2f})")
-            px = port_x[f"{cname}.{plate}"]
-            x_from = fx1 - 1.0 if plate == "top" else vx
             if plate == "bot":
                 via(top, vx, yt, "via4", M4, M5, land=1.0)
             rect(top, x_from - 0.5, yt - 0.5, px + 0.5, yt + 0.5, M5)
+            m5.append((net, min(x_from, vx) - 0.5, yt - 0.5, px + 0.5,
+                       yt + 0.5))
             # metal4 landing kept to a track's width: the next metal4
             # column is one TRK_P away (the metal5 strap is 1.0 tall)
             via(top, px, yt, "via4", M4, M5)
             via(top, px, yt, "via3", M3, M4)
+    check_jogs(jogs, m5)
     labels.sort(key=lambda lbl: PINS.index(lbl[0]))
     return layoutlib.finalize(top, CELL, labels)
 
