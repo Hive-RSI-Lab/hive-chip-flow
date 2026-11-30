@@ -9,7 +9,8 @@ module r2r_dac_digital (
     input  wire [1:0] mode,
     input  wire       slow,
     output reg  [7:0] dac_code,
-    output wire [7:0] uo_out
+    output wire [7:0] uo_out,
+    output wire [7:0] uio_en
 );
   reg [7:0] code_reg;
   reg [7:0] cnt;
@@ -334,5 +335,8 @@ module r2r_dac_digital (
   end
 
   assign uo_out = dac_code;
+  // uio[2:0] carry mode and slow in, so their output enables stay low;
+  // uio[7:3] drive dac_code[7:3] out
+  assign uio_en = 8'b1111_1000;
 endmodule
 `default_nettype wire

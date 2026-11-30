@@ -18,6 +18,9 @@ signals:
     level: cmos_3v3
     domain: clk_sys
     width: 8
+    # pad: true keeps dac_code on uio_out in the top as in the digital tile,
+    # so the uio_en port's enables on uio[7:3] have a driver there too (#511)
+    pad: true
     load: {pin: gf180mcu_fd_sc_mcu7t5v0__buf_20/I, count: 1, note: "each bit is the input of one ladder switch driver, xd0..xd7 in the macro"}
 # Analog-cell pins brought out to the Tiny Tapeout analog pads ua[k], read
 # by check_top_harden. One analog pin, the brief's minimum.
