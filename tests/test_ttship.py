@@ -732,8 +732,10 @@ def test_workflow_staged_before_the_png_report_is_refused(tmp_path):
     assert rules(problems) == ["tt_png_unreported"]
 
 
-def test_png_report_rule_leaves_a_tile_without_a_shipped_netlist_gate(tmp_path):
-    # An msde tile may keep its own workflow: tt_gl_test_missing's scope.
+def test_png_report_rule_covers_a_tile_without_a_shipped_netlist(tmp_path):
+    # An msde tile may keep its own workflow (tt_gl_test_missing leaves it
+    # alone), but its custom_gds step hides a failed render all the same
+    # (#507): the report step is checked with or without gl_is_shipped.
     ws = make_ws(tmp_path)
     tree = staged(ws)
     wf = tree / ".github/workflows/gds.yaml"
@@ -741,4 +743,5 @@ def test_png_report_rule_leaves_a_tile_without_a_shipped_netlist_gate(tmp_path):
     sign = ttship.signoff(ws, pdk_hash=pdk_hash())
     assert "tt_png_unreported" in rules(ttship.ship_problems(tree, sign)[0])
     problems, _ = ttship.ship_problems(tree, {**sign, "gl_is_shipped": False})
-    assert "tt_png_unreported" not in rules(problems)
+    assert "tt_png_unreported" in rules(problems)
+    assert "tt_gl_test_missing" not in rules(problems)

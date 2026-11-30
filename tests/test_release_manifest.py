@@ -415,6 +415,27 @@ def test_stage_analog_lays_out_what_assemble_does(tmp_path, capsys):
     assert code == 0, out
 
 
+def test_msde_kept_workflow_without_png_report_refuses(tmp_path, capsys):
+    """#507: an msde tile's own kept workflow (like the PLL's) runs
+    custom_gds, whose PNG render fails quietly; with no report step after
+    it the release refuses with tt_png_unreported."""
+    ws = make_msde_tile(tmp_path, overlay=True)
+    repo = tmp_path / "repo"
+    (repo / ".github" / "workflows").mkdir(parents=True)
+    wf = "".join(l for l in ttship.default_workflow().splitlines(keepends=True)
+                 if not l.startswith(ttship.WF_HEADER))
+    assert ttship.PNG_REPORT_STEP in wf
+    wf = wf.replace(ttship.PNG_REPORT_STEP, "\n")
+    (repo / ".github/workflows/gds.yaml").write_text(wf)
+    code = check_release.main(["--workspace", str(ws), "--tt-repo",
+                               str(repo)])
+    out = json.loads(capsys.readouterr().out)
+    assert code == 1, out
+    assert (repo / ".github/workflows/gds.yaml").read_text() == wf
+    assert any(v["msg"].startswith("tt_png_unreported")
+               for v in out["violations"]), out["violations"]
+
+
 def test_stage_analog_without_overlay_uses_top(tmp_path, capsys):
     ws = make_msde_tile(tmp_path)
     released(ws, capsys)
