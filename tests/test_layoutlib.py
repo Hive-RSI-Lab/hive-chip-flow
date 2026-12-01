@@ -610,6 +610,17 @@ def test_magic_tech_writes_a_split_tech_whole_with_nothing_to_fix(
         + POLY_TECH)
 
 
+def test_poly_body_caps_reads_a_split_tech(tmp_path, monkeypatch):
+    pdk = fake_pdk(tmp_path, monkeypatch)
+    whole = layoutlib.poly_body_caps()
+    main = layoutlib.magic_tech_source()
+    text = main.read_text(encoding="utf-8")
+    main.write_text(text.replace(POLY_TECH, "include gf180mcuD-extract\n"),
+                    encoding="utf-8")
+    split_tech(pdk, {"gf180mcuD-extract": POLY_TECH})
+    assert layoutlib.poly_body_caps() == whole
+
+
 def test_read_magic_tech_refuses_a_missing_or_looping_part(tmp_path):
     (tmp_path / "a.tech").write_text("tech\ninclude b\n", encoding="utf-8")
     with pytest.raises(layoutlib.LayoutError, match="no b.tech"):

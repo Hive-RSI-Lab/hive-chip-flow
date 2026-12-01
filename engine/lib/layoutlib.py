@@ -1240,16 +1240,14 @@ def poly_body_caps(variant: str | None = None) -> tuple[dict, dict]:
     """(tech poly C at `variant`, {model: model body C}) from the PDK's
     magic tech and ngspice model file."""
     import netlistlib
-    root = pdk_root()
-    tech_path = root / "libs.tech" / "magic" / f"{root.name}.tech"
-    model_path = root / "libs.tech" / "ngspice" / netlistlib.PDK_NGSPICE_FILES[0]
+    tech_path = magic_tech_source()
+    model_path = (pdk_root() / "libs.tech" / "ngspice"
+                  / netlistlib.PDK_NGSPICE_FILES[0])
     for p in (tech_path, model_path):
         if not p.is_file():
             raise LayoutError(f"no {p.name} in the PDK to read poly "
                               "resistor C from")
-    tech = tech_poly_caps(
-        tech_path.read_text(encoding="utf-8", errors="replace"),
-        tech_path.name, variant)
+    tech = tech_poly_caps(read_magic_tech(tech_path), tech_path.name, variant)
     models = model_poly_body_c(
         model_path.read_text(encoding="utf-8", errors="replace"),
         model_path.name, tech["models"])
