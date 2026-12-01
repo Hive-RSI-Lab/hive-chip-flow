@@ -270,6 +270,7 @@ def versions(ws: Path, skill: str, record: dict) -> dict:
                open_pdks=sign.get("open_pdks") or pdk.get("open_pdks"),
                ciel=pdk.get("ciel"),
                precheck_tt_support_tools=sign.get("tt_support_tools"),
+               precheck_drift=record.get("precheck_drift"),
                checker_version=checklib.CHECKER_VERSION,
                toolchain=toolchain_versions())
     return out

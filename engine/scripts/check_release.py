@@ -74,6 +74,13 @@ log/) refuses as `clean_checkout_stale`, naming the gates and the ignored
 paths their inputs hash, instead of reading stale in the next clone. A
 workspace git would not commit (outside a work tree, or ignored whole) is
 recorded as not checked, never as passed.
+
+A tile also needs a fresh precheck drift verdict (#512): its
+reports/precheck_drift.json (precheck_drift.py --out) must pass, be for
+the tt-support-tools commit VENDORED.md pins now, and be at most
+--max-drift-age-d days old. A missing, failing, other-pin or stale one
+refuses as `precheck_drift_unrecorded`; a passing one is written into the
+manifest's versions and the tt_submission record.
 """
 from __future__ import annotations
 
@@ -95,6 +102,7 @@ import checklib  # noqa: E402
 import attest as attest_mod  # noqa: E402
 import manifestlib  # noqa: E402
 import measurelib  # noqa: E402
+import precheck_drift  # noqa: E402
 import qorlib  # noqa: E402
 import speclib  # noqa: E402
 import statelib  # noqa: E402
@@ -335,10 +343,66 @@ def qor_record_problems(ws: Path, harden_gate: str) -> list[str]:
             "records QoR, tool versions and its config hash"]
 
 
+DRIFT_REPORT = "reports/precheck_drift.json"
+
+
+def precheck_drift_verdict(ws: Path, max_age_d: float
+                           ) -> tuple[list[str], dict | None]:
+    """#512: the shuttle runs upstream's precheck, not the vendored one, so
+    a tile ships only with a fresh passing drift verdict for today's pin.
+    Returns (problems, verdict); the verdict is None unless it holds."""
+    from datetime import datetime, timezone
+    fix = (f"run `bin/eda python engine/scripts/precheck_drift.py --out "
+           f"<workspace>/{DRIFT_REPORT}` and release again")
+    try:
+        doc = json.loads((ws / DRIFT_REPORT).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return [f"precheck_drift_unrecorded: {DRIFT_REPORT} is missing; "
+                + fix], None
+    except (OSError, ValueError):
+        return [f"precheck_drift_unrecorded: {DRIFT_REPORT} is not "
+                "readable JSON; " + fix], None
+    if not isinstance(doc, dict):
+        doc = {}
+    why = []
+    pin = precheck_drift.vendored_pin()
+    if doc.get("pin") != pin:
+        why.append(f"it is for pin {str(doc.get('pin'))[:8]}, VENDORED.md "
+                   f"pins {pin[:8]}")
+    try:
+        when = datetime.fromisoformat(str(doc.get("generated_at")))
+        if when.tzinfo is None:
+            raise ValueError("no time zone")
+        age_d = (datetime.now(timezone.utc) - when).total_seconds() / 86400
+    except ValueError:
+        why.append("it has no readable generated_at")
+    else:
+        if age_d > max_age_d:
+            why.append(f"it is {age_d:.1f} days old (bound {max_age_d:g})")
+        elif age_d < -1 / 24:
+            why.append("its generated_at is in the future")
+    if doc.get("status") != "pass":
+        kinds = sorted({v.get("kind") for v in doc.get("violations") or []
+                        if isinstance(v, dict)} - {None})
+        why.append(f"its status is {doc.get('status')!r}"
+                   + (f" ({', '.join(kinds)})" if kinds else ""))
+    if why:
+        return [f"precheck_drift_unrecorded: {DRIFT_REPORT} does not hold: "
+                + "; ".join(why) + "; " + fix], None
+    return [], {"status": "pass", "pin": pin,
+                "upstream_ref": doc.get("upstream_ref"),
+                "head": doc.get("head"),
+                "generated_at": doc.get("generated_at"),
+                "report": DRIFT_REPORT}
+
+
 def run(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--workspace", required=True, help="block workspace")
     ap.add_argument("--max-report-age-h", type=float, default=24.0)
+    ap.add_argument("--max-drift-age-d", type=float, default=7.0,
+                    help="oldest precheck drift verdict a tile may ship "
+                    "with, in days (#512)")
     ap.add_argument("--tt-repo", help="the Tiny Tapeout repo to stage and "
                     "check (default: <workspace>/release/tt)")
     ap.add_argument("--out", help="write result JSON here instead of stdout")
@@ -378,9 +442,14 @@ def run(argv=None):
         missing = qor_record_problems(ws, harden_gate)
         if missing:
             att, problems = None, problems + missing
+        drift, verdict = precheck_drift_verdict(ws, args.max_drift_age_d)
+        if drift:
+            att, problems = None, problems + drift
         ship, tt_record = ttship.release_check(ws, repo, skill=skill)
         if ship:
             att, problems = None, problems + ship
+        if tt_record is not None:
+            tt_record["precheck_drift"] = verdict
         if tt_record:
             entries, untied = manifestlib.deliverables(ws, skill, repo, tt_record,
                                                        waivers)
@@ -427,6 +496,8 @@ def run(argv=None):
                            if p.startswith("deliverable_untied")
                            else "qor_record_missing"
                            if p.startswith("qor_record_missing")
+                           else "precheck_drift_unrecorded"
+                           if p.startswith("precheck_drift_unrecorded")
                            else "gate_not_ready", [], p, "attest")
         for p in problems
     ]
