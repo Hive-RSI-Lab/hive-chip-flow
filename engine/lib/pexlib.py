@@ -40,7 +40,17 @@ past both C_TOL - the larger figure over the smaller, either way round -
 and C_FLOOR_FF. On counter8 no net is flagged, and scaling OpenRCX's C
 by 0.5, 1.5 or 2 flags 26, 15 and 29 of its 29 nets of 2 fF or more; on
 riscv 32 of 8535 nets are flagged, against 1324 with the flat 0.4 fF.
-R is a mismatch past both R_TOL and R_FLOOR_OHM, the same way.
+R is a mismatch past both R_TOL and R_FLOOR_OHM, the same way, with the
+same in-cell correction (issue #625): flattened, a cell's pin metal is
+part of the net's node, so magic's lumped R counts the whole pin finger,
+which OpenRCX (from the pin's access point) never extracts. An x4 cell's
+output finger is about 10 ohm of Metal1: on hive-demo's `_0325_`
+(aoi211_4 ZN to oai21_4 A1, Metal2/Metal3 and four vias, no Metal1
+wire) magic read 36.7 ohm against OpenRCX's 23.2, all 12.7 ohm of
+its Metal1 being the two pins (10.1 + 2.6 ohm extracted alone); less
+them, 24.0 ohm, x1.03. cell_pin_r() reads each master's own .ext from
+the same per-cell extraction and net_cell_c() sums it over the net's
+pins.
 """
 from __future__ import annotations
 
@@ -476,6 +486,22 @@ def net_cell_c(masters: dict[str, str],
             for net, pins in conn.items()}
 
 
+def cell_pin_r(work_dir: Path,
+               cells: list[str]) -> dict[str, dict[str, float]]:
+    """{master: {pin: ohm}}: parse_ext_r() of the .ext magic writes for
+    each master extracted on its own (extract(..., cells=...)), the R of
+    its pin metal inside the cell (#625). A master with no .ext has no
+    figure: net_cell_c() then counts 0, so magic reads that net high - a
+    false alarm, never a hidden mismatch."""
+    out: dict[str, dict[str, float]] = {}
+    for c in cells:
+        f = Path(work_dir) / f"{c}.ext"
+        if f.is_file():
+            out[c] = parse_ext_r(f.read_text(encoding="utf-8",
+                                             errors="replace"))
+    return out
+
+
 # ---------------------------------------------------------------- comparison
 
 def _ratio(a: float, b: float) -> float | None:
@@ -493,16 +519,20 @@ def _off(a: float, b: float, tol: float, floor: float) -> bool:
 def compare(nets, spef: dict[str, dict],
             magic_c: dict[str, float], magic_r: dict[str, float],
             via_r: dict[str, float],
-            cell_c: dict[str, float] | None = None) -> dict:
+            cell_c: dict[str, float] | None = None,
+            cell_r: dict[str, float] | None = None) -> dict:
     """Per-net magic/OpenRCX ratios for the named nets ((net, slack) or
     (net, slack, side)) and what is out of tolerance. A net either
     extractor has no figure for is `unmatched`. magic keeps a DEF name's
     escapes (`cnt\\[3\\]`); OpenSTA and the SPEF side drop them, so
     magic's names are unescaped here. C is judged with the net's in-cell
-    pin C (cell_c, net_cell_c()) and C_PIN_FF per pin off magic's figure."""
+    pin C (cell_c, net_cell_c()) and C_PIN_FF per pin off magic's figure,
+    R with the net's in-cell pin R (cell_r, net_cell_c() over
+    cell_pin_r()) off magic's lumped figure before the vias go on."""
     magic_c = {unescape(k): v for k, v in magic_c.items()}
     magic_r = {unescape(k): v for k, v in magic_r.items()}
     cell_c = cell_c or {}
+    cell_r = cell_r or {}
     rows, unmatched = [], []
     for name, slack, *side in nets:
         s = spef.get(name)
@@ -514,6 +544,9 @@ def compare(nets, spef: dict[str, dict],
         in_cell = cell_c.get(name, 0.0)
         mc_adj = max(mc - in_cell - C_PIN_FF * pins, 0.0)
         mr = magic_r.get(name, 0.0) + via_r.get(name, 0.0)
+        in_cell_r = cell_r.get(name, 0.0)
+        mr_adj = (max(magic_r.get(name, 0.0) - in_cell_r, 0.0)
+                  + via_r.get(name, 0.0))
         row = {"net": name, "slack_ns": round(slack, 4),
                "rcx_c_ff": round(s["c_ff"], 4), "magic_c_ff": round(mc, 4),
                "c_ratio": _ratio(mc, s["c_ff"]), "pins": pins,
@@ -521,11 +554,14 @@ def compare(nets, spef: dict[str, dict],
                "magic_c_less_pins_ff": round(mc_adj, 4),
                "c_ratio_less_pins": _ratio(mc_adj, s["c_ff"]),
                "rcx_r_ohm": round(s["r_ohm"], 3), "magic_r_ohm": round(mr, 3),
-               "r_ratio": _ratio(mr, s["r_ohm"])}
+               "r_ratio": _ratio(mr, s["r_ohm"]),
+               "magic_in_cell_r_ohm": round(in_cell_r, 3),
+               "magic_r_less_pins_ohm": round(mr_adj, 3),
+               "r_ratio_less_pins": _ratio(mr_adj, s["r_ohm"])}
         if side:
             row["side"] = side[0]
         row["c_mismatch"] = _off(mc_adj, s["c_ff"], C_TOL, C_FLOOR_FF)
-        row["r_mismatch"] = _off(mr, s["r_ohm"], R_TOL,
+        row["r_mismatch"] = _off(mr_adj, s["r_ohm"], R_TOL,
                                  R_FLOOR_OHM)
         rows.append(row)
     return {"nets": rows, "unmatched": unmatched,
@@ -562,7 +598,8 @@ def extract(eda_bin: Path, run_tool, tech_lef: Path, lefs: list[Path],
         if not Path(p).is_file():
             raise PexError(f"no {label} at {p}")
     work_dir.mkdir(parents=True, exist_ok=True)
-    for stale in ("flat.spice", "flat.ext"):
+    for stale in ["flat.spice", "flat.ext"] + [f"{c}.ext"
+                                               for c in cells or []]:
         (work_dir / stale).unlink(missing_ok=True)
     cell_dir = work_dir / "cells"
     if cells:
