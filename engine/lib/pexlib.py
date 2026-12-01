@@ -257,18 +257,26 @@ def load_sidewall_cal(path: Path = SIDEWALL_CAL) -> dict:
     return cal
 
 
+def read_tech(pdk_tech: Path) -> str:
+    """The whole text of a magic tech file, its `include` parts inlined
+    (layoutlib.read_magic_tech): the copy calibrated_tech() writes is loaded
+    from the work dir, where magic would not find the parts."""
+    import layoutlib  # stdlib only; imported here to keep pexlib's own light
+    try:
+        return layoutlib.read_magic_tech(pdk_tech)
+    except layoutlib.LayoutError as exc:
+        raise PexError(f"the PDK's magic tech: {exc}") from exc
+
+
 def calibrated_tech(pdk_tech: Path, out: Path, cal: dict | None = None):
     """Write to `out` a copy of the PDK's magic tech whose first (nominal)
     `defaultsidewall allmN metalN c off` line per calibrated layer carries
     the calibration's c and off (#395: magic applies about half the rule's
     coupling). A line whose PDK figures are not the ones the calibration
-    was fitted from is a refusal: the PDK moved under it."""
+    was fitted from is a refusal: the PDK moved under it. A split tech is
+    written whole (read_tech)."""
     cal = load_sidewall_cal() if cal is None else cal
-    try:
-        text = Path(pdk_tech).read_text(encoding="utf-8")
-    except OSError as exc:
-        raise PexError(f"cannot read the PDK's magic tech {pdk_tech}: "
-                       f"{exc}") from exc
+    text = read_tech(pdk_tech)
     for layer, v in cal.items():
         n = re.fullmatch(r"Metal(\d)", layer)
         if not n:

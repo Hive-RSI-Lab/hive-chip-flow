@@ -782,6 +782,45 @@ def magic_tech_source() -> Path:
     return pdk_root() / "libs.tech" / "magic" / f"{pdk_root().name}.tech"
 
 
+# A magic tech file can be split: open_pdks from bb8c82e (1.0.620) installs
+# gf180mcuD.tech saying `include gf180mcuD-cifout`, `-cifin`, `-drc` and
+# `-extract`, with those sections in the part files beside it. magic opens a
+# part by its name with ".tech" always added (utils/path.c PaLockOpen), from
+# ".", its system path, then the including file's own directory
+# (utils/tech.c), and nests them. So a reader of the tech's text must read
+# the parts too, and a copy of the tech written anywhere else must carry them.
+_TECH_INCLUDE_RE = re.compile(r"^[ \t]*include[ \t]+(\S+)[^\n]*\n?", re.M)
+
+
+def read_magic_tech(path, _seen: tuple = ()) -> str:
+    """The text of magic tech file `path` with each `include NAME` line
+    replaced by NAME.tech's text from the including file's directory
+    (nested includes too): the whole tech magic loads, as one file. A part
+    that is missing or includes itself is a LayoutError."""
+    path = Path(path)
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        raise LayoutError(f"cannot read magic tech {path}: {exc}") from exc
+    seen = _seen + (path.resolve(),)
+    out, at = [], 0
+    for m in _TECH_INCLUDE_RE.finditer(text):
+        part = path.parent / (m.group(1) + ".tech")
+        if not part.is_file():
+            raise LayoutError(
+                f"{path} says `include {m.group(1)}` but there is no "
+                f"{part.name} beside it, so the tech magic would load is "
+                "incomplete")
+        if part.resolve() in seen:
+            raise LayoutError(f"{path} includes {part.name} inside itself")
+        body = read_magic_tech(part, seen)
+        out += [text[at:m.start()], body if body.endswith("\n") or not body
+                else body + "\n"]
+        at = m.end()
+    out.append(text[at:])
+    return "".join(out)
+
+
 # The PDK's pnp rules (#285) give the collector as the one terminal and the
 # emitter's *pdiff as the substrate:
 #   device msubcircuit pnp_10p00x10p00 pnp pwell,space/w *pdiff error a2>99.0 a2<101.0
@@ -995,12 +1034,14 @@ def magic_tech(work_dir) -> Path | None:
     the split Schottky diode, the hidden P-varactor terminals), written
     into work_dir, or None when the PDK already has them all right.
     Refuses a tech file that has neither the fault nor its fix, rather
-    than guess."""
+    than guess. A split tech (`include` parts) is checked and written
+    whole, its parts inlined: magic runs on a copy staged away from the
+    PDK's directory, where it would not find them."""
     src = magic_tech_source()
     if not src.is_file():
         raise LayoutError(f"no magic tech file at {src}")
     orig = src.read_text(encoding="utf-8", errors="replace")
-    text = orig
+    text = read_magic_tech(src)
     if _RM1_FIX not in text:
         if text.count(_RM1_TYPO) != 1:
             raise LayoutError(
@@ -1199,16 +1240,14 @@ def poly_body_caps(variant: str | None = None) -> tuple[dict, dict]:
     """(tech poly C at `variant`, {model: model body C}) from the PDK's
     magic tech and ngspice model file."""
     import netlistlib
-    root = pdk_root()
-    tech_path = root / "libs.tech" / "magic" / f"{root.name}.tech"
-    model_path = root / "libs.tech" / "ngspice" / netlistlib.PDK_NGSPICE_FILES[0]
+    tech_path = magic_tech_source()
+    model_path = (pdk_root() / "libs.tech" / "ngspice"
+                  / netlistlib.PDK_NGSPICE_FILES[0])
     for p in (tech_path, model_path):
         if not p.is_file():
             raise LayoutError(f"no {p.name} in the PDK to read poly "
                               "resistor C from")
-    tech = tech_poly_caps(
-        tech_path.read_text(encoding="utf-8", errors="replace"),
-        tech_path.name, variant)
+    tech = tech_poly_caps(read_magic_tech(tech_path), tech_path.name, variant)
     models = model_poly_body_c(
         model_path.read_text(encoding="utf-8", errors="replace"),
         model_path.name, tech["models"])
@@ -2409,8 +2448,7 @@ def run_magic_extract(work_dir, gds_path, topcell: str, *, parasitics: bool,
                     "before -> after): " + ", ".join(
                         f"{net} {a:g} -> {b:g}"
                         for net, (a, b) in restored.items()) + "\n")
-        tech_text = (tech or magic_tech_source()).read_text(
-            encoding="utf-8", errors="replace")
+        tech_text = read_magic_tech(tech or magic_tech_source())
         moved, passes = {}, None
         if _has_mim(tech_text, pex_text):
             m = _EXT_STYLE_RE.search(ext_text)

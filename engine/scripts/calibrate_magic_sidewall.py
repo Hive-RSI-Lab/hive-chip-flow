@@ -176,7 +176,7 @@ def run(argv):
         if not p.is_file():
             raise pexlib.PexError(f"no {what} at {p}: install {PDK} "
                                   "(eda python engine/scripts/check_env.py)")
-    pdk_c = pdk_rules(ctx["mtech"].read_text(encoding="utf-8"))
+    pdk_c = pdk_rules(pexlib.read_tech(ctx["mtech"]))
     work = Path(a.work) if a.work else Path(tempfile.mkdtemp(prefix=SCRIPT))
 
     ref, fits = {}, {}

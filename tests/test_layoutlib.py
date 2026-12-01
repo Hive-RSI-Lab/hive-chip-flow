@@ -570,6 +570,68 @@ def test_magic_tech_refuses_an_unknown_rm1_mapping(tmp_path, monkeypatch):
         layoutlib.magic_tech(tmp_path)
 
 
+def split_tech(pdk, parts):
+    """Write each {name: text} as a part beside the fake PDK's main tech."""
+    for name, text in parts.items():
+        (pdk / "libs.tech" / "magic" / f"{name}.tech").write_text(
+            text, encoding="utf-8")
+
+
+def test_magic_tech_fixes_a_split_tech_and_writes_it_whole(tmp_path,
+                                                           monkeypatch):
+    # open_pdks from 1.0.620 splits the tech (#642): the rm1 typo is in the
+    # cifin part, the pnp rules in the extract part, which nests another
+    pdk = fake_pdk(tmp_path, monkeypatch,
+                   tech="tech\nend\ninclude gf180mcuD-cifin\n",
+                   pnp="include gf180mcuD-extract\n")
+    split_tech(pdk, {"gf180mcuD-cifin": " calma MET2RES 110 11\n",
+                     "gf180mcuD-extract": PNP_TYPO + "  include  ext2 \n",
+                     "ext2": " defaultsidewall allm1 metal1 1 2"})
+    work = tmp_path / "w"
+    work.mkdir()
+    text = layoutlib.magic_tech(work).read_text(encoding="utf-8")
+    assert "include" not in text
+    assert text.startswith("tech\nend\n calma MET1RES 110 11\n")
+    assert (" device msubcircuit pnp_10p00x00p42 pnp *pdiff pwell,space/w"
+            " a1>4.1 a1<4.3\n") in text
+    assert " defaultsidewall allm1 metal1 1 2\n" + DIODES_FIXED in text
+
+
+def test_magic_tech_writes_a_split_tech_whole_with_nothing_to_fix(
+        tmp_path, monkeypatch):
+    # magic runs on a copy staged in a fresh dir, where it would not find
+    # the parts, so a split tech is written even when every fix is in
+    pdk = fake_pdk(tmp_path, monkeypatch, tech="include gf180mcuD-cifin\n")
+    split_tech(pdk, {"gf180mcuD-cifin": " calma MET1RES 110 11\n"})
+    out = layoutlib.magic_tech(tmp_path)
+    assert out is not None
+    assert out.read_text(encoding="utf-8") == (
+        " calma MET1RES 110 11\n" + PNP_FIXED + DIODES_FIXED + PVAR_FIXED
+        + POLY_TECH)
+
+
+def test_poly_body_caps_reads_a_split_tech(tmp_path, monkeypatch):
+    pdk = fake_pdk(tmp_path, monkeypatch)
+    whole = layoutlib.poly_body_caps()
+    main = layoutlib.magic_tech_source()
+    text = main.read_text(encoding="utf-8")
+    main.write_text(text.replace(POLY_TECH, "include gf180mcuD-extract\n"),
+                    encoding="utf-8")
+    split_tech(pdk, {"gf180mcuD-extract": POLY_TECH})
+    assert layoutlib.poly_body_caps() == whole
+
+
+def test_read_magic_tech_refuses_a_missing_or_looping_part(tmp_path):
+    (tmp_path / "a.tech").write_text("tech\ninclude b\n", encoding="utf-8")
+    with pytest.raises(layoutlib.LayoutError, match="no b.tech"):
+        layoutlib.read_magic_tech(tmp_path / "a.tech")
+    (tmp_path / "b.tech").write_text("include a\n", encoding="utf-8")
+    with pytest.raises(layoutlib.LayoutError, match="a.tech inside itself"):
+        layoutlib.read_magic_tech(tmp_path / "a.tech")
+    with pytest.raises(layoutlib.LayoutError, match="cannot read"):
+        layoutlib.read_magic_tech(tmp_path / "none.tech")
+
+
 def test_magic_tech_selects_each_pnp_on_its_emitter_area(tmp_path, monkeypatch):
     # the PDK's rules give *pdiff as the substrate, so a2 is 0 and the
     # first rule names every pnp (#285); the fix makes the emitter
