@@ -1573,23 +1573,18 @@ def _has_mim(tech_text: str, pex_text: str) -> bool:
                if line[:1] in "xX" for tok in line.split()[1:])
 
 
-def mim_plate_areacaps(tech_text: str, style: str,
-                       variant: str) -> dict[str, float]:
-    """{model: aF/um^2} - for each capacitor magic extracts with its top
-    plate as a type painted over the bottom plate's metal (`device
-    csubcircuit MODEL TOP BOTTOM`, GF180's mimcap over m4), the C to the
-    substrate per unit area the tech gives that top-plate type at this
-    extract style and variant (its `defaultareacap`). magic files that C,
-    the bottom plate's metal seen from below, on the top plate's net;
-    move_mim_plate_caps puts it back on the bottom plate's. A model whose
-    top type has no area cap at this style is left out."""
+def _tech_extract_lines(tech_text: str, style: str, variant: str,
+                        aliases: dict):
+    """The split lines of the tech's extract section that magic reads at
+    this style and variant (its `variants` blocks taken), with `aliases`
+    filled from the aliases section first. mim_plate_areacaps and
+    mim_plate_overlapcaps read their caps from these."""
     lines = tech_text.splitlines()
-    aliases = {}
     for line in _tech_section(lines, "aliases"):
         parts = line.split("#")[0].split()
         if len(parts) == 2:
             aliases[parts[0]] = parts[1]
-    in_style, active, devices, caps = False, True, {}, {}
+    in_style, active = False, True
     for line in _tech_section(lines, "extract"):
         parts = line.split("#")[0].split()
         if not parts:
@@ -1605,8 +1600,22 @@ def mim_plate_areacaps(tech_text: str, style: str,
             got = m.group(1)
             active = got == "*" or f"({variant})" in got.split(",")
             continue
-        if not active:
-            continue
+        if active:
+            yield parts
+
+
+def mim_plate_areacaps(tech_text: str, style: str,
+                       variant: str) -> dict[str, float]:
+    """{model: aF/um^2} - for each capacitor magic extracts with its top
+    plate as a type painted over the bottom plate's metal (`device
+    csubcircuit MODEL TOP BOTTOM`, GF180's mimcap over m4), the C to the
+    substrate per unit area the tech gives that top-plate type at this
+    extract style and variant (its `defaultareacap`). magic files that C,
+    the bottom plate's metal seen from below, on the top plate's net;
+    move_mim_plate_caps puts it back on the bottom plate's. A model whose
+    top type has no area cap at this style is left out."""
+    aliases, devices, caps = {}, {}, {}
+    for parts in _tech_extract_lines(tech_text, style, variant, aliases):
         if parts[:2] == ["device", "csubcircuit"] and len(parts) >= 5:
             devices[parts[2]] = _tech_types(parts[3], aliases)
         elif parts[0] == "defaultareacap" and len(parts) == 4:
@@ -1634,32 +1643,12 @@ def mim_plate_overlapcaps(tech_text: str, style: str,
     a shape on the substrate net that overlap as C to the substrate, not as
     a coupling, so it is the most the plate can have to the substrate per
     unit area; move_mim_plate_caps bounds such a plate's measured C by it.
-    A model whose top types have no overlap cap at this style is left
-    out."""
-    lines = tech_text.splitlines()
-    aliases = {}
-    for line in _tech_section(lines, "aliases"):
-        parts = line.split("#")[0].split()
-        if len(parts) == 2:
-            aliases[parts[0]] = parts[1]
-    in_style, active, devices, overlaps = False, True, {}, []
-    for line in _tech_section(lines, "extract"):
-        parts = line.split("#")[0].split()
-        if not parts:
-            continue
-        m = _TECH_STYLE_RE.match(line)
-        if m:
-            in_style, active = m.group(1) == style, True
-            continue
-        if not in_style:
-            continue
-        m = _TECH_VARIANTS_RE.match(line)
-        if m:
-            got = m.group(1)
-            active = got == "*" or f"({variant})" in got.split(",")
-            continue
-        if not active:
-            continue
+    Only `defaultoverlap` lines are read: a model whose top types have no
+    overlap cap there at this style (a tech giving it with plain `overlap`
+    lines, say) is left out, and its plates keep the area cap bound, which
+    refuses rather than passes."""
+    aliases, devices, overlaps = {}, {}, []
+    for parts in _tech_extract_lines(tech_text, style, variant, aliases):
         if parts[:2] == ["device", "csubcircuit"] and len(parts) >= 5:
             devices[parts[2]] = _tech_types(parts[3], aliases)
         elif parts[0] == "defaultoverlap" and len(parts) == 6:
@@ -1673,15 +1662,17 @@ def mim_plate_overlapcaps(tech_text: str, style: str,
     return out
 
 
-def mim_plates_over_substrate(passes: dict) -> set[str]:
-    """The top-plate nets of the MIMs (mim_plate_passes' plates) with a
-    shape on the substrate net under the plate (its `below` nets): a
-    metal1-3 strip of the ground net tied to a tap, say. magic books the
-    plate's overlap onto such a shape as the top net's C to the substrate,
-    so painting the plate out takes it with the plate's area C. Pure."""
+def mim_plates_over_substrate(passes: dict) -> set[tuple[str, str]]:
+    """The (top net, bottom net) pairs of the MIMs (mim_plate_passes'
+    plates) with a shape on the substrate net under the plate (its `below`
+    nets): a metal1-3 strip of the ground net tied to a tap, say. magic
+    books the plate's overlap onto such a shape as the top net's C to the
+    substrate, so painting the plate out takes it with the plate's area C.
+    Two plates of one pair take their C to the same bottom net, so which of
+    them is over the shape does not matter. Pure."""
     subs = {_ext_net(m.group(1)) for m in map(
         _EXT_SUBSTRATE_RE.match, passes["ref_ext"].splitlines()) if m}
-    return {p["top"] for i, p in enumerate(passes["plates"])
+    return {(p["top"], p["bottom"]) for i, p in enumerate(passes["plates"])
             if subs & {_ext_net(n) for n in passes["below"].get(i, [])}}
 
 
@@ -1711,12 +1702,17 @@ def move_mim_plate_caps(ext_text: str, pex_text: str,
     is that C as magic gave it: with it, each device moves its share of its
     top net's measured C (by area, when MIMs share a top net), and a top
     net it lacks, or one measured above its plates' area C by more than
-    `tolerance`, is a refusal. A top net in `over_sub` (mim_plates_over_
-    substrate) has a shape on the substrate net under a plate, whose overlap
-    magic books as C to the substrate as well (on GF180 up to 59 aF/um^2
-    over metal3, against 7.6 of area C), so its bound is its plates' area
-    at the larger of the area cap and `overlapcap` (mim_plate_overlapcaps);
-    a model without an overlap cap keeps the area cap. Without `measured`
+    `tolerance`, is a refusal. A (top net, bottom net) pair in `over_sub`
+    (mim_plates_over_substrate) has a shape on the substrate net under a
+    plate, whose overlap magic books as C to the substrate as well (on
+    GF180 up to 59 aF/um^2 over metal3, against 7.6 of area C), so those
+    plates count in the bound at their area times the larger of the area
+    cap and `overlapcap` (mim_plate_overlapcaps); a model without an
+    overlap cap keeps the area cap. The bound is loose: the whole plate
+    counts at the overlap cap however little of it covers such a shape.
+    The measured C is split among a top net's plates by their share of
+    that bound, so a plate over the substrate net takes its overlap C to
+    its own bottom plate. Without `measured`
     the whole area moves, which is right only with nothing under any
     plate. A top net that has less C to
     the substrate than the C to move is one this cannot place, so it is a
@@ -1760,17 +1756,18 @@ def move_mim_plate_caps(ext_text: str, pex_text: str,
              if _pex_net(mv[1]) != _pex_net(mv[2]) and mv[3] > 0]
     shares: dict[str, float] = {}
     bounds: dict[str, float] = {}
-    for _dev, top, _bottom, area_ff, model in moves:
+    weights = []
+    for _dev, top, bottom, area_ff, model in moves:
         net = _pex_net(top)
         shares[net] = shares.get(net, 0.0) + area_ff
         per_area = areacap[model]
-        if net in over_sub:
+        if (net, _pex_net(bottom)) in over_sub:
             per_area = max(per_area, (overlapcap or {}).get(model, per_area))
-        bounds[net] = (bounds.get(net, 0.0)
-                       + area_ff * per_area / areacap[model])
+        weights.append(area_ff * per_area / areacap[model])
+        bounds[net] = bounds.get(net, 0.0) + weights[-1]
     lines = pex_text.splitlines(keepends=True)
     moved, extra = {}, []
-    for dev, top, bottom, area_ff, _model in moves:
+    for (dev, top, bottom, area_ff, _model), weight in zip(moves, weights):
         net = _pex_net(top)
         ff = area_ff
         if measured is not None and net != sub:
@@ -1789,7 +1786,7 @@ def move_mim_plate_caps(ext_text: str, pex_text: str,
                     "to the substrate when its plates were painted out, "
                     f"more than the {bounds[net]:.4g} fF their area gives "
                     f"them{over} - the edit took more than the plates")
-            ff = max(measured[net], 0.0) * area_ff / shares[net]
+            ff = max(measured[net], 0.0) * weight / bounds[net]
         found = []
         for i, line in enumerate(lines):
             parts = line.split()

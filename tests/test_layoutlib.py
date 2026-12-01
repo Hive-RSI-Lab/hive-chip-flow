@@ -1199,7 +1199,6 @@ def test_move_mim_plate_caps_refuses_a_measure_it_cannot_use():
         layoutlib.move_mim_plate_caps(MIM_EXT, MIM_PEX, caps, {"d2": 0.9})
 
 
-
 # MIM_TECH with the metal4 plane's overlap caps (GF180's, cut down): the
 # largest onto a type below the plate is metal3's; metal5 onto metal4 is
 # another plate's and does not count
@@ -1233,11 +1232,12 @@ def test_move_mim_plate_caps_bounds_a_plate_over_the_substrate_net_by_overlap():
     over = {"cap_mim_2f0_m4m5_noshield": 59.027}
     out, moved = layoutlib.move_mim_plate_caps(
         MIM_EXT, MIM_PEX, caps, {"d2": 0.9}, overlapcap=over,
-        over_sub={"d2"})
+        over_sub={("d2", "out")})
     assert moved["X0"]["ff"] == pytest.approx(0.9)
     assert c_to(out, "d2", "vss") == pytest.approx(0.1, abs=1e-5)
     assert c_to(out, "out", "vss") == pytest.approx(1.1, abs=1e-5)
-    for kw in ({"over_sub": {"q"}}, {"over_sub": {"d2"}, "overlapcap": {}}):
+    for kw in ({"over_sub": {("q", "out")}}, {"over_sub": {("d2", "q")}},
+               {"over_sub": {("d2", "out")}, "overlapcap": {}}):
         with pytest.raises(layoutlib.LayoutError, match="more than the "
                            "0.7602 fF their area gives them -"):
             layoutlib.move_mim_plate_caps(MIM_EXT, MIM_PEX, caps,
@@ -1246,7 +1246,48 @@ def test_move_mim_plate_caps_bounds_a_plate_over_the_substrate_net_by_overlap():
     with pytest.raises(layoutlib.LayoutError, match="5.903 fF their area "
                        "gives them at the largest overlap cap"):
         layoutlib.move_mim_plate_caps(MIM_EXT, MIM_PEX, caps, {"d2": 7.0},
-                                      overlapcap=over, over_sub={"d2"})
+                                      overlapcap=over,
+                                      over_sub={("d2", "out")})
+
+
+MIM_TWO_PEX = """\
+.subckt top d2 out b2 vss
+X0 d2.t0 out cap_mim_2f0_m4m5_noshield c_width=10u c_length=10u
+X1 d2.t1 b2 cap_mim_2f0_m4m5_noshield c_width=10u c_length=10u
+C0 d2 vss 3f
+.ends
+"""
+
+
+def test_move_mim_plate_caps_splits_by_bound_when_one_plate_is_over_vss():
+    # d2 tops two plates: X0's over a vss strip, X1's over nothing. The
+    # 2 fF lost is above both plates' area C (1.52 fF), so it is X0's
+    # overlap: split by each plate's share of the bound (5.9027 : 0.7602),
+    # not by area, so most of it goes to X0's bottom plate, not to b2
+    caps = {"cap_mim_2f0_m4m5_noshield": 7.602}
+    over = {"cap_mim_2f0_m4m5_noshield": 59.027}
+    out, moved = layoutlib.move_mim_plate_caps(
+        MIM_EXT, MIM_TWO_PEX, caps, {"d2": 2.0}, overlapcap=over,
+        over_sub={("d2", "out")})
+    share = 5.9027 / (5.9027 + 0.7602)
+    assert moved["X0"]["ff"] == pytest.approx(2.0 * share, rel=1e-4)
+    assert moved["X1"]["ff"] == pytest.approx(2.0 * (1 - share), rel=1e-4)
+    assert c_to(out, "out", "vss") == pytest.approx(2.0 * share, rel=1e-4)
+    assert c_to(out, "b2", "vss") == pytest.approx(2.0 * (1 - share),
+                                                   rel=1e-4)
+    assert c_to(out, "d2", "vss") == pytest.approx(1.0, abs=1e-5)
+    # both plates over vss: the bound is both at the overlap cap and the
+    # split is by area again
+    out, moved = layoutlib.move_mim_plate_caps(
+        MIM_EXT, MIM_TWO_PEX, caps, {"d2": 2.0}, overlapcap=over,
+        over_sub={("d2", "out"), ("d2", "b2")})
+    assert moved["X0"]["ff"] == pytest.approx(1.0)
+    assert moved["X1"]["ff"] == pytest.approx(1.0)
+    with pytest.raises(layoutlib.LayoutError, match="more than the "
+                       "1.52 fF their area gives them -"):
+        layoutlib.move_mim_plate_caps(MIM_EXT, MIM_TWO_PEX, caps,
+                                      {"d2": 2.0}, overlapcap=over)
+
 
 MIM_NODES_REF = ('substrate "vss" 0 0 0 0 pw\n'
                  'node "t#" 0 1981.5 0 0 m5 0 0\n'
@@ -1278,7 +1319,7 @@ def test_mim_plates_over_substrate_names_plates_over_the_substrate_net():
         return layoutlib.mim_plates_over_substrate(
             {"ref_ext": MIM_NODES_REF, "plates": [SHADOW_PLATE],
              "below": below})
-    assert over({0: ["a_1_1#", "vss"]}) == {"t"}
+    assert over({0: ["a_1_1#", "vss"]}) == {("t", "b")}
     assert over({0: ["a_1_1#"]}) == set()
     assert over({}) == set()
 
