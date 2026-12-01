@@ -32,6 +32,47 @@ BOUNDS = {"divided_freq_hz": {"min": 10_000_000, "max": 20_000_000}}
 
 
 # --------------------------------------------------------------------- fast
+SHADOW_PROBE = """
+import sys
+sys.path.insert(0, sys.argv[1])
+import cosim_corners                       # the project's bench, imported first
+assert not hasattr(cosim_corners, "validate_config")
+sys.path.insert(0, sys.argv[2])
+import check_cosim
+engine = check_cosim.cosim_corners
+print(engine.__file__)
+print(hasattr(engine, "validate_config"))
+print(sys.modules["cosim_corners"] is cosim_corners)
+"""
+
+
+def test_project_cosim_corners_does_not_shadow_the_engine(tmp_path):
+    """CF #636: a project tb/cosim_corners.py imported before check_cosim
+    must not become the gate's cosim_corners, and the bench keeps its own."""
+    import subprocess
+    tb = tmp_path / "tb"
+    tb.mkdir()
+    (tb / "cosim_corners.py").write_text("def run_one():\n    return 0\n")
+    out = subprocess.run(
+        [sys.executable, "-c", SHADOW_PROBE, str(tb), str(SCRIPTS)],
+        capture_output=True, text=True, timeout=120, check=False)
+    assert out.returncode == 0, out.stderr
+    lines = out.stdout.splitlines()
+    assert Path(lines[0]).resolve() == (ENGINE / "lib" / "cosim_corners.py").resolve()
+    assert lines[1:3] == ["True", "True"]
+
+
+def test_statelib_cosim_owed_uses_the_engine_module(tmp_path, monkeypatch):
+    """CF #636, statelib's side: a foreign cosim_corners in sys.modules is
+    not what _cosim_corners_owed asks."""
+    import types
+    import statelib
+    fake = types.ModuleType("cosim_corners")
+    fake.__file__ = str(tmp_path / "cosim_corners.py")
+    fake.owed = lambda ws: "project module"
+    monkeypatch.setitem(sys.modules, "cosim_corners", fake)
+    assert statelib._cosim_corners_owed(tmp_path) != "project module"
+
 def test_missing_measures_file_fails():
     violations = check_cosim.evaluate_measures(None, BOUNDS)
     assert violations

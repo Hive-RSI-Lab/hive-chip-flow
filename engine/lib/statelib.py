@@ -987,6 +987,14 @@ def _cosim_corners_owed(ws: Path) -> bool:
     if lib not in sys.path:
         sys.path.insert(0, lib)
     import cosim_corners  # noqa: PLC0415 - only asked for an msde cosim
+    if Path(getattr(cosim_corners, "__file__", "") or ".").resolve() \
+            != Path(lib) / "cosim_corners.py":
+        # a project bench's own cosim_corners was imported first (CF #636)
+        import importlib.util  # noqa: PLC0415
+        spec = importlib.util.spec_from_file_location(
+            "chipflow_engine_cosim_corners", Path(lib) / "cosim_corners.py")
+        cosim_corners = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cosim_corners)
     return cosim_corners.owed(ws)
 
 
