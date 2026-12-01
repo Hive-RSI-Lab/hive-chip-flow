@@ -82,7 +82,11 @@ MAGIC_RE = re.compile(r"Version \S+ revision \S+")
 # the same interpreter the flow's own scripts run under - this proves the
 # import path check_env's own callers rely on, not just a binary somewhere
 # in the tree.
-PY_VERSION_TOOLS = {"librelane": "librelane", "cocotb": "cocotb"}
+# cocotbext-ams: engine/lib/cosimlib.py overrides its private internals and
+# names the versions it was tested against (TESTED_AMS_VERSIONS); this row
+# shows which one the toolchain carries.
+PY_VERSION_TOOLS = {"librelane": "librelane", "cocotb": "cocotb",
+                    "cocotbext-ams": "cocotbext.ams"}
 
 # The combined python-import smoke M0's done line names outright:
 # `eda python -c "import cocotb, librelane, klayout, gdsfactory"`. Kept as
