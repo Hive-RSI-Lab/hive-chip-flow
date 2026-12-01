@@ -2311,10 +2311,25 @@ def run_magic_extract(work_dir, gds_path, topcell: str, *, parasitics: bool,
     `geometry` (parasitics only) also has extresist write `<topcell>.fh`, its
     FastHenry view of every split net: each wire piece with its layer
     height, width and end points, which the em_ir gate reads current
-    density off. The netlist itself is the same as without it."""
+    density off. The netlist itself is the same as without it.
+
+    `extresist mindelay 0` keeps every net with a transistor on it a
+    candidate for splitting. From magic 8.3.692 extresist reads a net's
+    node C into its delay estimate, so its default 1 ps minimum delay drops
+    nearly every small net (on one PLL block, 52 split nets became 1); with
+    the minimum at 0 it splits what 8.3.684 did, and on 8.3.684 the line
+    changes nothing.
+
+    work_dir and gds_path are made absolute first: the MIM passes run magic
+    with cwd=work_dir on the same tech and GDS paths, and a path relative
+    to the caller's directory would not load there. magic then carries on
+    with the PDK's own tech, the plate's `select area` fails on a type only
+    the fixed tech has, and the coupling under each plate silently stays on
+    the top plate's net."""
     if geometry and not parasitics:
         raise LayoutError("geometry comes from extresist: it needs parasitics")
-    work_dir = Path(work_dir)
+    work_dir = Path(work_dir).resolve()
+    gds_path = Path(gds_path).resolve()
     base = work_dir / topcell
     out_path = work_dir / (f"{topcell}.pex.spice" if parasitics
                            else f"{topcell}.spice")
@@ -2343,6 +2358,7 @@ def run_magic_extract(work_dir, gds_path, topcell: str, *, parasitics: bool,
         lines += ["extract do resistance", "extract all",
                   "ext2sim labels on", "ext2sim",
                   "extresist tolerance 0.01", "extresist simplify off",
+                  "extresist mindelay 0",
                   *(["extresist geometry", "extresist fasthenry"]
                     if geometry else []),
                   "extresist all",
