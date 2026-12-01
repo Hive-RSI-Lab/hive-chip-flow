@@ -466,6 +466,24 @@ def test_calibrated_tech_sets_only_the_first_rule_of_each_layer(tmp_path):
     assert text.count("\n") == TECH.count("\n")
 
 
+def test_calibrated_tech_writes_a_split_tech_whole(tmp_path):
+    # magic loads the calibrated copy from the work dir, where it would not
+    # find the PDK's include parts (#642), so they go into the copy
+    head, ext = TECH.split("\nextract\n")
+    (tmp_path / "pdk.tech").write_text(head + "\ninclude pdk-extract\n",
+                                       encoding="utf-8")
+    (tmp_path / "pdk-extract.tech").write_text("extract\n" + ext,
+                                               encoding="utf-8")
+    out = pexlib.calibrated_tech(tmp_path / "pdk.tech",
+                                 tmp_path / "w.tech", CAL)
+    text = out.read_text(encoding="utf-8")
+    assert "include" not in text
+    (tmp_path / "one.tech").write_text(TECH, encoding="utf-8")
+    assert text == pexlib.calibrated_tech(
+        tmp_path / "one.tech", tmp_path / "o.tech", CAL).read_text(
+            encoding="utf-8")
+
+
 def test_calibrated_tech_refuses_a_moved_pdk_rule_or_a_missing_one(tmp_path):
     (tmp_path / "pdk.tech").write_text(
         TECH.replace("46.736 0.289", "47 0.289"), encoding="utf-8")
