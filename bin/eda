@@ -94,6 +94,14 @@ CHECK_ENV_PY="$EDA_REPO_ROOT/engine/scripts/check_env.py"
 # check.sh both ask `eda --print-toolchain-root` for the resolved path
 # below rather than carrying their own copy of the fallback that could go
 # stale independently of this one.
+#
+# Keep this pin on 2026.09 (issue #560; 2026.10 is carried by #391).
+# 2026.11 ships only .lib.gz Liberty files where chip-flow builds plain .lib
+# paths, and with them unpacked the slow suite still drops from 418 pass /
+# 3 fail to 380 / 41: yosys 0.71 changes break lec, mutate and formal, and
+# some checks start passing bad designs (an inferred latch, a dropped label
+# in pex_sim). Before moving past 2026.09: read .lib.gz, fix those yosys
+# interface changes, and re-prove that each check fails on its fault.
 T="${EDA_TOOLCHAIN:-$HOME/.cc/toolchains/iic-osic-tools-2026.09}"
 if [ ! -d "$T" ]; then
   echo "eda: no toolchain tree at '$T' (set EDA_TOOLCHAIN)" >&2
