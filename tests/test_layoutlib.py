@@ -224,7 +224,7 @@ def test_parasitic_extraction_sets_thresholds_after_ext2spice_lvs(tmp_path, monk
     fake_pdk(tmp_path, monkeypatch)
     seen = {}
 
-    def fake(args, cwd=None, timeout=None, stdin_text=None):
+    def fake(args, cwd=None, timeout=None, stdin_text=None, **kw):
         seen["tcl"] = stdin_text.splitlines()
         (tmp_path / "top.ext").write_text("tech gf180mcuD\n")
         (tmp_path / "top.res.ext").write_text("scale 1000 1 0.5\n")
@@ -442,7 +442,7 @@ def test_parasitic_extraction_labels_unlabelled_nets_before_extresist(
     fake_pdk(tmp_path, monkeypatch)
     runs = []
 
-    def fake(args, cwd=None, timeout=None, stdin_text=None):
+    def fake(args, cwd=None, timeout=None, stdin_text=None, **kw):
         runs.append(stdin_text.splitlines())
         name = "unlabelled.ext" if len(runs) == 1 else "named.ext"
         (tmp_path / "top.ext").write_text(fixture_text(name))
@@ -470,7 +470,7 @@ def test_parasitic_extraction_refuses_a_netlist_that_lost_couplings(
         tmp_path, monkeypatch):
     fake_pdk(tmp_path, monkeypatch)
 
-    def fake(args, cwd=None, timeout=None, stdin_text=None):
+    def fake(args, cwd=None, timeout=None, stdin_text=None, **kw):
         (tmp_path / "top.ext").write_text(fixture_text("unlabelled.ext"))
         (tmp_path / "top.res.ext").write_text(
             fixture_text("unlabelled.res.ext"))
@@ -1739,3 +1739,74 @@ def test_mim_over_a_substrate_net_shape_moves_its_overlap_c(tmp_path, cover):
     assert island == {("T", "B"): pytest.approx(moved, rel=0.02)}
     if cover < 0.5:
         assert island[("T", "B")] < 0.25 * area * 59.027e-3
+
+
+# --- #614: magic's extresist gives the same netlist every run -------------
+
+def test_repeatable_env_keeps_only_the_toolchain_keys(monkeypatch):
+    monkeypatch.setenv("HOME", "/h")
+    monkeypatch.setenv("EDA_TOOLCHAIN", "/tc")
+    monkeypatch.setenv("SOME_LONG_VAR", "x" * 300)
+    monkeypatch.setenv("PATH", "/odd/bin:/usr/bin")
+    monkeypatch.delenv("PDK_ROOT", raising=False)
+    env = layoutlib.repeatable_env()
+    assert env["HOME"] == "/h" and env["EDA_TOOLCHAIN"] == "/tc"
+    assert "SOME_LONG_VAR" not in env and "PDK_ROOT" not in env
+    assert env["PATH"] == "/usr/local/bin:/usr/bin:/bin"
+    assert env["LC_ALL"] == "C"
+    assert set(env) <= set(layoutlib.REPEATABLE_ENV_KEEP) | {"PATH", "LC_ALL"}
+
+
+@pytest.mark.skipif(not Path("/proc/self/personality").exists(),
+                    reason="needs Linux /proc")
+def test_aslr_off_preexec_sets_no_randomize_in_the_child():
+    proc = subprocess.run(["cat", "/proc/self/personality"],
+                          preexec_fn=layoutlib._aslr_off_preexec(),
+                          capture_output=True, text=True, check=True)
+    assert int(proc.stdout, 16) & layoutlib._ADDR_NO_RANDOMIZE
+
+
+def test_run_eda_repeatable_refuses_when_the_host_blocks_personality(
+        tmp_path, monkeypatch):
+    def blocked():
+        def preexec():
+            raise OSError("personality(ADDR_NO_RANDOMIZE) refused")
+        return preexec
+
+    monkeypatch.setattr(layoutlib, "EDA_BIN", Path("/bin/true"))
+    monkeypatch.setattr(layoutlib, "_aslr_off_preexec", blocked)
+    with pytest.raises(layoutlib.LayoutError, match="randomisation off"):
+        layoutlib.run_eda(["magic"], cwd=tmp_path, repeatable=True)
+
+
+def test_run_magic_staged_reads_fixed_names_and_moves_outputs_back(
+        tmp_path, monkeypatch):
+    work = tmp_path / "a" / "much" / "longer" / "work" / "dir"
+    work.mkdir(parents=True)
+    gds = tmp_path / "some_block_name.gds"
+    gds.write_bytes(b"gds")
+    tech = tmp_path / "gf180mcuD.tech"
+    tech.write_text("tech")
+    seen = {}
+
+    def fake(args, cwd=None, timeout=0, stdin_text=None, repeatable=False):
+        cwd = Path(cwd)
+        seen.update(cwd=cwd, stdin=stdin_text, repeatable=repeatable,
+                    files=sorted(p.name for p in cwd.iterdir()))
+        assert (cwd / "in.gds").resolve() == gds.resolve()
+        (cwd / "top.ext").write_text("ext")
+        (cwd / "top.res.ext").write_text("res")
+        return FakeProc("ok")
+
+    monkeypatch.setattr(layoutlib, "run_eda", fake)
+    log = layoutlib.run_magic_staged(work, gds, tech, "top", ["extract all"],
+                                     60, "magic extraction")
+    assert seen["repeatable"] is True
+    assert seen["files"] == ["gf180mcuD.tech", "in.gds"]
+    assert seen["stdin"].splitlines() == [
+        "tech load gf180mcuD.tech", "gds read in.gds", "load top",
+        "select top cell", "extract all"]
+    assert str(work) not in seen["stdin"] and str(gds) not in seen["stdin"]
+    assert sorted(p.name for p in work.iterdir()) == ["top.ext", "top.res.ext"]
+    assert not seen["cwd"].exists()
+    assert "ok" in log
