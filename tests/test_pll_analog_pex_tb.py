@@ -8,18 +8,32 @@ extractions of one layout gave Kvco 69.8..71.9 MHz/V on this bench and
 70.6537 on every one at 25 ps. Neither end can run faster than
 vco_fmax_ff_mhz's ceiling, so each end's max step must give at least
 STEPS_PER_PERIOD steps a period there.
+
+That is needed, not enough: at 25 ps Kvco was still moving with the step,
+3.4 % to 10 ps on one sizing and 1 % on one whose slow end gave ~1200
+steps a period. So the slow end steps at SLOW_END_MAX_STEP, and the slow
+test runs the bench on two extracted layouts (tests/fixtures/pll_pex_step)
+at its own step and at half of it: Kvco must move under CONVERGED_PCT.
 """
 from __future__ import annotations
 
+import gzip
 import re
+import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import pytest
 import yaml
 
 REPO = Path(__file__).resolve().parents[1]
 BLOCK = REPO / "blocks" / "pll" / "analog"
 BENCH = BLOCK / "layout_ref" / "pll_analog_pex_tb.cir"
 STEPS_PER_PERIOD = 100
+SLOW_END_MAX_STEP = 10e-12
+FIXTURES = REPO / "tests" / "fixtures" / "pll_pex_step"
+CONVERGED_PCT = 0.5
+sys.path.insert(0, str(REPO / "engine" / "lib"))
 
 _UNIT = {"f": 1e-15, "p": 1e-12, "n": 1e-9, "u": 1e-6, "m": 1e-3}
 
@@ -61,3 +75,65 @@ def test_the_step_check_reads_a_coarse_step_as_too_coarse():
     period = 1.0 / _fmax_ceiling_hz()
     assert period / _seconds("250p") < STEPS_PER_PERIOD
     assert period / _seconds("25p") >= STEPS_PER_PERIOD
+
+
+def test_slow_end_steps_no_coarser_than_the_converged_step():
+    slow = _max_steps()[1]
+    assert slow <= SLOW_END_MAX_STEP, (
+        f"slow end: max step {slow * 1e12:g} ps, coarser than the "
+        f"{SLOW_END_MAX_STEP * 1e12:g} ps whose Kvco halving the step "
+        "leaves in place (test_slow_end_kvco_converged_at_its_step)")
+
+
+_TSX_LINE = re.compile(r'^(\s*set\s+tsx\s*=\s*")([^"]+)(")', re.M)
+
+
+def _deck_with_slow_step(netlist: Path, tsx: str) -> str:
+    """The bench as pex_sim fills it, its slow-end step set to `tsx`."""
+    import layoutlib
+
+    text = BENCH.read_text()
+    found = list(_TSX_LINE.finditer(text))
+    assert len(found) == 2, "expected a fast-end and a slow-end tsx line"
+    m = found[1]
+    text = text[:m.start(2)] + tsx + text[m.end(2):]
+    return text.format(pdk=layoutlib.pdk_root(), extracted=netlist.resolve())
+
+
+def _kvco(netlist: Path, tsx: str, work: Path) -> float:
+    import layoutlib
+
+    deck = work / f"{netlist.name.split('.')[0]}.{tsx}.cir"
+    deck.write_text(_deck_with_slow_step(netlist, tsx))
+    # a hang guard, not the gate's limit: four runs share the machine here
+    out = layoutlib.run_ngspice(deck, cwd=work, timeout=1800)
+    m = re.search(r"^vco_kvco_mhz_per_v\s*=\s*(\S+)", out, re.M)
+    assert m, f"{deck.name}: no vco_kvco_mhz_per_v in ngspice's output"
+    return float(m.group(1))
+
+
+@pytest.mark.slow
+def test_slow_end_kvco_converged_at_its_step(tmp_path):
+    """Halving the bench's own slow-end step moves Kvco under CONVERGED_PCT
+    on both fixture layouts. At the old 25 ps it moved 3.4 % and 1 %."""
+    own = _max_steps()[1]
+    half = f"{own / 2 * 1e12:g}p"
+    own_s = f"{own * 1e12:g}p"
+    nets = []
+    for gz in sorted(FIXTURES.glob("*.pex.spice.gz")):
+        net = tmp_path / gz.name[:-3]
+        net.write_bytes(gzip.decompress(gz.read_bytes()))
+        nets.append(net)
+    assert len(nets) == 2, f"expected two fixture layouts in {FIXTURES}"
+    runs = [(n, s) for n in nets for s in (own_s, half)]
+    with ThreadPoolExecutor(max_workers=len(runs)) as pool:
+        kv = list(pool.map(lambda r: _kvco(r[0], r[1], tmp_path), runs))
+    bad = []
+    for i, net in enumerate(nets):
+        k_own, k_half = kv[2 * i], kv[2 * i + 1]
+        moved = abs(k_own - k_half) / abs(k_half) * 100
+        if moved >= CONVERGED_PCT:
+            bad.append(f"{net.name}: Kvco {k_own:g} at {own_s}, {k_half:g} "
+                       f"at {half}, {moved:.2f} %")
+    assert not bad, (f"halving the slow-end step moved Kvco by "
+                     f"{CONVERGED_PCT} % or more: " + "; ".join(bad))

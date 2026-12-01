@@ -49,15 +49,18 @@
 *     rises after 10 ns, up to 8 periods - the bias answers the ring's own
 *     start with a damped ~25 ns period wobble of about +-2 %, which 8
 *     periods average out.
-*   slow end (vctrl = 0.3 V, ~9.2 MHz pre-layout): 25 ps max step,
+*   slow end (vctrl = 0.3 V, ~9.2 MHz pre-layout): 10 ps max step,
 *     650 ns, rises after 200 ns (80 ns after the ramp ends), up to 3
 *     periods. The step was 250 ps, sized for 9.2 MHz, but extracted
 *     layouts run the slow end near 150 MHz, where 250 ps is ~26 steps a
 *     period: the order of the netlist's R/C elements then moved f_lo by
-*     up to 4 % and Kvco with it, on one GDS. At 25 ps six orderings of
-*     one extraction gave one Kvco. Both ends keep at least 100 steps a
-*     period up to vco_fmax_ff_mhz's 370 MHz ceiling
-*     (tests/test_pll_analog_pex_tb.py).
+*     up to 4 % and Kvco with it, on one GDS. 25 ps fixed the ordering
+*     but had not converged: going to 10 ps moved Kvco 3.4 % on one
+*     sizing (f_lo ~96 MHz) and 1 % on another whose f_lo is ~33 MHz,
+*     ~1200 steps a period at 25 ps, so steps a period is not what sets
+*     it. At 10 ps, halving again moves Kvco under 0.2 % on both
+*     (tests/test_pll_analog_pex_tb.py runs that on them). Both ends keep
+*     at least 100 steps a period up to vco_fmax_ff_mhz's 370 MHz ceiling.
 * vco_fmax_tt_mhz is f at vctrl = vdd - 0.3 V (= vco_f_hi_mhz), the
 * pre-layout measure of the same name, bounded post-layout too: wire
 * capacitance on the ring slows the top of the range, and the 200 MHz lock
@@ -109,7 +112,7 @@ foreach pt 0 1
     set nmx = "9"
   else
     alter @vramp[pulse] = [ 0 -2.7 20n 100n 100n 1 1 ]
-    set tsx = "25p"
+    set tsx = "10p"
     set tex = "650n"
     set tdx = "200n"
     set nmx = "4"

@@ -226,6 +226,13 @@ measures:
     bounds: {max: 5.0}
     corners: all
 
+# ngspice time limit for pex_sim. The bench's slow-end VCO run steps at
+# 10 ps over 650 ns on the extracted netlist (layout_ref/pll_analog_pex_tb.cir
+# says why): one run took about 100 s on a machine at load 11, past half
+# of the 120 s default, where 25 ps took about 50 s. 900 s leaves room for
+# a busy machine. A run past this limit is still a failure.
+sim_timeout_s: {pex_sim: 900}
+
 # Post-layout re-simulation of Kvco, Icp and the top of the VCO range
 # (brief: layout section). Same bounds as pre-layout at typical.
 # vco_fmax_tt_mhz added 2026-10-28: the first extracted layout kept Kvco in

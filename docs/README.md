@@ -203,10 +203,13 @@ reports, and the person's and host's names out of its rulings.
 
 The copy carries one change of its own, which a newer copy must keep
 until the pll project takes it: `layout_ref/pll_analog_pex_tb.cir` runs
-the VCO's slow end at a 25 ps max step, not 250 ps, because extracted
-layouts run that end near 150 MHz and the coarse step let the order of
-the extracted netlist's elements move Kvco by up to 4 %
-(`tests/test_pll_analog_pex_tb.py`).
+the VCO's slow end at a 10 ps max step, not 250 ps, because extracted
+layouts run that end far faster than the schematic: the coarse step let
+the order of the extracted netlist's elements move Kvco by up to 4 %, and
+25 ps still moved it by 3.4 % against 10 ps. Halving 10 ps moves Kvco
+under 0.5 % on two extracted layouts (`tests/test_pll_analog_pex_tb.py`,
+fixtures in `tests/fixtures/pll_pex_step/`), and `spec/spec.yaml` gives
+pex_sim's run 900 s for it.
 
 The pll project keeps designing it; this copy moves only when someone
 brings it up to a newer commit: copy the block again the same way, set
