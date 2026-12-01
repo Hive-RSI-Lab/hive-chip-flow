@@ -1755,13 +1755,13 @@
  },
  "inputs_at_start": {
   "top_pnl": "dir_text:d06a160c5445858331b4bb32d96cadd531988e185c82faa8d11d68d00f217426",
-  "top_spef": "dir_text:aa18c872fbe8a50970dd02ae8462999a87d68b52eb055ca2b5160ce294df10a7",
+  "top_spef": "dir_text:8dee26de817ebb9d852656db6279bfd5a2754ed66813ccd481cecdef5bea8c16",
   "top_spec": "json_canonical:ff2d62a33d88a82f3f7624df32fffda80a96e3ae13a19e611ccafbc1dafb330b",
-  "top_macros": "dir_text:3ee4a68d8549928c72c652479993396e37ca7e544d731702917abe0ed0906ee1",
+  "top_macros": "dir_text:02d76867940db7bf251bda130bb3bd9c3b2124baf59cd127993e2bd32341ef24",
   "analog_spec": "json_canonical:bea97fb251ebda8c3059ca750c9247e051bdd64946a521b40eb21ee20fe77e64",
   "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2"
  },
  "strength_at_start": 0,
- "recorded_ts": "2026-11-30T17:03:40",
- "attempts": 7
+ "recorded_ts": "2026-11-30T22:48:44",
+ "attempts": 8
 }

@@ -45,7 +45,7 @@
   "top": "r2r_dac_digital",
   "run_tag": "run",
   "resumed": false,
-  "wall_s": 64.17,
+  "wall_s": 69.66,
   "signoff_metrics": {
    "antenna__violating__nets": {
     "value": 0,
@@ -299,12 +299,12 @@
     }
    },
    "config_sha256": "bdeb61490c86ee753764c8c89df36ac1ed0fd15e661d1561bcf86382e738ca05",
-   "resolved_sha256": "35fc8811985886056abe8f9b8fa79958d8fda3301164df716d23f5011b8b8282",
-   "wall_s": 64.17
+   "resolved_sha256": "0389bda26e31432c79b3e5618c0b15bcb52bc8e234c872ea3155a43ad316ad88",
+   "wall_s": 69.66
   },
   "qor_diff": {
    "baseline": "recorded",
-   "baseline_ts": "2026-11-30T16:38:32",
+   "baseline_ts": "2026-11-30T16:57:06",
    "summary": "no regressions in 124 compared metric(s)",
    "compared": 124,
    "regressions": [],
@@ -319,7 +319,7 @@
     "count_abs": 0
    },
    "qor_baseline": {
-    "recorded_ts": "2026-11-30T16:38:32",
+    "recorded_ts": "2026-11-30T16:57:06",
     "qor": {
      "metrics": {
       "die_area": 112783,
@@ -480,7 +480,7 @@
      },
      "config_sha256": "bdeb61490c86ee753764c8c89df36ac1ed0fd15e661d1561bcf86382e738ca05",
      "resolved_sha256": "35fc8811985886056abe8f9b8fa79958d8fda3301164df716d23f5011b8b8282",
-     "wall_s": 65.23
+     "wall_s": 64.17
     }
    }
   },
@@ -671,6 +671,6 @@
   "pdk_netgen": "dir_text:8164f65bb7d1bef6e27af4c13b1c6ede50973cec7aec482556abb23881aceb04"
  },
  "strength_at_start": 2,
- "recorded_ts": "2026-11-30T16:57:06",
- "attempts": 36
+ "recorded_ts": "2026-11-30T22:29:12",
+ "attempts": 37
 }
