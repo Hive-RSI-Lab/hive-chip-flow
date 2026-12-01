@@ -34,6 +34,25 @@ from test_ttship import record_harden_qor  # noqa: E402
 TOP = "tt_um_pll"
 WRAPPER = (f"/* generated */\nmodule {TOP}(input wire clk, inout wire VGND, inout wire VDPWR);\n"
            "  core u(.clk(clk));\nendmodule\n")
+# the pins the signed-off LEF lists; VPWR is LibreLane's name for VDPWR
+LEF = (b"VERSION 5.7 ;\nMACRO tt_um_pll\n"
+       b"  PIN clk\n    DIRECTION INPUT ;\n  END clk\n"
+       b"  PIN VGND\n    DIRECTION INOUT ;\n  END VGND\n"
+       b"  PIN VPWR\n    DIRECTION INOUT ;\n  END VPWR\n"
+       b"END tt_um_pll\n")
+
+
+def tt_lef(ua: int = 8) -> bytes:
+    """A LEF with the TT analog template's pins, as LibreLane names them."""
+    pins = ["clk", "ena", "rst_n", "VGND", "VPWR"]
+    for bus, n in (("ui_in", 8), ("uo_out", 8), ("uio_in", 8),
+                   ("uio_out", 8), ("uio_oe", 8), ("ua", ua)):
+        pins += [f"{bus}[{i}]" for i in range(n)]
+    body = "".join(f"  PIN {p}\n    DIRECTION INOUT ;\n  END {p}\n"
+                   for p in pins)
+    return f"MACRO {TOP}\n{body}END {TOP}\n".encode()
+
+
 BLACKBOX = "// generated\nmodule macro(input wire a);\nendmodule\n"
 
 
@@ -64,7 +83,7 @@ def make_msde_tile(tmp_path: Path, overlay: bool = False) -> Path:
         "DESIGN_NAME": TOP, "PDK": "gf180mcuD",
         "meta": {"librelane_version": "3.1.0.dev3"}}))
     for view, name, data in (("gds", f"{TOP}.gds", b"gds bytes"),
-                             ("lef", f"{TOP}.lef", b"lef bytes"),
+                             ("lef", f"{TOP}.lef", LEF),
                              ("pnl", f"{TOP}.pnl.v", b"module x(inout VPWR, inout VGND); endmodule\n"),
                              ("spef/max", f"{TOP}.spef", b"spef")):
         (run / "final" / view).mkdir(parents=True)
@@ -500,6 +519,58 @@ def test_overlay_that_differs_refuses_until_waived_on_its_bytes(tmp_path, capsys
     capsys.readouterr()
 
 
+def test_shipped_top_with_a_port_the_lef_lacks_refuses(tmp_path, capsys):
+    """#506: TT wires the tile by the LEF, so a port only project.v has is
+    a pin nothing connects. A waiver on the bytes does not cover it."""
+    ws = make_msde_tile(tmp_path, overlay=True)
+    bad = ws / "tt" / "src" / "project.v"
+    bad.write_text(WRAPPER.replace(
+        "inout wire VDPWR)", "inout wire VDPWR, input wire uio_spare)"))
+    (ws / "reports" / "waivers.json").write_text(json.dumps([
+        {"deliverable": "src/project.v", "sha256": ttship._sha256(bad),
+         "reason": "a spare pin", "approved_by": "reviewer"}]))
+    v = [v["msg"] for v in _refusals(ws, capsys)
+         if v["msg"].startswith("tt_ports_mismatch")]
+    assert len(v) == 1, v
+    assert "ports not in lef/tt_um_pll.lef: uio_spare" in v[0]
+    assert "pins not in the module" not in v[0]
+
+
+def test_shipped_top_missing_a_lef_pin_refuses(tmp_path, capsys):
+    ws = make_msde_tile(tmp_path, overlay=True)
+    bad = ws / "tt" / "src" / "project.v"
+    bad.write_text(WRAPPER.replace("input wire clk, ", ""))
+    (ws / "reports" / "waivers.json").write_text(json.dumps([
+        {"deliverable": "src/project.v", "sha256": ttship._sha256(bad),
+         "reason": "no clock", "approved_by": "reviewer"}]))
+    v = [v["msg"] for v in _refusals(ws, capsys)
+         if v["msg"].startswith("tt_ports_mismatch")]
+    assert len(v) == 1 and "lef/tt_um_pll.lef pins not in the module: clk" \
+        in v[0], v
+
+
+def test_module_ports_reads_ansi_and_non_ansi_bits():
+    ansi = ("// x\nmodule other(input a); endmodule\n"
+            "module top #(parameter W = 4) (\n"
+            "  input wire [1:0] ui_in, /* c, d */ output reg q,\n"
+            "  (* keep *) inout VPWR, input [W-1:0] w\n);\nendmodule\n")
+    bits, unread = ttship.module_ports(ansi, "top")
+    assert bits == {"ui_in[0]", "ui_in[1]", "q", "VDPWR"}
+    assert unread == {"w"}
+    plain = ("module top(a, b, VGND);\n  input [2:0] a;\n  output b;\n"
+             "  inout VGND;\nendmodule\n")
+    bits, _ = ttship.module_ports(plain, "top")
+    assert bits == {"a[0]", "a[1]", "a[2]", "b", "VGND"}
+    assert ttship.module_ports(plain, "nope") is None
+
+
+def test_lef_pins_reads_each_bit_and_powers_vpwr():
+    text = ("MACRO t\n  PIN ua\\[3\\]\n  END ua\\[3\\]\n"
+            "  PIN VPWR\n    USE POWER ;\n  END VPWR\n"
+            "  OBS\n  END\nEND t\n")
+    assert ttship.lef_pins(text) == {"ua[3]", "VDPWR"}
+
+
 def test_info_yaml_that_disagrees_on_tiles_refuses(tmp_path, capsys):
     ws = make_msde_tile(tmp_path, overlay=True)
     info = ws / "tt" / "info.yaml"
@@ -669,6 +740,8 @@ def make_spec_tile(tmp_path: Path, overlay: bool = False) -> Path:
         f.write("pinout:\n  ui[0]: n[0]\n  ui[1]: n[1]\n  uo[0]: lock\n")
     (ws / "top" / "harden" / f"{TOP}.v").write_text(ttlib.generate_tt_wrapper(spec))
     (ws / "top" / "macros" / "macro.v").write_text(POWERED_BLACKBOX)
+    (ws / "top" / "harden" / "runs" / "run" / "final" / "lef"
+     / f"{TOP}.lef").write_bytes(tt_lef())
     if overlay:
         (ws / "tt" / "src").mkdir(parents=True)
         (ws / "tt" / "src" / "project.v").write_text(

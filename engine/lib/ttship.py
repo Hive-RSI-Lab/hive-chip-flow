@@ -839,6 +839,141 @@ def _has_power_pins(path: Path) -> bool:
     return "VGND" in text and "VDPWR" in text
 
 
+_LEF_PIN = re.compile(r"^\s*PIN\s+(\S+)", re.M)
+_DIRECTION = re.compile(r"\b(input|output|inout)\b")
+_RANGE = re.compile(r"\[\s*(\d+)\s*:\s*(\d+)\s*\]")
+_ANY_RANGE = re.compile(r"\[[^\]]*\]")
+_LAST_NAME = re.compile(r"([A-Za-z_][\w$]*)\s*$")
+
+
+def _power_name(name: str) -> str:
+    # TT's pin_check reads VPWR as VDPWR (precheck.py power_pin_check)
+    return "VDPWR" if name == "VPWR" else name
+
+
+def lef_pins(text: str) -> set[str]:
+    """The PIN names of a LEF macro, one per bit (`ui_in[0]`)."""
+    return {_power_name(n.replace("\\", ""))
+            for n in _LEF_PIN.findall(text)}
+
+
+def _balanced(text: str, i: int) -> int | None:
+    """The index just past the `)` closing the `(` at text[i]."""
+    depth = 0
+    for j in range(i, len(text)):
+        if text[j] == "(":
+            depth += 1
+        elif text[j] == ")":
+            depth -= 1
+            if depth == 0:
+                return j + 1
+    return None
+
+
+def _port_bits(name: str, rng: tuple | None) -> list[str]:
+    if rng is None:
+        return [name]
+    hi, lo = int(rng[0]), int(rng[1])
+    step = 1 if hi >= lo else -1
+    return [f"{name}[{b}]" for b in range(lo, hi + step, step)]
+
+
+def module_ports(text: str, top: str) -> tuple[set[str], set[str]] | None:
+    """The ports of Verilog module `top`, one per bit, and the names of
+    ports whose width this can't read (a parameter range); None when the
+    text declares no module `top`."""
+    text = _COMMENT.sub("", text)
+    text = re.sub(r"\(\*.*?\*\)", "", text, flags=re.S)
+    m = re.search(rf"\bmodule\s+{re.escape(top)}\b\s*", text)
+    if not m:
+        return None
+    i = m.end()
+    if text.startswith("#", i):
+        k = text.find("(", i)
+        end = _balanced(text, k) if k >= 0 else None
+        if end is None:
+            return None
+        i = end
+        while i < len(text) and text[i].isspace():
+            i += 1
+    if not text.startswith("(", i):
+        return set(), set()
+    end = _balanced(text, i)
+    if end is None:
+        return None
+    entries = [e.strip() for e in text[i + 1:end - 1].split(",")]
+    entries = [e for e in entries if e]
+    ansi = any(_DIRECTION.search(e) for e in entries)
+    body = text[end:text.find("endmodule", end)]
+    bits: set[str] = set()
+    unread: set[str] = set()
+    rng = None
+    decl = ""
+    for e in entries:
+        name = _LAST_NAME.search(e)
+        if not name:
+            continue
+        name = name.group(1)
+        if ansi:
+            if _DIRECTION.search(e):
+                decl = e
+                r = _RANGE.search(e)
+                rng = r.groups() if r else None
+                if not r and _ANY_RANGE.search(e):
+                    rng = "?"
+        else:
+            d = re.search(rf"\b(?:input|output|inout)\b([^;]*?)"
+                          rf"\b{re.escape(name)}\b[^;]*;", body)
+            decl = d.group(1) if d else ""
+            r = _RANGE.search(decl)
+            rng = r.groups() if r else None
+            if not r and _ANY_RANGE.search(decl):
+                rng = "?"
+        name = _power_name(name)
+        if rng == "?":
+            unread.add(name)
+        else:
+            bits.update(_port_bits(name, rng))
+    return bits, unread
+
+
+def _some(names: list[str], most: int = 12) -> str:
+    """Up to ``most`` names, then how many more."""
+    if len(names) <= most:
+        return ", ".join(names)
+    return f"{', '.join(names[:most])} and {len(names) - most} more"
+
+
+def _ports_problems(repo: Path, where: str, rel: str, sign: dict,
+                    rec: dict) -> list[str]:
+    """The ports of the shipped msde netlist's top module against the PIN
+    names of the LEF that ships beside it (#506): TT wires the tile by the
+    LEF, so a port only the netlist has is a pin nothing connects."""
+    top = sign.get("top_module")
+    lef = rec.get("lef_path")
+    if not top or not lef or not (repo / lef).is_file():
+        return []   # tt_lef_missing already says so
+    ports = module_ports((repo / rel).read_text(errors="replace"), top)
+    if ports is None:
+        return [f"tt_ports_mismatch: {where} ships {rel}, which declares no "
+                f"module {top}, the signed-off top"]
+    bits, unread = ports
+    pins = lef_pins((repo / lef).read_text(errors="replace"))
+    pins = {p for p in pins if p.split("[")[0] not in unread}
+    only_v = sorted(bits - pins)
+    only_lef = sorted(pins - bits)
+    if not (only_v or only_lef):
+        return []
+    said = []
+    if only_v:
+        said.append(f"ports not in {lef}: {_some(only_v)}")
+    if only_lef:
+        said.append(f"{lef} pins not in the module: {_some(only_lef)}")
+    return [f"tt_ports_mismatch: {where} ships {rel}, whose module {top} "
+            f"differs from the signed-off LEF - {'; '.join(said)} (VPWR "
+            "read as VDPWR)"]
+
+
 def _netlist_problems(repo: Path, where: str, raw: str | None, sign: dict,
                       rec: dict) -> list[str]:
     """A custom_gds step's verilog_path against the signoff."""
@@ -872,6 +1007,8 @@ def _netlist_problems(repo: Path, where: str, raw: str | None, sign: dict,
     elif rel != ANALOG_NETLIST and digest != sign.get("gl_sha256"):
         return [f"tt_verilog_mismatch: {where} ships {rel} (sha256 {digest[:12]}), "
                 f"neither {ANALOG_NETLIST} nor the signed-off {sign.get('gl')}"]
+    elif rel == ANALOG_NETLIST:
+        return _ports_problems(repo, where, rel, sign, rec)
     return []
 
 
