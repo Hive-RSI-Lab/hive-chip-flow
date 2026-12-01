@@ -117,6 +117,8 @@ pass, 1 violations, 2 error with a remediation string).
 from __future__ import annotations
 
 import argparse
+import importlib
+import importlib.util
 import json
 import os
 import re
@@ -132,19 +134,49 @@ ENGINE = SCRIPTS.parent
 REPO = ENGINE.parent
 sys.path.insert(0, str(ENGINE / "lib"))
 sys.path.insert(0, str(SCRIPTS))
-import boundary  # noqa: E402
-import check_glsim  # noqa: E402
-import checklib  # noqa: E402
-import corners as corners_mod  # noqa: E402
-import cocotblib  # noqa: E402
-import cosim_corners  # noqa: E402
-import layoutlib  # noqa: E402
-import padlib  # noqa: E402
-import sim_run  # noqa: E402
-import simlib  # noqa: E402
-import speclib  # noqa: E402
-import ttlib  # noqa: E402
-from checklib import CheckError  # noqa: E402
+ENGINE_DIRS = (ENGINE / "lib", SCRIPTS)
+
+
+def _engine_import(name: str):
+    """Import engine module `name`, even when a project bench imported its
+    own module of that name first (CF #636). A bench file tb/cosim_corners.py
+    loaded as `cosim_corners` used to be what this gate got, and every corner
+    died on a missing attribute. If sys.modules holds a `name` from outside
+    the engine, the engine's file is loaded by path as `chipflow_engine_<name>`
+    and the bench keeps its own module."""
+    mod = sys.modules.get(name)
+    if mod is None:
+        return importlib.import_module(name)
+    origin = getattr(mod, "__file__", None)
+    if origin and Path(origin).resolve().parent in ENGINE_DIRS:
+        return mod
+    private = f"chipflow_engine_{name}"
+    if private in sys.modules:
+        return sys.modules[private]
+    for base in ENGINE_DIRS:
+        path = base / f"{name}.py"
+        if path.is_file():
+            spec = importlib.util.spec_from_file_location(private, path)
+            loaded = importlib.util.module_from_spec(spec)
+            sys.modules[private] = loaded
+            spec.loader.exec_module(loaded)
+            return loaded
+    return mod
+
+
+boundary = _engine_import("boundary")
+check_glsim = _engine_import("check_glsim")
+checklib = _engine_import("checklib")
+corners_mod = _engine_import("corners")
+cocotblib = _engine_import("cocotblib")
+cosim_corners = _engine_import("cosim_corners")
+layoutlib = _engine_import("layoutlib")
+padlib = _engine_import("padlib")
+sim_run = _engine_import("sim_run")
+simlib = _engine_import("simlib")
+speclib = _engine_import("speclib")
+ttlib = _engine_import("ttlib")
+CheckError = checklib.CheckError
 
 SCRIPT = "check_cosim"
 EDA_BIN = REPO / "bin" / "eda"
