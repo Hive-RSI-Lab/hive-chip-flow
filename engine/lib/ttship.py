@@ -1168,6 +1168,63 @@ def ship_problems(repo: Path, sign: dict,
     return problems, {"steps": shipped}
 
 
+def gds_top_cells(path: Path) -> set[str] | None:
+    """The top cells of a GDSII stream (cells no other cell places), read
+    record by record with no layout tool; None when it is not GDSII."""
+    defined: set[str] = set()
+    placed: set[str] = set()
+    try:
+        data = Path(path).read_bytes()
+    except OSError:
+        return None
+    i, n = 0, len(data)
+    while i + 4 <= n:
+        size = int.from_bytes(data[i:i + 2], "big")
+        if size < 4 or i + size > n:
+            return None
+        rec = data[i + 2]
+        if rec in (0x06, 0x12):          # STRNAME, SNAME
+            name = data[i + 4:i + size].rstrip(b"\0").decode(
+                "ascii", "replace")
+            (defined if rec == 0x06 else placed).add(name)
+        elif rec == 0x04:                # ENDLIB
+            return defined - placed
+        i += size
+    return None
+
+
+def _committed_gds_problems(ws: Path, repo: Path, sign: dict) -> list[str]:
+    """Every .gds the block keeps under its own gds/ and tt/ (outside the
+    staged repo) that holds the signed-off top must be the signoff
+    harden's GDS (#548): an assemble step that commits gds/ can leave an
+    older harden's tile there after a new harden."""
+    top, want = sign.get("top_module"), sign.get("gds_sha256")
+    staged = repo.resolve()
+    problems = []
+    for sub in ("gds", "tt"):
+        root = ws / sub
+        if not root.is_dir():
+            continue
+        for gds in sorted(root.rglob("*.gds")):
+            res = gds.resolve()
+            if not gds.is_file() or res == staged or staged in res.parents:
+                continue
+            digest = _sha256(gds)
+            if digest == want:
+                continue
+            tops = gds_top_cells(gds)
+            ours = (top in tops) if tops is not None else gds.stem == top
+            if not ours:
+                continue
+            rel = gds.relative_to(ws).as_posix()
+            problems.append(
+                f"tt_gds_mismatch: {rel} holds top cell {top} but is not "
+                f"the signed-off {sign.get('gds')} (sha256 {digest[:12]} "
+                f"vs {(want or 'none')[:12]}) - copy the signoff harden's "
+                "GDS over it, or remove it")
+    return problems
+
+
 def release_check(ws: Path, repo: Path | None = None, pdk_hash=None,
                   skill: str = "vde") -> tuple[list[str], dict]:
     """Stage the TT repo for a hardened tile and check what its workflows
@@ -1189,6 +1246,7 @@ def release_check(ws: Path, repo: Path | None = None, pdk_hash=None,
     spec = _load_spec(ws / ("top" if skill == "msde" else "") / "spec"
                       / "spec.yaml")
     problems, shipped = ship_problems(repo, sign, spec)
+    problems.extend(_committed_gds_problems(ws, repo, sign))
     try:
         repo_rel = repo.resolve().relative_to(ws.resolve()).as_posix()
     except ValueError:
