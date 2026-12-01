@@ -544,7 +544,7 @@ PAD_TB = ("import cocotb\nfrom padreset import pad_reset\n"
           "@cocotb.test()\nasync def test_x(dut):\n    pass\n")
 
 
-def test_tb_using_padreset_ships_a_padreset_that_runs_without_engine_lib(tmp_path):
+def test_tb_using_padreset_ships_a_standalone_padreset(tmp_path):
     # TT's runner has only test/ on its path: a tb that resets through the
     # pad (as #206 asks) died there on `from padreset import`, while every
     # local check passed with engine/lib on the path
@@ -559,8 +559,9 @@ def test_tb_using_padreset_ships_a_padreset_that_runs_without_engine_lib(tmp_pat
     (probe / "cocotb" / "triggers.py").write_text("FallingEdge = object\n")
     code = ("import padreset, types\n"
             "print(padreset.latency(types.SimpleNamespace()), "
-            f"padreset.latency(types.SimpleNamespace({ttlib.PAD_RESET_LATENCY_NET}"
-            "=types.SimpleNamespace(value=2))))\n")
+            "padreset.latency(types.SimpleNamespace(**{"
+            f"{ttlib.PAD_RESET_LATENCY_NET!r}: "
+            "types.SimpleNamespace(value=2)})))\n")
     env = {**os.environ, "PYTHONPATH": f"{repo / 'test'}:{probe}"}
     proc = subprocess.run([sys.executable, "-c", code], env=env, cwd=tmp_path,
                           capture_output=True, text=True, timeout=60)
@@ -586,8 +587,10 @@ def test_test_importing_engine_lib_is_refused(tmp_path):
     tree = staged(ws)
     (tree / "test" / "test_counter8.py").write_text(
         "import cocotb\nimport cocotblib\nfrom padreset import pad_reset\n")
-    problems, _ = ttship.ship_problems(tree, ttship.signoff(ws, pdk_hash=pdk_hash()))
-    hit = [p for p in problems if p.startswith("tt_gl_test_engine_import:")]
+    sign = ttship.signoff(ws, pdk_hash=pdk_hash())
+    problems, _ = ttship.ship_problems(tree, sign)
+    hit = [p for p in problems
+           if p.startswith("tt_gl_test_engine_import:")]
     # padreset is not staged here, so both are missing on TT's runner
     assert len(hit) == 1 and "cocotblib, padreset" in hit[0], problems
 

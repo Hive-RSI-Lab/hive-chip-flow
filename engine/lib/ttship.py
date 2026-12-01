@@ -613,7 +613,8 @@ def _engine_imports_text(text: str) -> set[str]:
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             names.update(a.name.split(".")[0] for a in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+        elif (isinstance(node, ast.ImportFrom) and node.module
+              and not node.level):
             names.add(node.module.split(".")[0])
     return {n for n in names if (ENGINE_LIB / f"{n}.py").is_file()}
 
