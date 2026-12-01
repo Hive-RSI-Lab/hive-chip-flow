@@ -672,3 +672,74 @@ def test_runner_home_in_a_staged_workflow_is_not_private():
     text = "  pdk_root: /home/runner/pdk\n"
     assert checklib.private_lines(text) == []
     assert checklib.private_lines(HOME_PATH) == [(1, "~/blocks/x/run.log")]
+
+
+# ------------------------------------- clean-checkout verify at release (#513)
+
+def git_init_all(ws: Path, ignore: str = "") -> None:
+    """ws as its own repo, with `ignore` as its .gitignore and every file
+    it does not hide committed (a first release: no checks.json yet)."""
+    import subprocess
+    (ws / ".gitignore").write_text(ignore, encoding="utf-8")
+    subprocess.run(["git", "init", "-q", str(ws)], check=True)
+    subprocess.run(["git", "-C", str(ws), "add", "-A"], check=True)
+
+
+def test_a_record_held_only_by_an_ignored_file_refuses_release(
+        tmp_path, capsys):
+    ws = make_vde_ws(tmp_path)
+    (ws / "harden").mkdir(exist_ok=True)
+    (ws / "harden" / "constraints.sdc").write_text(
+        "create_clock clk -period 20\n", encoding="utf-8")
+    pass_every_gate(ws)
+    git_init_all(ws, "constraints.sdc\n")
+    code, out = release(ws, capsys)
+    assert code == 1, out
+    stale = [v for v in out["violations"]
+             if v["kind"] == "clean_checkout_stale"]
+    assert len(stale) == 1, out["violations"]
+    assert "harden" in stale[0]["msg"]
+    assert "harden/constraints.sdc" in stale[0]["msg"]
+    assert "harden" in out["clean_checkout"]["stale_gates"]
+    assert out["clean_checkout"]["ignored_paths"] == [
+        "harden/constraints.sdc"]
+    assert not (ws / "reports" / "checks.json").exists()
+
+
+def test_a_block_with_nothing_ignored_releases_clean_first_time(
+        tmp_path, capsys):
+    ws = make_vde_ws(tmp_path)
+    (ws / "harden").mkdir(exist_ok=True)
+    (ws / "harden" / "constraints.sdc").write_text(
+        "create_clock clk -period 20\n", encoding="utf-8")
+    pass_every_gate(ws)
+    (ws / "log").mkdir(exist_ok=True)
+    (ws / "log" / "lint.log").write_text("ok\n", encoding="utf-8")
+    git_init_all(ws, "log/\n")   # ignored, but no record hashes it
+    assert not (ws / "reports" / "checks.json").exists()
+    code, out = release(ws, capsys)
+    assert code == 0, out
+    assert out["clean_checkout"]["checked"] is True
+    assert out["clean_checkout"]["files"] > 0
+    assert (ws / "reports" / "checks.json").is_file()
+
+
+def test_a_workspace_git_does_not_commit_is_not_checked(tmp_path, capsys):
+    ws = make_vde_ws(tmp_path)
+    pass_every_gate(ws)
+    code, out = release(ws, capsys)
+    assert code == 0, out
+    assert out["clean_checkout"]["checked"] is False
+    assert out["clean_checkout"]["why"]
+
+
+def test_msde_names_the_nested_side_an_ignored_file_stales(
+        tmp_path, capsys):
+    ws = make_msde_ws(tmp_path)
+    git_init_all(ws, "/digital/rtl/\n")
+    code, out = release(ws, capsys)
+    assert code == 1, out
+    scan = out["clean_checkout"]
+    assert any(g.startswith("digital/") for g in scan["stale_gates"]), scan
+    assert scan["ignored_paths"] == ["digital/rtl/x.txt"], scan
+    assert not (ws / "reports" / "checks.json").exists()

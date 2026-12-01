@@ -64,14 +64,27 @@ other code or by hand would ship. Each hit refuses as
 A tile's recorded harden must also hold a whole QoR record (#556): one with
 no qor block (recorded before #65), or missing its metrics, a tool or PDK
 version or its config hash, refuses as `qor_record_missing`.
+
+A release that would pass is also verified on a clean copy of the block
+(#513): the files git would commit under the workspace (tracked, plus
+untracked ones .gitignore does not hide) are copied out with the new
+checks.json and `attest.py verify` runs there, nested sides included. A
+gate record that holds only because of an ignored file (harden runs/, a
+log/) refuses as `clean_checkout_stale`, naming the gates and the ignored
+paths their inputs hash, instead of reading stale in the next clone. A
+workspace git would not commit (outside a work tree, or ignored whole) is
+recorded as not checked, never as passed.
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
+import os
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -176,6 +189,130 @@ def committed_private(ws: Path) -> tuple[list[dict], dict]:
     return found, {"tracked_files": len(files)}
 
 
+def commit_files(ws: Path) -> tuple[list[str], str] | None:
+    """The files a commit of ws would carry (tracked, plus untracked ones
+    .gitignore does not hide), relative to ws, and ws's path from the
+    repo root; None when ws is not in a git work tree."""
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(ws), "ls-files", "-z", "--cached", "--others",
+             "--exclude-standard", "--", "."],
+            capture_output=True, check=True, timeout=60).stdout
+        prefix = subprocess.run(
+            ["git", "-C", str(ws), "rev-parse", "--show-prefix"],
+            capture_output=True, check=True, timeout=60,
+            text=True).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    files = sorted({p for p in out.decode("utf-8", "replace").split("\0")
+                    if p})
+    return files, prefix
+
+
+def empty_dirs(ws: Path) -> list[str]:
+    """ws's empty directories, relative to it. Git carries none, but a
+    workspace's skeleton dirs (formal/, tb/) are made empty by
+    `state.py init`, and a gate may hash one: that is no ignored file, so
+    the clean copy keeps them."""
+    out = []
+    for root, dirs, files in os.walk(ws):
+        dirs[:] = [d for d in dirs if d != ".git"]
+        if not dirs and not files and Path(root) != ws:
+            out.append(str(Path(root).relative_to(ws)))
+    return out
+
+
+def not_copied(ws: Path, copy: Path, rel: str) -> list[str]:
+    """The topmost paths at or under `rel` that are in ws but not in its
+    clean copy: what an input of that path hashes that git would not
+    carry (a runs/ dir is named once, not file by file)."""
+    src = ws / rel
+    if not src.exists():
+        return []
+    if not src.is_dir() or src.is_symlink():
+        return [] if (copy / rel).exists() else [rel]
+    out = []
+    for child in sorted(src.iterdir()):
+        sub = f"{rel}/{child.name}"
+        if not (copy / sub).exists():
+            out.append(sub)
+        elif child.is_dir() and not child.is_symlink():
+            out += not_copied(ws, copy, sub)
+    return out
+
+
+def _gone_gates(ws: Path, copy: Path, imap: dict) -> list[tuple[str, str]]:
+    """(gate, ignored path) for each gate fresh in ws but not in its clean
+    copy, with each input path the copy lacks; the path is "" when the
+    gate goes stale only through a gate before it."""
+    data = checklib.load_json(ws / "state.json", "state.json")
+    here = statelib.freshness_report(data, ws, imap)["gates"]
+    there = statelib.freshness_report(
+        checklib.load_json(copy / "state.json", "state.json"), copy,
+        imap)["gates"]
+    registry = data.get("artifacts") or {}
+    out = []
+    for gate, v in there.items():
+        if v.get("fresh") or not here.get(gate, {}).get("fresh"):
+            continue
+        paths = sorted({statelib.kind_path(k, imap, registry)
+                        for k in v.get("changed_inputs") or []
+                        if k in imap["artifact_kinds"]})
+        paths = [m for p in paths if not statelib.is_pdk_path(p)
+                 for m in not_copied(ws, copy, p)]
+        out += [(gate, p) for p in paths] or [(gate, "")]
+    return out
+
+
+def clean_checkout(ws: Path, att: dict) -> tuple[list[dict], dict]:
+    """#513: verify the release on a copy of what git would commit, so a
+    record that holds only because of an ignored file refuses here, not
+    in the next clone."""
+    found = commit_files(ws)
+    if found is None:
+        return [], {"checked": False,
+                    "why": "not in a git work tree: nothing is committed"}
+    files, prefix = found
+    if "state.json" not in files:
+        return [], {"checked": False, "why": "git would not commit this "
+                    "workspace's state.json (ignored or outside the repo)"}
+    imap = statelib.load_map()
+    with tempfile.TemporaryDirectory(prefix="release-clean-") as tmp:
+        copy = Path(tmp) / prefix if prefix else Path(tmp) / "ws"
+        for rel in files:
+            src = ws / rel
+            if not (src.is_file() or src.is_symlink()):
+                continue    # tracked but deleted in the work tree
+            (copy / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, copy / rel, follow_symlinks=False)
+        for empty in empty_dirs(ws):
+            (copy / empty).mkdir(parents=True, exist_ok=True)
+        attest_mod.write_attestation(copy, att)
+        verdict = attest_mod.verify(copy)
+        if verdict.get("valid"):
+            return [], {"checked": True, "files": len(files)}
+        gone = _gone_gates(ws, copy, imap)
+        for side in attest_mod.NESTED:
+            if (ws / side / "state.json").is_file() \
+                    and (copy / side / "state.json").is_file():
+                gone += [(f"{side}/{g}", f"{side}/{p}" if p else "")
+                         for g, p in _gone_gates(ws / side, copy / side,
+                                                 imap)]
+    gates = sorted({g for g, _ in gone})
+    paths = sorted({p for _, p in gone if p})
+    msg = ("a clean checkout of what git would commit does not verify: "
+           + str(verdict.get("reason"))[:400]
+           + (f"; stale there: {', '.join(gates)}" if gates else "")
+           + (f"; their inputs hash ignored paths: {', '.join(paths)}"
+              if paths else "")
+           + " - commit what the records hash (or the gate's view record), "
+           "or re-run the gate from committed inputs")
+    return [checklib.violation(
+        "release", "error", None, None, "clean_checkout_stale", [], msg,
+        "check_release")], {"checked": True, "files": len(files),
+                            "stale_gates": gates, "ignored_paths": paths}
+
+
 def qor_record_problems(ws: Path, harden_gate: str) -> list[str]:
     """#556: the tile's recorded harden must hold a whole QoR record
     (metrics, tool and PDK versions, config hash). One recorded before
@@ -273,7 +410,13 @@ def run(argv=None):
     private, private_scan = committed_private(ws)
     if measure_violations or private:
         att = None
-    violations = measure_violations + private + [
+    # #513: only a release that would pass is worth a clean copy
+    stale_copy, clean_scan = [], None
+    if att is not None:
+        stale_copy, clean_scan = clean_checkout(ws, att)
+        if stale_copy:
+            att = None
+    violations = measure_violations + private + stale_copy + [
         checklib.violation("release", "error", None, p.split(":", 1)[0]
                            if ":" in p else None,
                            "nested_not_released" if p.startswith("nested_")
@@ -317,6 +460,8 @@ def run(argv=None):
     if measures:
         facts["measures"] = measures
     facts["private_scan"] = private_scan
+    if clean_scan is not None:
+        facts["clean_checkout"] = clean_scan
     # A tile that opts out of the pad reset synchroniser is never released
     # quietly: the opt-out is a named warning in the record and on stderr.
     warnings = pad_reset_warnings(ws, skill)
