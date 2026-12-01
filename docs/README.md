@@ -201,6 +201,13 @@ made portable the way the gates now write them (`ttlib.portable_config`,
 `ttlib.flow_sdc_text`), the old box's absolute paths came out of its
 reports, and the person's and host's names out of its rulings.
 
+The copy carries one change of its own, which a newer copy must keep
+until the pll project takes it: `layout_ref/pll_analog_pex_tb.cir` runs
+the VCO's slow end at a 25 ps max step, not 250 ps, because extracted
+layouts run that end near 150 MHz and the coarse step let the order of
+the extracted netlist's elements move Kvco by up to 4 %
+(`tests/test_pll_analog_pex_tb.py`).
+
 The pll project keeps designing it; this copy moves only when someone
 brings it up to a newer commit: copy the block again the same way, set
 the commit in `known.json`, and the score runs its gates (`chip-flow check-all --block pll` to see
