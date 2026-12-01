@@ -241,6 +241,60 @@ def test_parasitic_extraction_sets_thresholds_after_ext2spice_lvs(tmp_path, monk
     assert tcl.index("extresist all") < lvs
 
 
+def test_parasitic_extraction_sets_extresist_mindelay_0(tmp_path, monkeypatch):
+    # magic 8.3.692 on reads node C into extresist's delay estimate, and its
+    # default 1 ps minimum then leaves nearly every small net unsplit
+    fake_pdk(tmp_path, monkeypatch)
+    seen = {}
+
+    def fake(args, cwd=None, timeout=None, stdin_text=None, **kw):
+        seen["tcl"] = stdin_text.splitlines()
+        (tmp_path / "top.ext").write_text("tech gf180mcuD\n")
+        (tmp_path / "top.res.ext").write_text("scale 1000 1 0.5\n")
+        (tmp_path / "top.pex.spice").write_text(".subckt top\n.ends\n")
+        return FakeProc()
+
+    monkeypatch.setattr(layoutlib, "run_eda", fake)
+    layoutlib.run_magic_extract(tmp_path, tmp_path / "x.gds", "top",
+                                parasitics=True)
+    tcl = seen["tcl"]
+    assert tcl.index("extresist mindelay 0") < tcl.index("extresist all")
+
+
+def test_parasitic_extraction_hands_the_mim_passes_absolute_paths(tmp_path, monkeypatch):
+    # the MIM passes run magic with cwd=work_dir: a tech or GDS path relative
+    # to the caller's directory does not load there, magic falls back to the
+    # PDK's own tech and the coupling under each plate is silently not moved
+    # (the rm1 typo has magic_tech write its fixed tech into work_dir)
+    fake_pdk(tmp_path, monkeypatch, tech=" calma MET2RES 110 11\n")
+    work = tmp_path / "w"
+    work.mkdir()
+    monkeypatch.chdir(tmp_path)
+
+    def fake(args, cwd=None, timeout=None, stdin_text=None, **kw):
+        (work / "top.ext").write_text("tech gf180mcuD\nstyle ngspice()\n")
+        (work / "top.res.ext").write_text("scale 1000 1 0.5\n")
+        (work / "top.pex.spice").write_text(".subckt top\n.ends\n")
+        return FakeProc()
+
+    seen = {}
+
+    def passes(work_dir, head, labels, tech_text, timeout):
+        seen["work_dir"], seen["head"] = work_dir, head
+        return None
+
+    monkeypatch.setattr(layoutlib, "run_eda", fake)
+    monkeypatch.setattr(layoutlib, "_has_mim", lambda *a: True)
+    monkeypatch.setattr(layoutlib, "mim_plate_passes", passes)
+    with pytest.raises(layoutlib.LayoutError, match="no MIM plate"):
+        layoutlib.run_magic_extract(Path("w"), Path("x.gds"), "top",
+                                    parasitics=True)
+    assert Path(seen["work_dir"]).is_absolute()
+    paths = [c.split(None, 2)[2] for c in seen["head"]
+             if c.startswith(("tech load ", "gds read "))]
+    assert len(paths) == 2 and all(Path(p).is_absolute() for p in paths)
+
+
 PEX_FIXTURES = REPO / "tests" / "fixtures" / "pex_unlabelled"
 
 
