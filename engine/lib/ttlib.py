@@ -1682,22 +1682,102 @@ def stdcell_liberty_path(corner: str, pdk_root: Path) -> Path:
     return Path(pdk_root) / PDK_NAME / value[len(prefix):]
 
 
+# info.yaml's pinout key for each tt_pins bus (#508): uio_in, uio_out
+# and uio_oe all name the same pad
+_PINOUT_KEY = {"ui_in": "ui", "uo_out": "uo", "uio_in": "uio",
+               "uio_out": "uio", "uio_oe": "uio"}
+
+
+def info_clock_hz(spec: dict) -> int:
+    """info.yaml's project.clock_hz for `spec`: round(1e9 / period_ns),
+    0 when the spec has no clock (#508)."""
+    clock = spec.get("clock")
+    period = clock.get("period_ns") if isinstance(clock, dict) else None
+    if not period:
+        return 0
+    return round(1e9 / float(period))
+
+
+def tt_pinout_ports(spec: dict) -> dict[str, list[tuple[str, str]]]:
+    """{pinout key ('ui[3]'): [(port, its bit as written)]} for every bit
+    a tt_pins entry names, in pad order (#508). A port one bit wide is
+    written bare, a wider one with its bit ('ui_in[3]'). An entry that
+    does not parse is left out: spec_lint refuses it."""
+    ports = spec.get("ports") or {}
+    out: dict[str, list[tuple[str, str]]] = {}
+    for name, expr in (spec.get("tt_pins") or {}).items():
+        try:
+            parsed = parse_pin_expr(expr)
+        except TTError:
+            continue
+        key = _PINOUT_KEY.get(parsed["base"])
+        if key is None:
+            continue
+        port = ports.get(name) if isinstance(ports.get(name), dict) else {}
+        wide = int(port.get("width", 1)) > 1
+        for k in range(parsed["lo"], parsed["hi"] + 1):
+            label = f"{name}[{k - parsed['lo']}]" if wide else name
+            out.setdefault(f"{key}[{k}]", []).append((name, label))
+    order = {"ui": 0, "uo": 1, "uio": 2}
+
+    def rank(key: str):
+        bus, _, bit = key.partition("[")
+        return order[bus], int(bit.rstrip("]"))
+    return {k: out[k] for k in sorted(out, key=rank)}
+
+
+def info_pinout(spec: dict) -> dict[str, str]:
+    """info.yaml's pinout: each tt_pins bit's ports, then the ua pins."""
+    pinout = {key: ", ".join(label for _, label in names)
+              for key, names in tt_pinout_ports(spec).items()}
+    pinout.update({f"ua[{k}]": pin for pin, k in sorted(
+        ua_pins(spec).items(), key=lambda item: item[1])})
+    return pinout
+
+
 def write_info_yaml(spec: dict, dest: Path, tiles: str | None = None) -> None:
-    """A minimal info.yaml at the workspace's harden/ root - precheck.py
+    """The info.yaml at the workspace's harden/ root - precheck.py
     walks up from the GDS looking for exactly this file (main(): `while not
     os.path.exists(f"{yaml_dir}/info.yaml")`), and reads `top_module`/
     `tiles` from it - and, for an analog tile, `analog_pins` and each used
-    ua[k]'s pinout line, which its analog pin check reads."""
+    ua[k]'s pinout line, which its analog pin check reads. It also carries
+    what the release check holds the shipped file to (#508): clock_hz from
+    the spec's clock, and a pinout line naming the spec port on every bit
+    tt_pins uses."""
     import yaml
     ua = ua_pins(spec)
     project = {"title": spec.get("top", ""), "top_module":
-               wrapper_name(spec), "tiles": tiles or spec_tiles(spec)}
+               wrapper_name(spec), "tiles": tiles or spec_tiles(spec),
+               "clock_hz": info_clock_hz(spec)}
     if ua:
         project["analog_pins"] = len(ua)
-    data = {"project": project,
-            "pinout": {f"ua[{k}]": pin for pin, k in sorted(
-                ua.items(), key=lambda item: item[1])}}
+    data = {"project": project, "pinout": info_pinout(spec)}
     dest.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+
+def info_md(spec: dict) -> str:
+    """docs/info.md for a tile with no hand-kept one (#508): what it does
+    (the spec's requirements), its clock and pins, from the spec alone."""
+    lines = [f"# {spec.get('top', '')}", "", "## How it works", ""]
+    reqs = [r for r in spec.get("requirements") or []
+            if isinstance(r, dict) and r.get("text")]
+    if reqs:
+        lines.append("The requirements chip-flow checked it against:")
+        lines.append("")
+        lines += [f"- {r.get('id', '')}: {' '.join(str(r['text']).split())}"
+                  for r in reqs]
+    else:
+        lines.append(f"The {spec.get('top', '')} design.")
+    hz = info_clock_hz(spec)
+    domains = (spec.get("clock") or {}).get("domains") or ["the clock"]
+    lines += ["", "## How to test", "",
+              (f"Clock {', '.join(map(str, domains))} at {hz} Hz."
+               if hz else "No clock."), "",
+              "| pin | port |", "| --- | --- |"]
+    lines += [f"| {key} | {name} |"
+              for key, name in info_pinout(spec).items()]
+    lines += ["", "## External hardware", "", "None.", ""]
+    return "\n".join(lines)
 
 
 # ---------------------------------------------------------------------------

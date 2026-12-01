@@ -681,7 +681,7 @@ def test_info_yaml_claims_exactly_the_used_ua_pins(tmp_path):
     data = yaml.safe_load((tmp_path / "info.yaml").read_text())
     assert data["project"]["analog_pins"] == 2
     assert data["project"]["tiles"] == "1x2"
-    assert data["pinout"] == {"ua[0]": "vout", "ua[1]": "vref"}
+    assert data["pinout"] == {"ui[0]": "a", "ua[0]": "vout", "ua[1]": "vref"}
     ttlib.write_info_yaml(_analog_spec({}), tmp_path / "d.yaml")
     digital = yaml.safe_load((tmp_path / "d.yaml").read_text())
     assert "analog_pins" not in digital["project"]

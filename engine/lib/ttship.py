@@ -17,7 +17,8 @@ is under harden/, an msde top's under top/harden/):
   copied into src/), the RTL, wrapper and SDC it names, gds/ and lef/ (the
   signed-off run's final views), gl/<top>.v (final/pnl: the powered netlist
   TT's precheck reads and glsim's functional pass simulated), test/ (the
-  block's cocotb suite, a Makefile for it and the glsim harness), and a
+  block's cocotb suite, a Makefile for it and the glsim harness), docs/
+  info.md (the block's docs/info.md, else ttlib.info_md of its spec), and a
   .github/workflows/gds.yaml that ships that GDS with custom_gds and runs the
   suite on the shipped netlist. It never overwrites a workflow already there:
   that is the workflow the release checks. info.yaml's author is written here
@@ -40,7 +41,10 @@ is under harden/, an msde top's under top/harden/):
   preview is optional but never quiet: the action swallows its failure, so
   every staged workflow (vde or msde, stock or kept) must report the outcome
   after it (PNG_REPORT_STEP). A
-  blank author refuses too.
+  blank author refuses too, and so does an info.yaml TT can't read the
+  tile from (`_info_problems`): no clock_hz or one the spec's clock
+  doesn't give, a tt_pins bit with no pinout entry naming its port, no
+  docs/info.md or an empty test/.
 
 `signoff(ws)` reads the signoff side from the run itself (resolved.json's
 meta.librelane_version, its PDK and PDK_ROOT, the PDK's SOURCES), so it is
@@ -548,6 +552,7 @@ def stage(ws: Path, dest: Path, sign: dict,
     if (harden / "info.yaml").is_file():
         put("info.yaml", stamped_info(ws, (harden / "info.yaml").read_text(encoding="utf-8")).encode("utf-8"),
             "harden/info.yaml")
+    _stage_docs(ws, put, ws / "docs" / "info.md", ws / "spec" / "spec.yaml")
     top = sign["top_module"]
     for kind in ("gds", "lef"):
         f = ws / sign[kind]
@@ -568,6 +573,28 @@ def stage(ws: Path, dest: Path, sign: dict,
                             "there is no PDK to run its gate-level test on")
         put(".github/workflows/gds.yaml", current.encode("utf-8"))
     return written
+
+
+def _load_spec(path: Path) -> dict | None:
+    """The spec at `path` as a dict, None when it is missing or unreadable."""
+    try:
+        spec = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        return None
+    return spec if isinstance(spec, dict) else None
+
+
+def _stage_docs(ws: Path, put, kept: Path, spec_path: Path) -> None:
+    """docs/info.md: the block's own `kept`, else the one ttlib.info_md
+    writes from its spec (#508). Nothing without either; ship_problems
+    then refuses."""
+    if kept.is_file():
+        put("docs/info.md", kept.read_bytes(),
+            kept.relative_to(ws).as_posix())
+        return
+    spec = _load_spec(spec_path)
+    if spec is not None:
+        put("docs/info.md", ttlib.info_md(spec).encode("utf-8"))
 
 
 def _stage_gl_test(ws: Path, put) -> None:
@@ -625,7 +652,8 @@ def stage_analog(ws: Path, dest: Path, sign: dict,
     blackboxes from top/macros, or the
     block's hand-kept tt/src/*.v instead when it has them, plus digital/rtl.
     info.yaml is tt/info.yaml, else top/harden/info.yaml, with its author
-    written (`stamped_info`); test/ is tt/test/*;
+    written (`stamped_info`); docs/info.md is tt/docs/info.md, else
+    ttlib.info_md of top/spec/spec.yaml; test/ is tt/test/*, else tb/*;
     the workflow is tt/workflows/*, else the custom_gds default; one already
     in the tree is kept or refreshed as stage() does. Also removes what only the digital
     template uses: src/config.json and the fpga workflow, which can't build a
@@ -657,10 +685,12 @@ def stage_analog(ws: Path, dest: Path, sign: dict,
         want(f"src/{p.name}", p)
     info = tt / "info.yaml"
     want("info.yaml", info if info.is_file() else ws / "top" / "harden" / "info.yaml")
-    if (tt / "test").is_dir():
-        for p in sorted((tt / "test").iterdir()):
-            if p.is_file():
-                want(f"test/{p.name}", p)
+    tests = tt / "test" if (tt / "test").is_dir() else ws / "tb"
+    for p in sorted(tests.iterdir()) if tests.is_dir() else []:
+        if p.is_file():
+            want(f"test/{p.name}", p)
+    if (tt / "docs" / "info.md").is_file():
+        want("docs/info.md", tt / "docs" / "info.md")
     missing = sorted(rel for rel, p in plan.items() if not p.is_file())
     if missing:
         raise ShipError("nothing to stage for " + ", ".join(missing)
@@ -677,6 +707,14 @@ def stage_analog(ws: Path, dest: Path, sign: dict,
             shutil.copyfile(p, out)
         written.append(rel)
         sources[rel] = p.relative_to(ws).as_posix()
+    if "docs/info.md" not in plan:
+        spec = _load_spec(ws / "top" / "spec" / "spec.yaml")
+        if spec is not None:
+            out = dest / "docs" / "info.md"
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(ttlib.info_md(spec), encoding="utf-8")
+            written.append("docs/info.md")
+            sources["docs/info.md"] = None
     if not _has_power_pins(dest / ANALOG_NETLIST) and (ws / sign["gl"]).is_file():
         out = dest / "gl" / f"{top}.v"
         out.parent.mkdir(exist_ok=True)
@@ -915,10 +953,64 @@ def _author_problems(repo: Path) -> list[str]:
     return []
 
 
-def ship_problems(repo: Path, sign: dict) -> tuple[list[str], dict]:
+def _info_problems(repo: Path, spec: dict | None) -> list[str]:
+    """What TT reads beside the GDS (#508): info.yaml's clock_hz and a
+    pinout line on every bit tt_pins uses, each as the spec says, a
+    docs/info.md and a test/ with a file in it. Without `spec` only what
+    needs none is checked."""
+    problems: list[str] = []
+
+    def lack(what: str) -> None:
+        problems.append(f"tt_info_incomplete: {what}")
+
+    try:
+        doc = yaml.safe_load((repo / "info.yaml").read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        doc = None
+    if not isinstance(doc, dict):
+        lack("no readable info.yaml")
+        doc = {}
+    project, pinout = ({} if not isinstance(doc.get(k), dict) else doc[k]
+                       for k in ("project", "pinout"))
+    hz = project.get("clock_hz")
+    if isinstance(hz, bool) or not isinstance(hz, int):
+        lack(f"info.yaml's project.clock_hz is {hz!r}, not a whole number "
+             "of hertz - stage it from a harden that wrote it")
+    elif spec is not None and hz != ttlib.info_clock_hz(spec):
+        problems.append(
+            f"tt_info_mismatch: info.yaml's project.clock_hz is {hz}, the "
+            f"spec's clock is {ttlib.info_clock_hz(spec)} Hz "
+            "(round(1e9 / clock.period_ns))")
+    for key, names in (ttlib.tt_pinout_ports(spec) if spec else {}).items():
+        entry = pinout.get(key)
+        if not isinstance(entry, str) or not entry.strip():
+            lack(f"info.yaml has no pinout entry for {key}, which tt_pins "
+                 f"maps {', '.join(label for _, label in names)} to")
+            continue
+        for name, label in names:
+            if not re.search(rf"(?<!\w){re.escape(name)}(?!\w)", entry):
+                problems.append(
+                    f"tt_info_mismatch: info.yaml's pinout {key} is "
+                    f"{entry!r}, without {name}, which tt_pins maps "
+                    f"{label} to it")
+    try:
+        doc_md = (repo / "docs" / "info.md").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        doc_md = ""
+    if not doc_md.strip():
+        lack("docs/info.md is missing or empty")
+    test = repo / "test"
+    if not (test.is_dir() and any(p.is_file() for p in test.rglob("*"))):
+        lack("test/ has no file in it")
+    return problems
+
+
+def ship_problems(repo: Path, sign: dict,
+                  spec: dict | None = None) -> tuple[list[str], dict]:
     """(problems, shipped) for the workflows in `repo` against `sign`. A
     problem is "<rule>: <message>"; `shipped` records what each shipping
-    step would produce, for the release record."""
+    step would produce, for the release record. `spec` is the spec the
+    tile was hardened from, which info.yaml is held to."""
     repo = Path(repo)
     problems: list[str] = []
     shipped: list[dict] = []
@@ -1003,6 +1095,7 @@ def ship_problems(repo: Path, sign: dict) -> tuple[list[str], dict]:
     problems.extend(_png_report_problems(repo))
     problems.extend(_gl_make_problems(repo))
     problems.extend(_author_problems(repo))
+    problems.extend(_info_problems(repo, spec))
     return problems, {"steps": shipped}
 
 
@@ -1024,7 +1117,9 @@ def release_check(ws: Path, repo: Path | None = None, pdk_hash=None,
         return [f"tt_workflow_edited_stale: {exc}"], {}
     except ShipError as exc:
         return [f"tt_no_signoff: {exc}"], {}
-    problems, shipped = ship_problems(repo, sign)
+    spec = _load_spec(ws / ("top" if skill == "msde" else "") / "spec"
+                      / "spec.yaml")
+    problems, shipped = ship_problems(repo, sign, spec)
     try:
         repo_rel = repo.resolve().relative_to(ws.resolve()).as_posix()
     except ValueError:

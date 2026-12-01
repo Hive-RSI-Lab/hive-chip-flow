@@ -1,7 +1,7 @@
 {
  "skill": "vde",
  "block": "counter",
- "ts": "2026-11-28T17:24:39",
+ "ts": "2026-11-30T22:22:09",
  "pdk": {
   "name": "gf180mcuD",
   "open_pdks": "1689ac3f2dc763876eaf967227c7dfe831b031ae",
@@ -54,10 +54,10 @@
    "tool": "drc",
    "version": 1,
    "status": "pass",
-   "attempts": 17,
-   "ts": "2026-11-28T17:18:51",
+   "attempts": 18,
+   "ts": "2026-11-30T22:11:33",
    "inputs": {
-    "harden": "harden_signoff:ce12b9aaecd39a5b13c10aaf3428f905ca3d19e57359e53a19a4a74cf381cbcb",
+    "harden": "harden_signoff:3958ab3acd423e48b85f9be3ec09899216731c517f476a8c7b9e4752a7a21a8b",
     "spec_yaml_sans_formal": "json_canonical_sans_formal:ec426c58dd9f2334b09759284010f4068e5638e331ac28be8742ab3fee1e7b69",
     "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
     "pdk_magic": "dir_text:bb3dc892a68f0253f6cd043a405d7983abc93e0f57633146709166d8ea0c3604",
@@ -106,10 +106,10 @@
    "tool": "glsim",
    "version": 1,
    "status": "pass",
-   "attempts": 17,
-   "ts": "2026-11-28T17:20:48",
+   "attempts": 18,
+   "ts": "2026-11-30T22:16:24",
    "inputs": {
-    "harden": "harden_signoff:ce12b9aaecd39a5b13c10aaf3428f905ca3d19e57359e53a19a4a74cf381cbcb",
+    "harden": "harden_signoff:3958ab3acd423e48b85f9be3ec09899216731c517f476a8c7b9e4752a7a21a8b",
     "tb": "dir_text:1a9e6faab6600130823e4ed8154e094fed3d16ebb98f4d6a474351cd134dddff",
     "spec_yaml_sans_formal": "json_canonical_sans_formal:ec426c58dd9f2334b09759284010f4068e5638e331ac28be8742ab3fee1e7b69",
     "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2"
@@ -124,14 +124,14 @@
    "tool": "harden",
    "version": 1,
    "status": "pass",
-   "attempts": 19,
-   "ts": "2026-11-28T17:15:30",
+   "attempts": 21,
+   "ts": "2026-11-30T21:59:53",
    "inputs": {
     "rtl": "dir_text:aa4436b381bcec7f90468678cdd7f947f043ff26c9e6434a4f318d1428e1b97f",
     "harden_config": "json_canonical_sans_roots:9369a859d27567caecf8edc34f8654227f1b6c9a930b90bf1129078a03fcf95e",
     "harden_override": null,
     "harden_sdc": null,
-    "harden_info": "json_canonical:f695957862502907d834adb8801ec93f4f59eaf89bf74f8192f72bb3c514eba1",
+    "harden_info": "json_canonical:3fc7d51c63a6fae4be4d381133cb7470a6f440df12f04d06ad05d6619d0e2d1d",
     "spec_yaml_sans_formal": "json_canonical_sans_formal:ec426c58dd9f2334b09759284010f4068e5638e331ac28be8742ab3fee1e7b69",
     "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
     "pdk_liberty": "dir_bytes:f09377f057ab484ec9e5a45b205c99a5de399e2bdca886531bf9eefa57783f32",
@@ -167,10 +167,10 @@
    "tool": "lec",
    "version": 1,
    "status": "pass",
-   "attempts": 15,
-   "ts": "2026-11-28T17:22:53",
+   "attempts": 16,
+   "ts": "2026-11-30T22:13:44",
    "inputs": {
-    "harden": "harden_signoff:ce12b9aaecd39a5b13c10aaf3428f905ca3d19e57359e53a19a4a74cf381cbcb",
+    "harden": "harden_signoff:3958ab3acd423e48b85f9be3ec09899216731c517f476a8c7b9e4752a7a21a8b",
     "rtl": "dir_text:aa4436b381bcec7f90468678cdd7f947f043ff26c9e6434a4f318d1428e1b97f",
     "spec_yaml_sans_formal": "json_canonical_sans_formal:ec426c58dd9f2334b09759284010f4068e5638e331ac28be8742ab3fee1e7b69",
     "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
@@ -202,10 +202,10 @@
    "tool": "lvs",
    "version": 1,
    "status": "pass",
-   "attempts": 17,
-   "ts": "2026-11-28T17:19:37",
+   "attempts": 18,
+   "ts": "2026-11-30T22:12:39",
    "inputs": {
-    "harden": "harden_signoff:ce12b9aaecd39a5b13c10aaf3428f905ca3d19e57359e53a19a4a74cf381cbcb",
+    "harden": "harden_signoff:3958ab3acd423e48b85f9be3ec09899216731c517f476a8c7b9e4752a7a21a8b",
     "spec_yaml_sans_formal": "json_canonical_sans_formal:ec426c58dd9f2334b09759284010f4068e5638e331ac28be8742ab3fee1e7b69",
     "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
     "pdk_magic": "dir_text:bb3dc892a68f0253f6cd043a405d7983abc93e0f57633146709166d8ea0c3604",
@@ -240,11 +240,11 @@
    "tool": "precheck",
    "version": 1,
    "status": "pass",
-   "attempts": 17,
-   "ts": "2026-11-28T17:22:13",
+   "attempts": 18,
+   "ts": "2026-11-30T22:19:23",
    "inputs": {
-    "harden": "harden_signoff:ce12b9aaecd39a5b13c10aaf3428f905ca3d19e57359e53a19a4a74cf381cbcb",
-    "harden_info": "json_canonical:f695957862502907d834adb8801ec93f4f59eaf89bf74f8192f72bb3c514eba1",
+    "harden": "harden_signoff:3958ab3acd423e48b85f9be3ec09899216731c517f476a8c7b9e4752a7a21a8b",
+    "harden_info": "json_canonical:3fc7d51c63a6fae4be4d381133cb7470a6f440df12f04d06ad05d6619d0e2d1d",
     "spec_yaml_sans_formal": "json_canonical_sans_formal:ec426c58dd9f2334b09759284010f4068e5638e331ac28be8742ab3fee1e7b69",
     "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
     "pdk_magic": "dir_text:bb3dc892a68f0253f6cd043a405d7983abc93e0f57633146709166d8ea0c3604",
@@ -330,10 +330,10 @@
    "tool": "timing",
    "version": 1,
    "status": "pass",
-   "attempts": 19,
-   "ts": "2026-11-28T17:16:56",
+   "attempts": 20,
+   "ts": "2026-11-30T22:10:12",
    "inputs": {
-    "harden": "harden_signoff:ce12b9aaecd39a5b13c10aaf3428f905ca3d19e57359e53a19a4a74cf381cbcb",
+    "harden": "harden_signoff:3958ab3acd423e48b85f9be3ec09899216731c517f476a8c7b9e4752a7a21a8b",
     "spec_yaml_sans_formal": "json_canonical_sans_formal:ec426c58dd9f2334b09759284010f4068e5638e331ac28be8742ab3fee1e7b69",
     "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
     "pdk_liberty": "dir_bytes:f09377f057ab484ec9e5a45b205c99a5de399e2bdca886531bf9eefa57783f32",
@@ -362,6 +362,7 @@
   "repo": "release/tt",
   "staged": [
    ".github/workflows/gds.yaml",
+   "docs/info.md",
    "gds/tt_um_ece298a_counter.gds",
    "gl/tt_um_ece298a_counter.v",
    "info.yaml",
@@ -383,7 +384,7 @@
    "librelane_pdk": "f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7",
    "tt_support_tools": "0922544e6c7f6126047c3fba720b0437fa32a1b8",
    "gds": "harden/runs/run/final/gds/tt_um_ece298a_counter.gds",
-   "gds_sha256": "224f6e3db808305ff0bcffaaa692539e7cc36a6df2390755f01313cf81230362",
+   "gds_sha256": "9dee51b20aa9645a509486c9b08c9fd54ef6b8686f8a7cd13670dc7b3b501774",
    "lef": "harden/runs/run/final/lef/tt_um_ece298a_counter.lef",
    "lef_sha256": "0e02af726f19109d54f7e795d768f49e5e6ce57382d05816cc08dd3bc70f3855",
    "gl": "harden/runs/run/final/pnl/tt_um_ece298a_counter.pnl.v",
@@ -399,7 +400,7 @@
     "top_module": "tt_um_ece298a_counter",
     "pdk": "gf180mcuD",
     "gds_path": "gds/tt_um_ece298a_counter.gds",
-    "gds_sha256": "224f6e3db808305ff0bcffaaa692539e7cc36a6df2390755f01313cf81230362",
+    "gds_sha256": "9dee51b20aa9645a509486c9b08c9fd54ef6b8686f8a7cd13670dc7b3b501774",
     "lef_path": "lef/tt_um_ece298a_counter.lef",
     "lef_sha256": "0e02af726f19109d54f7e795d768f49e5e6ce57382d05816cc08dd3bc70f3855",
     "verilog_path": "gl/tt_um_ece298a_counter.v",
@@ -408,7 +409,7 @@
    }
   ],
   "manifest": "release/manifest.json",
-  "manifest_sha256": "b3dbbf88d6a49c2775fe416b1ee86e0926d2cc53b31a65c66d50ba78a9552328"
+  "manifest_sha256": "e3092bd5a1e89fb486fca4755d8ef39ca5fb7e7ff3b986504d1da047237cd605"
  },
- "attestation_sha256": "79aaa8ef9fe63a21ec484fee8b8587b47993db36e80f2322e8b3d6b2a9bdff7d"
+ "attestation_sha256": "1a834bea4ec9813af0dd27071b6b7fde0fef8c654f80cddadbd6f3a418c8fe9e"
 }

@@ -3,7 +3,7 @@
  "gate": "precheck",
  "phase": "P6",
  "tool": "precheck",
- "input_digest": "harden_signoff:ce12b9aaecd39a5b13c10aaf3428f905ca3d19e57359e53a19a4a74cf381cbcb",
+ "input_digest": "harden_signoff:3958ab3acd423e48b85f9be3ec09899216731c517f476a8c7b9e4752a7a21a8b",
  "status": "pass",
  "criteria": {
   "fail_severities": [
@@ -29,14 +29,14 @@
   }
  },
  "inputs_at_start": {
-  "harden": "harden_signoff:ce12b9aaecd39a5b13c10aaf3428f905ca3d19e57359e53a19a4a74cf381cbcb",
-  "harden_info": "json_canonical:f695957862502907d834adb8801ec93f4f59eaf89bf74f8192f72bb3c514eba1",
+  "harden": "harden_signoff:3958ab3acd423e48b85f9be3ec09899216731c517f476a8c7b9e4752a7a21a8b",
+  "harden_info": "json_canonical:3fc7d51c63a6fae4be4d381133cb7470a6f440df12f04d06ad05d6619d0e2d1d",
   "spec_yaml_sans_formal": "json_canonical_sans_formal:ec426c58dd9f2334b09759284010f4068e5638e331ac28be8742ab3fee1e7b69",
   "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
   "pdk_magic": "dir_text:bb3dc892a68f0253f6cd043a405d7983abc93e0f57633146709166d8ea0c3604",
   "pdk_klayout": "dir_text:876da90e8aab65b830b36eca12bd720adfe8240a0952872419d9f2b4abda605d"
  },
  "strength_at_start": 0,
- "recorded_ts": "2026-11-28T17:22:13",
- "attempts": 17
+ "recorded_ts": "2026-11-30T22:19:23",
+ "attempts": 18
 }

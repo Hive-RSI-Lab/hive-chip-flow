@@ -23,6 +23,7 @@ import attest as attest_mod  # noqa: E402
 import check_release  # noqa: E402
 import state as state_mod  # noqa: E402
 import statelib  # noqa: E402
+import ttlib  # noqa: E402
 import ttship  # noqa: E402
 
 TOP = "tt_um_counter8"
@@ -56,6 +57,10 @@ def pinned_wf(ll=SIGNOFF_LL, tools=TOOLS):
                           f"          tools-ref: {tools}\n")
 
 
+# what write_info_yaml adds for make_ws's spec (#508)
+INFO_TAIL = "  clock_hz: 0\npinout:\n  uo[0]: q\n"
+
+
 def make_ws(tmp_path: Path) -> Path:
     ws = tmp_path / "ws"
     state_mod.State.init(ws, "vde", "counter8")
@@ -73,7 +78,8 @@ def make_ws(tmp_path: Path) -> Path:
         "DESIGN_NAME": TOP, "CLOCK_PERIOD": 20.0,
         "VERILOG_FILES": ["dir::../rtl/counter8.v", f"dir::{TOP}.v"],
         "PNR_SDC_FILE": "dir::constraints.sdc"}))
-    (h / "info.yaml").write_text(f"project:\n  top_module: {TOP}\n  tiles: 1x1\n")
+    (h / "info.yaml").write_text(
+        f"project:\n  top_module: {TOP}\n  tiles: 1x1\n" + INFO_TAIL)
     pdk_root = tmp_path / "pdks"
     (pdk_root / "gf180mcuD").mkdir(parents=True)
     (pdk_root / "gf180mcuD" / "SOURCES").write_text(
@@ -597,7 +603,8 @@ def test_block_with_no_tests_cant_ship(tmp_path):
     ws = make_ws(tmp_path)
     (ws / "tb" / "test_counter8.py").unlink()
     problems, _ = ttship.release_check(ws, pdk_hash=pdk_hash())
-    assert rules(problems) == ["tt_gl_test_missing"]
+    # and with no suite test/ is empty, which TT can't read either (#508)
+    assert rules(problems) == ["tt_gl_test_missing", "tt_info_incomplete"]
 
 
 # --- info.yaml's author: written at stage, never from a hand edit
@@ -648,7 +655,8 @@ def test_blank_spec_author_is_refused(tmp_path, line):
 def test_author_in_a_kept_info_yaml(tmp_path, kept, spec_line, want):
     ws = make_ws(tmp_path)
     (ws / "harden" / "info.yaml").write_text(
-        f"# kept\nproject:\n  title: t  # stays\n{kept}  top_module: {TOP}\n  tiles: 1x1\n")
+        f"# kept\nproject:\n  title: t  # stays\n{kept}"
+        f"  top_module: {TOP}\n  tiles: 1x1\n" + INFO_TAIL)
     if spec_line:
         set_spec_author(ws, spec_line)
     problems, _ = ttship.release_check(ws, pdk_hash=pdk_hash())
@@ -664,7 +672,7 @@ def test_kept_author_the_spec_never_chose_is_refused(tmp_path):
     name = " ".join(["Some", "Person"])
     (ws / "harden" / "info.yaml").write_text(
         f"project:\n  author: \"{name}\"\n  top_module: {TOP}\n"
-        "  tiles: 1x1\n")
+        "  tiles: 1x1\n" + INFO_TAIL)
     problems, _ = ttship.release_check(ws, pdk_hash=pdk_hash())
     assert rules(problems) == ["tt_author_unset"]
     assert "spec/spec.yaml" in problems[0]
@@ -695,7 +703,8 @@ def test_tree_with_no_author_is_refused(tmp_path, edit):
     tree = staged(ws)
     edit(tree / "info.yaml")
     problems, _ = ttship.ship_problems(tree, ttship.signoff(ws, pdk_hash=pdk_hash()))
-    assert rules(problems) == ["tt_author_blank"]
+    # an info.yaml gone or unreadable is incomplete as well (#508)
+    assert set(rules(problems)) - {"tt_info_incomplete"} == {"tt_author_blank"}
 
 
 # --- custom_gds's PNG preview: optional, never quiet
@@ -823,3 +832,92 @@ def test_bare_make_without_the_guard_is_not_checked(tmp_path):
     mk.write_text(text)
     plant(ws, _with_gl_run(ws, ["make clean", "GATES=yes make"]))
     assert ttship._gl_make_problems(repo) == []
+
+
+# --- what TT reads beside the GDS: info.yaml, docs/info.md, test/ (#508)
+
+SPEC_10NS = (
+    "top: counter8\nrequirements: []\n"
+    "ports: {clk: {dir: input, width: 1}, en: {dir: input, width: 1},\n"
+    "        d: {dir: input, width: 2}, q: {dir: output, width: 1}}\n"
+    "clock: {period_ns: 10, domains: [clk]}\n"
+    "tt_pins: {clk: clk, en: 'ui_in[3]', d: 'ui_in[1:0]',"
+    " q: 'uo_out[0]'}\n")
+
+
+def info_ws(tmp_path: Path) -> Path:
+    """make_ws on a 10 ns clock, its harden/info.yaml the one
+    write_info_yaml writes."""
+    ws = make_ws(tmp_path)
+    (ws / "spec" / "spec.yaml").write_text(SPEC_10NS)
+    spec = yaml.safe_load(SPEC_10NS)
+    ttlib.write_info_yaml(spec, ws / "harden" / "info.yaml", tiles="1x1")
+    return ws
+
+
+def test_write_info_yaml_writes_the_clock_and_a_pinout_per_bit(tmp_path):
+    ws = info_ws(tmp_path)
+    info = yaml.safe_load((ws / "harden" / "info.yaml").read_text())
+    assert info["project"]["clock_hz"] == 100000000
+    assert info["pinout"] == {"ui[0]": "d[0]", "ui[1]": "d[1]",
+                              "ui[3]": "en", "uo[0]": "q"}
+
+
+def test_the_tree_write_info_yaml_stages_ships(tmp_path):
+    tree = staged(info_ws(tmp_path))
+    assert "## How to test" in (tree / "docs" / "info.md").read_text()
+    assert any((tree / "test").iterdir())
+
+
+def test_wrong_clock_and_a_pin_without_its_port_are_mismatches(tmp_path):
+    ws = info_ws(tmp_path)
+    tree = staged(ws)
+    info = tree / "info.yaml"
+    info.write_text(info.read_text()
+                    .replace("clock_hz: 100000000", "clock_hz: 50000000")
+                    .replace("ui[3]: en", "ui[3]: enable_n"))
+    sign = ttship.signoff(ws, pdk_hash=pdk_hash())
+    spec = yaml.safe_load(SPEC_10NS)
+    problems, _ = ttship.ship_problems(tree, sign, spec)
+    assert rules(problems) == ["tt_info_mismatch"] * 2
+    assert any("100000000 Hz" in p for p in problems)
+    assert any("ui[3]" in p and "en" in p for p in problems)
+
+
+def test_release_refuses_a_wrong_clock_kept_in_harden(tmp_path):
+    ws = info_ws(tmp_path)
+    info = ws / "harden" / "info.yaml"
+    info.write_text(info.read_text()
+                    .replace("clock_hz: 100000000", "clock_hz: 50000000")
+                    .replace("ui[3]: en", "ui[3]: enable_n"))
+    problems, _ = ttship.release_check(ws, pdk_hash=pdk_hash())
+    assert rules(problems) == ["tt_info_mismatch"] * 2
+
+
+@pytest.mark.parametrize("edit", [
+    lambda t: (t / "docs" / "info.md").unlink(),
+    lambda t: (t / "docs" / "info.md").write_text(" \n"),
+    lambda t: [p.unlink() for p in (t / "test").rglob("*") if p.is_file()],
+    lambda t: (t / "info.yaml").write_text(
+        (t / "info.yaml").read_text().replace("  clock_hz: 100000000\n", "")),
+    lambda t: (t / "info.yaml").write_text(
+        (t / "info.yaml").read_text().replace("  ui[3]: en\n", "")),
+])
+def test_what_tt_reads_missing_is_incomplete(tmp_path, edit):
+    ws = info_ws(tmp_path)
+    tree = staged(ws)
+    edit(tree)
+    spec = yaml.safe_load(SPEC_10NS)
+    sign = ttship.signoff(ws, pdk_hash=pdk_hash())
+    problems, _ = ttship.ship_problems(tree, sign, spec)
+    # an empty test/ also leaves the gate-level test with nothing to run
+    assert set(rules(problems)) - {"tt_gl_test_missing"} \
+        == {"tt_info_incomplete"}
+    assert rules(problems).count("tt_info_incomplete") == 1
+
+
+def test_a_kept_docs_info_md_is_shipped_as_is(tmp_path):
+    ws = info_ws(tmp_path)
+    (ws / "docs").mkdir()
+    (ws / "docs" / "info.md").write_text("# by hand\n")
+    assert (staged(ws) / "docs" / "info.md").read_text() == "# by hand\n"
