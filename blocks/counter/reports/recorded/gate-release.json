@@ -21,7 +21,7 @@
  "violations": [],
  "facts": {
   "attestation": "reports/checks.json",
-  "attestation_sha256": "1a834bea4ec9813af0dd27071b6b7fde0fef8c654f80cddadbd6f3a418c8fe9e",
+  "attestation_sha256": "b637c99744961158e38260a178a7ab16323cf3cf48b3b0c1eaf5f70e5e023f0b",
   "disposition": "gates-green",
   "waived": [],
   "tt_submission": {
@@ -48,9 +48,9 @@
     "pdk": "gf180mcuD",
     "open_pdks": "1689ac3f2dc763876eaf967227c7dfe831b031ae",
     "librelane_pdk": "f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7",
-    "tt_support_tools": "0922544e6c7f6126047c3fba720b0437fa32a1b8",
+    "tt_support_tools": "01145c35bd99e27b4b7499883aca2d238b9b8077",
     "gds": "harden/runs/run/final/gds/tt_um_ece298a_counter.gds",
-    "gds_sha256": "9dee51b20aa9645a509486c9b08c9fd54ef6b8686f8a7cd13670dc7b3b501774",
+    "gds_sha256": "06b2fa0c1316f19d5019594ee086629c7cdda89ed32fee9549c218a4425c1fbe",
     "lef": "harden/runs/run/final/lef/tt_um_ece298a_counter.lef",
     "lef_sha256": "0e02af726f19109d54f7e795d768f49e5e6ce57382d05816cc08dd3bc70f3855",
     "gl": "harden/runs/run/final/pnl/tt_um_ece298a_counter.pnl.v",
@@ -66,19 +66,31 @@
      "top_module": "tt_um_ece298a_counter",
      "pdk": "gf180mcuD",
      "gds_path": "gds/tt_um_ece298a_counter.gds",
-     "gds_sha256": "9dee51b20aa9645a509486c9b08c9fd54ef6b8686f8a7cd13670dc7b3b501774",
+     "gds_sha256": "06b2fa0c1316f19d5019594ee086629c7cdda89ed32fee9549c218a4425c1fbe",
      "lef_path": "lef/tt_um_ece298a_counter.lef",
      "lef_sha256": "0e02af726f19109d54f7e795d768f49e5e6ce57382d05816cc08dd3bc70f3855",
      "verilog_path": "gl/tt_um_ece298a_counter.v",
      "verilog_sha256": "54ede5d807e50352255217cc78d17bcc85ff1ed5c7f0753c92d7c8c1546afbdb",
      "glsim_sha256": "54ede5d807e50352255217cc78d17bcc85ff1ed5c7f0753c92d7c8c1546afbdb"
     }
-   ]
+   ],
+   "precheck_drift": {
+    "status": "pass",
+    "pin": "01145c35bd99e27b4b7499883aca2d238b9b8077",
+    "upstream_ref": "main",
+    "head": "01145c35bd99e27b4b7499883aca2d238b9b8077",
+    "generated_at": "2026-12-01T13:16:51+00:00",
+    "report": "reports/precheck_drift.json"
+   }
   },
   "manifest": "release/manifest.json",
   "manifest_released": true,
   "private_scan": {
    "tracked_files": 45
+  },
+  "clean_checkout": {
+   "checked": true,
+   "files": 62
   }
  },
  "inputs_at_start": {
@@ -87,6 +99,6 @@
   "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2"
  },
  "strength_at_start": 0,
- "recorded_ts": "2026-11-30T22:22:12",
- "attempts": 26
+ "recorded_ts": "2026-12-01T08:18:03",
+ "attempts": 28
 }

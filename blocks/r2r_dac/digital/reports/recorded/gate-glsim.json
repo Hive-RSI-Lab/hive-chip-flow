@@ -3,7 +3,7 @@
  "gate": "glsim",
  "phase": "P6",
  "tool": "glsim",
- "input_digest": "harden_signoff:e4283a6c2f40203e0650faa9923c135145e92db94c4a7f0123e0b36608922b91",
+ "input_digest": "harden_signoff:7998e345be7063299427b93a3fe5ab58d3a4c94bf20d4134eef4b0eb07bf2e86",
  "status": "pass",
  "criteria": {
   "fail_severities": [
@@ -147,12 +147,12 @@
   }
  },
  "inputs_at_start": {
-  "harden": "harden_signoff:e4283a6c2f40203e0650faa9923c135145e92db94c4a7f0123e0b36608922b91",
+  "harden": "harden_signoff:7998e345be7063299427b93a3fe5ab58d3a4c94bf20d4134eef4b0eb07bf2e86",
   "tb": "dir_text:04af66bc6eb7fca3a2248c8ba77586ee3233d41be6fc978dfde7a7fb936be615",
   "spec_yaml_sans_formal": "json_canonical_sans_formal:9e9f14b5081707356099aa8748b81b20b2ff8b7da4f932d97d0083f497e6c127",
   "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2"
  },
  "strength_at_start": 0,
- "recorded_ts": "2026-11-30T16:00:51",
- "attempts": 24
+ "recorded_ts": "2026-12-01T07:48:47",
+ "attempts": 26
 }

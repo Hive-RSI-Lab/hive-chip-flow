@@ -200,6 +200,9 @@
      "rcx_r_ohm": 124.92,
      "magic_r_ohm": 133.597,
      "r_ratio": 1.0695,
+     "magic_in_cell_r_ohm": 6.956,
+     "magic_r_less_pins_ohm": 126.641,
+     "r_ratio_less_pins": 1.0138,
      "side": "setup",
      "c_mismatch": false,
      "r_mismatch": false
@@ -217,6 +220,9 @@
      "rcx_r_ohm": 11.34,
      "magic_r_ohm": 12.694,
      "r_ratio": 1.1194,
+     "magic_in_cell_r_ohm": 1.237,
+     "magic_r_less_pins_ohm": 11.458,
+     "r_ratio_less_pins": 1.0104,
      "side": "hold",
      "c_mismatch": false,
      "r_mismatch": false
@@ -234,6 +240,9 @@
      "rcx_r_ohm": 76.5,
      "magic_r_ohm": 80.097,
      "r_ratio": 1.047,
+     "magic_in_cell_r_ohm": 2.901,
+     "magic_r_less_pins_ohm": 77.196,
+     "r_ratio_less_pins": 1.0091,
      "side": "setup",
      "c_mismatch": false,
      "r_mismatch": false
@@ -251,6 +260,9 @@
      "rcx_r_ohm": 23.04,
      "magic_r_ohm": 25.038,
      "r_ratio": 1.0867,
+     "magic_in_cell_r_ohm": 1.237,
+     "magic_r_less_pins_ohm": 23.801,
+     "r_ratio_less_pins": 1.033,
      "side": "hold",
      "c_mismatch": false,
      "r_mismatch": false
@@ -268,6 +280,9 @@
      "rcx_r_ohm": 15.573,
      "magic_r_ohm": 17.384,
      "r_ratio": 1.1163,
+     "magic_in_cell_r_ohm": 0.685,
+     "magic_r_less_pins_ohm": 16.698,
+     "r_ratio_less_pins": 1.0722,
      "side": "setup",
      "c_mismatch": false,
      "r_mismatch": false
@@ -285,6 +300,9 @@
      "rcx_r_ohm": 13.77,
      "magic_r_ohm": 15.471,
      "r_ratio": 1.1235,
+     "magic_in_cell_r_ohm": 1.635,
+     "magic_r_less_pins_ohm": 13.836,
+     "r_ratio_less_pins": 1.0048,
      "side": "hold",
      "c_mismatch": false,
      "r_mismatch": false
@@ -302,6 +320,9 @@
      "rcx_r_ohm": 17.373,
      "magic_r_ohm": 19.799,
      "r_ratio": 1.1396,
+     "magic_in_cell_r_ohm": 1.472,
+     "magic_r_less_pins_ohm": 18.327,
+     "r_ratio_less_pins": 1.0549,
      "side": "setup",
      "c_mismatch": false,
      "r_mismatch": false
@@ -319,6 +340,9 @@
      "rcx_r_ohm": 20.61,
      "magic_r_ohm": 23.245,
      "r_ratio": 1.1278,
+     "magic_in_cell_r_ohm": 1.64,
+     "magic_r_less_pins_ohm": 21.604,
+     "r_ratio_less_pins": 1.0483,
      "side": "hold",
      "c_mismatch": false,
      "r_mismatch": false
@@ -336,6 +360,9 @@
      "rcx_r_ohm": 16.833,
      "magic_r_ohm": 19.429,
      "r_ratio": 1.1542,
+     "magic_in_cell_r_ohm": 1.472,
+     "magic_r_less_pins_ohm": 17.957,
+     "r_ratio_less_pins": 1.0668,
      "side": "setup",
      "c_mismatch": false,
      "r_mismatch": false
@@ -353,6 +380,9 @@
      "rcx_r_ohm": 84.06,
      "magic_r_ohm": 88.846,
      "r_ratio": 1.0569,
+     "magic_in_cell_r_ohm": 3.901,
+     "magic_r_less_pins_ohm": 84.945,
+     "r_ratio_less_pins": 1.0105,
      "side": "hold",
      "c_mismatch": false,
      "r_mismatch": false
@@ -370,6 +400,9 @@
      "rcx_r_ohm": 16.833,
      "magic_r_ohm": 19.429,
      "r_ratio": 1.1542,
+     "magic_in_cell_r_ohm": 1.472,
+     "magic_r_less_pins_ohm": 17.957,
+     "r_ratio_less_pins": 1.0668,
      "side": "setup",
      "c_mismatch": false,
      "r_mismatch": false
@@ -387,6 +420,9 @@
      "rcx_r_ohm": 11.97,
      "magic_r_ohm": 13.559,
      "r_ratio": 1.1327,
+     "magic_in_cell_r_ohm": 1.556,
+     "magic_r_less_pins_ohm": 12.003,
+     "r_ratio_less_pins": 1.0028,
      "side": "hold",
      "c_mismatch": false,
      "r_mismatch": false
@@ -404,6 +440,9 @@
      "rcx_r_ohm": 16.923,
      "magic_r_ohm": 19.352,
      "r_ratio": 1.1435,
+     "magic_in_cell_r_ohm": 1.472,
+     "magic_r_less_pins_ohm": 17.88,
+     "r_ratio_less_pins": 1.0565,
      "side": "setup",
      "c_mismatch": false,
      "r_mismatch": false
@@ -421,6 +460,9 @@
      "rcx_r_ohm": 9.99,
      "magic_r_ohm": 11.82,
      "r_ratio": 1.1832,
+     "magic_in_cell_r_ohm": 1.583,
+     "magic_r_less_pins_ohm": 10.237,
+     "r_ratio_less_pins": 1.0247,
      "side": "hold",
      "c_mismatch": false,
      "r_mismatch": false
@@ -438,6 +480,9 @@
      "rcx_r_ohm": 16.833,
      "magic_r_ohm": 19.429,
      "r_ratio": 1.1542,
+     "magic_in_cell_r_ohm": 1.472,
+     "magic_r_less_pins_ohm": 17.957,
+     "r_ratio_less_pins": 1.0668,
      "side": "setup",
      "c_mismatch": false,
      "r_mismatch": false
@@ -455,6 +500,9 @@
      "rcx_r_ohm": 91.8,
      "magic_r_ohm": 97.999,
      "r_ratio": 1.0675,
+     "magic_in_cell_r_ohm": 4.381,
+     "magic_r_less_pins_ohm": 93.618,
+     "r_ratio_less_pins": 1.0198,
      "side": "hold",
      "c_mismatch": false,
      "r_mismatch": false
@@ -472,6 +520,9 @@
      "rcx_r_ohm": 16.833,
      "magic_r_ohm": 19.429,
      "r_ratio": 1.1542,
+     "magic_in_cell_r_ohm": 1.472,
+     "magic_r_less_pins_ohm": 17.957,
+     "r_ratio_less_pins": 1.0668,
      "side": "setup",
      "c_mismatch": false,
      "r_mismatch": false
@@ -489,6 +540,9 @@
      "rcx_r_ohm": 12.6,
      "magic_r_ohm": 14.114,
      "r_ratio": 1.1202,
+     "magic_in_cell_r_ohm": 1.556,
+     "magic_r_less_pins_ohm": 12.559,
+     "r_ratio_less_pins": 0.9967,
      "side": "hold",
      "c_mismatch": false,
      "r_mismatch": false
@@ -506,6 +560,9 @@
      "rcx_r_ohm": 16.833,
      "magic_r_ohm": 19.425,
      "r_ratio": 1.154,
+     "magic_in_cell_r_ohm": 1.472,
+     "magic_r_less_pins_ohm": 17.953,
+     "r_ratio_less_pins": 1.0665,
      "side": "setup",
      "c_mismatch": false,
      "r_mismatch": false
@@ -523,6 +580,9 @@
      "rcx_r_ohm": 12.24,
      "magic_r_ohm": 13.779,
      "r_ratio": 1.1257,
+     "magic_in_cell_r_ohm": 1.583,
+     "magic_r_less_pins_ohm": 12.196,
+     "r_ratio_less_pins": 0.9964,
      "side": "hold",
      "c_mismatch": false,
      "r_mismatch": false
@@ -556,6 +616,6 @@
   "clock_jitter": null
  },
  "strength_at_start": 2,
- "recorded_ts": "2026-11-30T22:10:12",
- "attempts": 20
+ "recorded_ts": "2026-12-01T07:35:21",
+ "attempts": 21
 }

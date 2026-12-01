@@ -21,14 +21,16 @@ Fetched with git, pinned at these commits (M4, docs/design.md "### M4."):
   needed here.
 
 - `tt-support-tools/` from https://github.com/TinyTapeout/tt-support-tools
-  @ `0922544e6c7f6126047c3fba720b0437fa32a1b8` (main, 2026-11-19) -
+  @ `01145c35bd99e27b4b7499883aca2d238b9b8077` (main, 2026-12-01) -
   Apache-2.0 (`LICENSE`). Kept: `tech.py` (the per-PDK LibreLane config
   `ttlib.py` imports directly - `tech_map["gf180mcuD"]` - rather than
   copying its numbers by hand), `tech/gf180mcuD/tile_sizes.yaml` (DIE_AREA
   per tile count) and `tech/gf180mcuD/def/tt_block_<tiles>_pgvdd.def` for
   every digital size tile_sizes.yaml lists (1x1 to 4x8: the fixed IO pin
   placement template, the "pin constraints come from the template" half;
-  a spec's `tiles:` picks one, as corpus/vde/riscv does), and the whole `precheck/` tool (`precheck.py` and its siblings) -
+  a spec's `tiles:` picks one, as corpus/vde/riscv does; `micro`, the
+  container-only tile tt-support-tools added in 21568ef7, is kept too but has
+  no uio pins and is not a size the flow hardens), and the whole `precheck/` tool (`precheck.py` and its siblings) -
   the signoff check the shuttle itself runs before accepting a submission.
   The analog tile (tt-analog-tile) adds, from the same commit,
   `tech/gf180mcuD/def/analog/tt_analog_{1x2,2x2,3x2,4x2}.def` and their
@@ -59,6 +61,15 @@ into a small cache directory (same sandbox-aware cache-root rule as
 `bin/eda`'s own shim cache - CLAUDE.md: never write under
 `~/.cc/toolchains`) the first time `check_precheck.py` runs, and adds that
 directory to `PYTHONPATH` for that one invocation only.
+
+One more, in `bin/eda` rather than here: the "Magic LEF read" check (new in
+01145c35's range) runs `precheck/magic_lef_read.tcl` through `run_magic`
+(`magic -noconsole -dnull -rcfile <magicrc> <script> <lef> <lef>`), and the
+script reads its two LEFs at fixed argv positions (`lrange $argv 6 7`).
+`bin/eda magic` normally prepends its own `-dnull -noconsole -rcfile`, which
+would shift them, so a call that names its own `-rcfile` gets
+`magicdnull -nowrapper` with its argv as given, as the image's `magic`
+wrapper would pass it.
 
 ## Bumping the pin
 
