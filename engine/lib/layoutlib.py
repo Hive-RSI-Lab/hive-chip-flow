@@ -1577,8 +1577,8 @@ def _tech_extract_lines(tech_text: str, style: str, variant: str,
                         aliases: dict):
     """The split lines of the tech's extract section that magic reads at
     this style and variant (its `variants` blocks taken), with `aliases`
-    filled from the aliases section first. mim_plate_areacaps and
-    mim_plate_overlapcaps read their caps from these."""
+    filled from the aliases section first. mim_plate_areacaps reads its
+    caps from these."""
     lines = tech_text.splitlines()
     for line in _tech_section(lines, "aliases"):
         parts = line.split("#")[0].split()
@@ -1634,54 +1634,12 @@ def mim_plate_areacaps(tech_text: str, style: str,
     return out
 
 
-def mim_plate_overlapcaps(tech_text: str, style: str,
-                          variant: str) -> dict[str, float]:
-    """{model: aF/um^2} - for each capacitor mim_plate_areacaps reads, the
-    largest overlap cap (`defaultoverlap`) the tech gives its top-plate
-    types onto any type below them at this extract style and variant (on
-    GF180's metal4 plane, 59.027 onto metal3). magic gives a top plate over
-    a shape on the substrate net that overlap as C to the substrate, not as
-    a coupling, so it is the most the plate can have to the substrate per
-    unit area; move_mim_plate_caps bounds such a plate's measured C by it.
-    Only `defaultoverlap` lines are read: a model whose top types have no
-    overlap cap there at this style (a tech giving it with plain `overlap`
-    lines, say) is left out, and its plates keep the area cap bound, which
-    refuses rather than passes."""
-    aliases, devices, overlaps = {}, {}, []
-    for parts in _tech_extract_lines(tech_text, style, variant, aliases):
-        if parts[:2] == ["device", "csubcircuit"] and len(parts) >= 5:
-            devices[parts[2]] = _tech_types(parts[3], aliases)
-        elif parts[0] == "defaultoverlap" and len(parts) == 6:
-            overlaps.append((_tech_types(parts[1], aliases),
-                             float(parts[5])))
-    out = {}
-    for model, tops in devices.items():
-        vals = [c for types, c in overlaps if tops & types]
-        if vals:
-            out[model] = max(vals)
-    return out
-
-
-def mim_plates_over_substrate(passes: dict) -> set[tuple[str, str]]:
-    """The (top net, bottom net) pairs of the MIMs (mim_plate_passes'
-    plates) with a shape on the substrate net under the plate (its `below`
-    nets): a metal1-3 strip of the ground net tied to a tap, say. magic
-    books the plate's overlap onto such a shape as the top net's C to the
-    substrate, so painting the plate out takes it with the plate's area C.
-    Two plates of one pair take their C to the same bottom net, so which of
-    them is over the shape does not matter. Pure."""
-    subs = {_ext_net(m.group(1)) for m in map(
-        _EXT_SUBSTRATE_RE.match, passes["ref_ext"].splitlines()) if m}
-    return {(p["top"], p["bottom"]) for i, p in enumerate(passes["plates"])
-            if subs & {_ext_net(n) for n in passes["below"].get(i, [])}}
-
-
 def move_mim_plate_caps(ext_text: str, pex_text: str,
                         areacap: dict[str, float],
                         measured: dict[str, float] | None = None,
                         tolerance: float = 0.1,
-                        overlapcap: dict[str, float] | None = None,
-                        over_sub=frozenset()) -> tuple[str, dict]:
+                        island: dict[tuple[str, str], float] | None = None
+                        ) -> tuple[str, dict]:
     """pex_text with each MIM's bottom-plate C to the substrate moved from
     its top plate's net onto its bottom plate's, and {device: {top, bottom,
     ff, area_ff}}.
@@ -1702,17 +1660,20 @@ def move_mim_plate_caps(ext_text: str, pex_text: str,
     is that C as magic gave it: with it, each device moves its share of its
     top net's measured C (by area, when MIMs share a top net), and a top
     net it lacks, or one measured above its plates' area C by more than
-    `tolerance`, is a refusal. A (top net, bottom net) pair in `over_sub`
-    (mim_plates_over_substrate) has a shape on the substrate net under a
-    plate, whose overlap magic books as C to the substrate as well (on
-    GF180 up to 59 aF/um^2 over metal3, against 7.6 of area C), so those
-    plates count in the bound at their area times the larger of the area
-    cap and `overlapcap` (mim_plate_overlapcaps); a model without an
-    overlap cap keeps the area cap. The bound is loose: the whole plate
-    counts at the overlap cap however little of it covers such a shape.
-    The measured C is split among a top net's plates by their share of
-    that bound, so a plate over the substrate net takes its overlap C to
-    its own bottom plate. Without `measured`
+    `tolerance`, is a refusal. A shape on the substrate net under a plate
+    (a metal1-3 strip of the ground net tied to a tap, say) has the plate's
+    overlap onto it booked as C to the substrate as well (on GF180 up to
+    59 aF/um^2 over metal3, against 7.6 of area C), so a plate's area C is
+    not the most it can lose. `island` ({(top net, bottom net): fF},
+    mim_island_caps) is the measured most: the C to the substrate of the
+    metal painted back at the pair's plates, which takes the same area C
+    and the same overlap onto such a shape. A pair's plates count in the
+    bound at the larger of their area C and their islands' C, so a thin
+    strip under a big plate raises the bound by the strip's own overlap,
+    not by the whole plate's; a pair `island` lacks is a refusal. The
+    measured C is split among a top net's plates by their share of that
+    bound, so a plate over the substrate net takes its overlap C to its
+    own bottom plate. Without `measured`
     the whole area moves, which is right only with nothing under any
     plate. A top net that has less C to
     the substrate than the C to move is one this cannot place, so it is a
@@ -1755,15 +1716,24 @@ def move_mim_plate_caps(ext_text: str, pex_text: str,
     moves = [mv for mv in moves
              if _pex_net(mv[1]) != _pex_net(mv[2]) and mv[3] > 0]
     shares: dict[str, float] = {}
+    pair_area: dict[tuple[str, str], float] = {}
+    for dev, top, bottom, area_ff, _model in moves:
+        net, pair = _pex_net(top), (_pex_net(top), _pex_net(bottom))
+        shares[net] = shares.get(net, 0.0) + area_ff
+        pair_area[pair] = pair_area.get(pair, 0.0) + area_ff
+        if island is not None and pair not in island:
+            raise LayoutError(
+                f"MIM {dev} ({net} over {pair[1]}) has no plate whose "
+                "metal magic's flat pass painted back, so the most C to "
+                "the substrate its plate can lose cannot be told")
     bounds: dict[str, float] = {}
     weights = []
-    for _dev, top, bottom, area_ff, model in moves:
-        net = _pex_net(top)
-        shares[net] = shares.get(net, 0.0) + area_ff
-        per_area = areacap[model]
-        if (net, _pex_net(bottom)) in over_sub:
-            per_area = max(per_area, (overlapcap or {}).get(model, per_area))
-        weights.append(area_ff * per_area / areacap[model])
+    for _dev, top, bottom, area_ff, _model in moves:
+        net, pair = _pex_net(top), (_pex_net(top), _pex_net(bottom))
+        bound = pair_area[pair]
+        if island is not None:
+            bound = max(bound, island[pair])
+        weights.append(area_ff * bound / pair_area[pair])
         bounds[net] = bounds.get(net, 0.0) + weights[-1]
     lines = pex_text.splitlines(keepends=True)
     moved, extra = {}, []
@@ -1778,14 +1748,15 @@ def move_mim_plate_caps(ext_text: str, pex_text: str,
                     "share of its plate's C that reaches the substrate "
                     "cannot be told")
             if measured[net] > bounds[net] * (1.0 + tolerance):
-                over = (" at the largest overlap cap, with a shape on the "
-                        "substrate net under a plate"
-                        if bounds[net] > shares[net] else "")
+                by = ("the metal painted back on them measures, over a "
+                      "shape on the substrate net"
+                      if bounds[net] > shares[net] else
+                      "their area gives them")
                 raise LayoutError(
                     f"MIM top-plate net {net} lost {measured[net]:.4g} fF "
                     "to the substrate when its plates were painted out, "
-                    f"more than the {bounds[net]:.4g} fF their area gives "
-                    f"them{over} - the edit took more than the plates")
+                    f"more than the {bounds[net]:.4g} fF {by} - "
+                    "the edit took more than the plates")
             ff = max(measured[net], 0.0) * weight / bounds[net]
         found = []
         for i, line in enumerate(lines):
@@ -1960,7 +1931,7 @@ def mim_plate_sub_caps(ref_ext: str, cut_ext: str,
     way) as they were: what goes is the area C magic gave the plate's
     unshielded part, and its overlap onto a shape on the substrate net
     under it, which magic books as C to the substrate, not as a coupling
-    (mim_plates_over_substrate).
+    (mim_island_caps bounds it).
     A top net the edited copy has no node of (the edit took its label) is
     a refusal; a small negative difference is 0. Pure."""
     subs = {_ext_net(m.group(1)) for m in map(
@@ -1984,6 +1955,37 @@ def mim_plate_sub_caps(ref_ext: str, cut_ext: str,
                 "plates give it to the substrate cannot be measured - put "
                 "the net's label off the MIM plate in the layout generator")
         out[net] = round(max(a[net] - b[net], 0.0), 6)
+    return out
+
+
+def mim_island_caps(ref_ext: str, cut_ext: str,
+                    plates: list[dict]) -> dict[tuple[str, str], float]:
+    """{(top net, bottom net): fF} - for each MIM pair (plates,
+    ext_mim_plates), the C to the substrate of the floating islands
+    mim_plate_passes paints back at its plates in `cut_ext`: each island
+    is the node `ref_ext` does not name whose location lies in its plate's
+    box. An island has the plate's own place over the shapes below, so its
+    C is the plate's open area C plus its overlap onto any shape on the
+    substrate net under it - the most the top net can lose to the
+    substrate when the plate goes (move_mim_plate_caps), a unit's rim
+    less. A plate with no such node, or with two, is a refusal. Pure."""
+    named = {n["name"] for n in ext_nodes(ref_ext)}
+    new = [n for n in ext_nodes(cut_ext) if n["name"] not in named]
+    out: dict[tuple[str, str], float] = {}
+    for p in plates:
+        # the plate is w x l or l x w (mim_plate_passes takes either)
+        hits = [n for n in new if any(
+            0 <= n["x"] - p["x"] <= dx and 0 <= n["y"] - p["y"] <= dy
+            for dx, dy in ((p["w"], p["l"]), (p["l"], p["w"])))]
+        if len(hits) != 1:
+            raise LayoutError(
+                f"magic's flat pass with the MIM plates painted out has "
+                f"{len(hits)} new nodes at the MIM at ({p['x']}, {p['y']}) "
+                f"({p['model']}, top plate {p['top']}), not its one floating "
+                "island, so the most C to the substrate the plate can lose "
+                "cannot be measured")
+        key = (p["top"], p["bottom"])
+        out[key] = round(out.get(key, 0.0) + hits[0]["cap"] / 1e3, 6)
     return out
 
 
@@ -2310,9 +2312,8 @@ def run_magic_extract(work_dir, gds_path, topcell: str, *, parasitics: bool,
                 mim_plate_areacaps(tech_text, m.group(1), m.group(2)),
                 mim_plate_sub_caps(passes["ref_ext"], passes["cut_ext"],
                                    passes["plates"]),
-                overlapcap=mim_plate_overlapcaps(tech_text, m.group(1),
-                                                 m.group(2)),
-                over_sub=mim_plates_over_substrate(passes))
+                island=mim_island_caps(passes["ref_ext"], passes["cut_ext"],
+                                       passes["plates"]))
         if moved:
             out_path.write_text(pex_text, encoding="utf-8")
             out += ("\nMIM bottom-plate C to the substrate moved off the top "
