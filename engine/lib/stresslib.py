@@ -185,6 +185,9 @@ def load_sidecar(path: Path) -> list[dict]:
 
 PAIR_NAMES = {p for p, _a, _b in MOS_PAIRS + JUNCTION_PAIRS}
 MIN_SWEEP_POINTS = 8
+# the tokens check_pex_sim already fills in every stress bench
+BENCH_TOKENS = {"pdk", "extracted", "corner", "res_corner", "mim_corner",
+                "temp_c", "vdd"}
 
 
 def _disable_sweep(raw, deck: str, file: str) -> dict | None:
@@ -216,6 +219,10 @@ def _disable_sweep(raw, deck: str, file: str) -> dict | None:
                              f"least {low}, not {val!r}")
     if start <= 0 or period <= 0:
         raise CheckError(f"{what} needs a positive start_s and period_s")
+    if token in BENCH_TOKENS:
+        raise CheckError(f"{what} token {token!r} is one the stage already "
+                         f"fills ({', '.join(sorted(BENCH_TOKENS))}): name "
+                         "the disable time something else")
     return {"token": token, "start_s": start, "period_s": period,
             "points": points, "fine_each_side": fine}
 
@@ -813,11 +820,27 @@ def _load_columns(data, columns: dict, vectors: set[str]) -> dict:
 def score_run(t: np.ndarray, store: dict, devices: list[dict],
               windows: list[Window], limits: dict) -> list[dict]:
     """One finding row per device pair that left its limit in this run."""
+    return score_run_margin(t, store, devices, windows, limits)[0]
+
+
+def score_run_margin(t: np.ndarray, store: dict, devices: list[dict],
+                     windows: list[Window], limits: dict
+                     ) -> tuple[list[dict], float | None]:
+    """score_run's rows, and the run's margin: the largest (peak - level) /
+    level over every pair, gate and junction alike, negative when every pair
+    stayed under its level (None with no pair). A run that left no limit
+    still has a margin, so a sweep can rank its clean runs and look closer
+    where one came nearest (#563)."""
     data, columns = store["data"], store["columns"]
     if windows and float(t[-1]) < max(w.stop for w in windows) * (1 - 1e-9):
         raise CheckError(f"the stress run stopped at {t[-1]:.4g} s, before its "
                          "last repeating window ends")
-    found_pairs = _candidates(data, columns, pair_list(devices, limits))
+    pairs = pair_list(devices, limits)
+    peak = pair_peaks(data, columns, pairs)
+    margin = max(((float(top) - r["level"]) / r["level"]
+                  for r, top in zip(pairs, peak) if r["level"] > 0),
+                 default=None)
+    found_pairs = [r for r, top in zip(pairs, peak) if top > r["level"]]
     waves = _load_columns(data, columns, {v for r in found_pairs
                                           for v in (r["p"], r["q"]) if v})
     rows = []
@@ -836,7 +859,7 @@ def score_run(t: np.ndarray, store: dict, devices: list[dict],
                                    own["junction"]["dc_reference_v"])
         if found:
             rows.append({**common, **found})
-    return rows
+    return rows, margin
 
 
 def _limit_of(row: dict) -> dict:
