@@ -52,6 +52,7 @@ what ran, not what is installed now.
 """
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import os
@@ -597,6 +598,50 @@ def _stage_docs(ws: Path, put, kept: Path, spec_path: Path) -> None:
         put("docs/info.md", ttlib.info_md(spec).encode("utf-8"))
 
 
+ENGINE_LIB = ENGINE_DIR / "lib"
+_PADRESET_TTLIB_IMPORT = "from ttlib import PAD_RESET_LATENCY_NET\n"
+
+
+def _engine_imports_text(text: str) -> set[str]:
+    """The engine/lib modules this Python source imports by top-level name.
+    TT's gl_test runner has only test/ on its path, not engine/lib."""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return set()
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names.update(a.name.split(".")[0] for a in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            names.add(node.module.split(".")[0])
+    return {n for n in names if (ENGINE_LIB / f"{n}.py").is_file()}
+
+
+def _engine_imports(files) -> set[str]:
+    names: set[str] = set()
+    for f in files:
+        names |= _engine_imports_text(Path(f).read_text(errors="replace"))
+    return names
+
+
+def standalone_padreset() -> str:
+    """engine/lib/padreset.py for test/: the same helper with ttlib's net
+    name written in, so the bench's pad_reset runs where engine/lib is not
+    on the path (TT's gl_test job)."""
+    text = (ENGINE_LIB / "padreset.py").read_text()
+    if text.count(_PADRESET_TTLIB_IMPORT) != 1:
+        raise ShipError("padreset.py no longer imports PAD_RESET_LATENCY_NET "
+                        "from ttlib alone: update ttship.standalone_padreset")
+    text = text.replace(
+        _PADRESET_TTLIB_IMPORT,
+        "# staged by chip-flow release: ttlib.PAD_RESET_LATENCY_NET\n"
+        f"PAD_RESET_LATENCY_NET = {ttlib.PAD_RESET_LATENCY_NET!r}\n")
+    if _engine_imports_text(text):
+        raise ShipError("staged padreset.py still imports engine/lib modules")
+    return text
+
+
 def _stage_gl_test(ws: Path, put) -> None:
     """test/: tb/, the glsim harness and a Makefile. Nothing when the block
     has no test modules or pin map; ship_problems then refuses."""
@@ -615,6 +660,10 @@ def _stage_gl_test(ws: Path, put) -> None:
     for p in sorted(tb.iterdir()):
         if p.is_file():
             put(f"test/{p.name}", p.read_bytes(), f"tb/{p.name}")
+    if (not (tb / "padreset.py").exists()
+            and "padreset" in _engine_imports(sorted(tb.glob("*.py")))):
+        put("test/padreset.py", standalone_padreset().encode("utf-8"),
+            "engine/lib/padreset.py")
     name = "glsim_harness.v"
     put(f"test/{name}", harness.encode("utf-8"))
     put("test/Makefile",
@@ -866,6 +915,24 @@ def _gl_test_problems(repo: Path, sign: dict, ships_custom_gds: bool) -> list[st
     return problems
 
 
+def _test_import_problems(repo: Path) -> list[str]:
+    """test/*.py run on TT's runner with only test/ on the path: an import
+    of an engine/lib module test/ doesn't carry dies there (it passes here,
+    where glsim puts engine/lib on the path)."""
+    test = repo / "test"
+    problems = []
+    for f in sorted(test.glob("*.py")) if test.is_dir() else []:
+        missing = sorted(n for n in _engine_imports([f])
+                         if not (test / f"{n}.py").is_file())
+        if missing:
+            problems.append(
+                f"tt_gl_test_engine_import: test/{f.name} imports "
+                f"{', '.join(missing)} from chip-flow's engine/lib, which "
+                "TT's runner does not have - the test job dies on "
+                "ModuleNotFoundError before any test runs")
+    return problems
+
+
 _GATES_GUARD = re.compile(r"^\s*ifneq\s*\(\s*\$\(GATES\)\s*,\s*yes\s*\)",
                           re.M)
 _SHELL_SEP = re.compile(r"&&|\|\||[;|&\n]")
@@ -1094,6 +1161,7 @@ def ship_problems(repo: Path, sign: dict,
     # msde workflow's custom_gds step hides a failed render the same way
     problems.extend(_png_report_problems(repo))
     problems.extend(_gl_make_problems(repo))
+    problems.extend(_test_import_problems(repo))
     problems.extend(_author_problems(repo))
     problems.extend(_info_problems(repo, spec))
     return problems, {"steps": shipped}
