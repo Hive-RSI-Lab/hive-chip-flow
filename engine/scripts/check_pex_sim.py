@@ -1258,7 +1258,7 @@ def _one_off_peaks(found: list[dict]) -> list[dict]:
 def _stress_run(out: Path, stem: str, text: str, vectors: list[str],
                 row: dict, devices: list[dict], limits: dict,
                 limit, watches: list[dict] | None = None
-                ) -> tuple[list[dict], list[dict]]:
+                ) -> tuple[list[dict], list[dict], float | None]:
     """One stress run of `text` in `out`: the scored rows, the watched
     peaks and the run's margin (stresslib.score_run_margin), the raw
     removed."""

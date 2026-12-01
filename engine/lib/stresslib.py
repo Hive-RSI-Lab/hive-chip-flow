@@ -798,12 +798,6 @@ def pair_peaks(data, columns: dict, pairs: list[dict]) -> np.ndarray:
     return peak
 
 
-def _candidates(data, columns: dict, pairs: list[dict]) -> list[dict]:
-    """The pairs that pass their level anywhere in the run."""
-    peak = pair_peaks(data, columns, pairs)
-    return [r for r, top in zip(pairs, peak) if top > r["level"]]
-
-
 def _load_columns(data, columns: dict, vectors: set[str]) -> dict:
     """{vector: its whole waveform}, read in one pass."""
     if not vectors:
