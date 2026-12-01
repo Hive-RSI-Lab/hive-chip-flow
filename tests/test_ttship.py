@@ -540,6 +540,61 @@ def test_staged_gl_test_job_is_pinned_to_the_signoff_pdk(tmp_path):
     assert "`ifdef USE_POWER_PINS" in (repo / "test" / "glsim_harness.v").read_text()
 
 
+PAD_TB = ("import cocotb\nfrom padreset import pad_reset\n"
+          "@cocotb.test()\nasync def test_x(dut):\n    pass\n")
+
+
+def test_tb_using_padreset_ships_a_standalone_padreset(tmp_path):
+    # TT's runner has only test/ on its path: a tb that resets through the
+    # pad (as #206 asks) died there on `from padreset import`, while every
+    # local check passed with engine/lib on the path
+    ws = make_ws(tmp_path)
+    (ws / "tb" / "test_counter8.py").write_text(PAD_TB)
+    repo = staged(ws)
+    text = (repo / "test" / "padreset.py").read_text()
+    assert "import ttlib" not in text and "from ttlib" not in text
+    probe = tmp_path / "probe"
+    (probe / "cocotb").mkdir(parents=True)
+    (probe / "cocotb" / "__init__.py").write_text("")
+    (probe / "cocotb" / "triggers.py").write_text("FallingEdge = object\n")
+    code = ("import padreset, types\n"
+            "print(padreset.latency(types.SimpleNamespace()), "
+            "padreset.latency(types.SimpleNamespace(**{"
+            f"{ttlib.PAD_RESET_LATENCY_NET!r}: "
+            "types.SimpleNamespace(value=2)})))\n")
+    env = {**os.environ, "PYTHONPATH": f"{repo / 'test'}:{probe}"}
+    proc = subprocess.run([sys.executable, "-c", code], env=env, cwd=tmp_path,
+                          capture_output=True, text=True, timeout=60)
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.split() == ["0", "2"]
+
+
+def test_tb_without_padreset_ships_none(tmp_path):
+    repo = staged(make_ws(tmp_path))
+    assert not (repo / "test" / "padreset.py").exists()
+
+
+def test_bench_own_padreset_is_kept(tmp_path):
+    ws = make_ws(tmp_path)
+    (ws / "tb" / "test_counter8.py").write_text(PAD_TB)
+    own = "PAD_RESET_LATENCY_NET = 'x'\nasync def pad_reset(*a, **k): pass\n"
+    (ws / "tb" / "padreset.py").write_text(own)
+    assert (staged(ws) / "test" / "padreset.py").read_text() == own
+
+
+def test_test_importing_engine_lib_is_refused(tmp_path):
+    ws = make_ws(tmp_path)
+    tree = staged(ws)
+    (tree / "test" / "test_counter8.py").write_text(
+        "import cocotb\nimport cocotblib\nfrom padreset import pad_reset\n")
+    sign = ttship.signoff(ws, pdk_hash=pdk_hash())
+    problems, _ = ttship.ship_problems(tree, sign)
+    hit = [p for p in problems
+           if p.startswith("tt_gl_test_engine_import:")]
+    # padreset is not staged here, so both are missing on TT's runner
+    assert len(hit) == 1 and "cocotblib, padreset" in hit[0], problems
+
+
 def run_gl_test_step(repo: Path, tmp_path: Path, sim_outcome: str) -> subprocess.CompletedProcess:
     """The gl_test job's run step as Actions runs it, against a stub of
     cocotb's Makefile.sim: no GATES in the environment, as on a runner."""
