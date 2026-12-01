@@ -167,7 +167,13 @@ def load_sidecar(path: Path) -> list[dict]:
         if fine is not None and fine <= 0:
             raise CheckError(f"{path.name}: deck {name} fine_step_s must be "
                              "positive")
-        out.append({"name": name, "bench": bench,
+        sweep = _disable_sweep(row.get("disable_sweep"), name, path.name)
+        if sweep and "{" + sweep["token"] + "}" not in bench.read_text(
+                encoding="utf-8"):
+            raise CheckError(f"{path.name}: deck {name} sweeps "
+                             f"{{{sweep['token']}}}, which its bench {rel} "
+                             "never uses: the sweep would move nothing")
+        out.append({"name": name, "bench": bench, "disable_sweep": sweep,
                     "corners": [str(c) for c in corners], "windows": windows,
                     "timeout": None if timeout is None
                     else _number(timeout, f"{name} timeout_s"),
@@ -178,6 +184,83 @@ def load_sidecar(path: Path) -> list[dict]:
 
 
 PAIR_NAMES = {p for p, _a, _b in MOS_PAIRS + JUNCTION_PAIRS}
+MIN_SWEEP_POINTS = 8
+# the tokens check_pex_sim already fills in every stress bench
+BENCH_TOKENS = {"pdk", "extracted", "corner", "res_corner", "mim_corner",
+                "temp_c", "vdd"}
+
+
+def _disable_sweep(raw, deck: str, file: str) -> dict | None:
+    """A deck's `disable_sweep`: {token, start_s, period_s, points,
+    fine_each_side}. A deck that disables an oscillating block at one fixed
+    time samples one phase of it; the worst overstress after disable can sit
+    at another (a node with no DC path while the block is off keeps whatever
+    level the oscillation left). The bench writes `{token}` where the
+    disable edge time goes; the stage runs it at `points` times spread over
+    one `period_s` from `start_s`, then `fine_each_side` more on each side
+    of the worst, and scores every run."""
+    if raw is None:
+        return None
+    what = f"{file}: deck {deck} disable_sweep"
+    if not isinstance(raw, dict):
+        raise CheckError(f"{what} must be a map, not {raw!r}")
+    token = str(raw.get("token") or "")
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", token):
+        raise CheckError(f"{what} needs a token, the name the bench writes "
+                         "as {token} where the disable edge time goes")
+    start = _number(raw.get("start_s"), f"{what} start_s")
+    period = _number(raw.get("period_s"), f"{what} period_s")
+    points = raw.get("points", MIN_SWEEP_POINTS)
+    fine = raw.get("fine_each_side", 2)
+    for key, val, low in (("points", points, MIN_SWEEP_POINTS),
+                          ("fine_each_side", fine, 0)):
+        if isinstance(val, bool) or not isinstance(val, int) or val < low:
+            raise CheckError(f"{what} {key} must be a whole number of at "
+                             f"least {low}, not {val!r}")
+    if start <= 0 or period <= 0:
+        raise CheckError(f"{what} needs a positive start_s and period_s")
+    if token in BENCH_TOKENS:
+        raise CheckError(f"{what} token {token!r} is one the stage already "
+                         f"fills ({', '.join(sorted(BENCH_TOKENS))}): name "
+                         "the disable time something else")
+    return {"token": token, "start_s": start, "period_s": period,
+            "points": points, "fine_each_side": fine}
+
+
+def sweep_times(sweep: dict) -> list[float]:
+    """The coarse disable times: `points` evenly over one period."""
+    step = sweep["period_s"] / sweep["points"]
+    return [sweep["start_s"] + k * step for k in range(sweep["points"])]
+
+
+def fine_times(sweep: dict, worst: float) -> list[float]:
+    """The fine pass: `fine_each_side` times on each side of the worst coarse
+    time, within one coarse step of it, wrapped into the swept period (the
+    oscillation repeats, so a phase is the same one a period later)."""
+    step = sweep["period_s"] / sweep["points"]
+    n = sweep["fine_each_side"]
+    start, period = sweep["start_s"], sweep["period_s"]
+    out = []
+    for k in range(1, n + 1):
+        for sign in (-1, 1):
+            t = worst + sign * step * k / (n + 1)
+            out.append(start + (t - start) % period)
+    return sorted(out)
+
+
+def run_severity(found: list[dict]) -> float | None:
+    """How far a run's worst pair went past the level it was held to (gate
+    peaks over their DC limit, junction peaks over their reference); None
+    when no pair left its limit."""
+    worst = None
+    for r in found:
+        peaks = [row["peak_v"] for row in r.get("rows", []) if "peak_v" in row]
+        if "peak_v" in r:
+            peaks.append(r["peak_v"])
+        for peak in peaks:
+            over = peak - r["limit_v"]
+            worst = over if worst is None else max(worst, over)
+    return worst
 
 
 def _watches(raw, deck: str, corners: list[str], file: str) -> list[dict]:
@@ -715,12 +798,6 @@ def pair_peaks(data, columns: dict, pairs: list[dict]) -> np.ndarray:
     return peak
 
 
-def _candidates(data, columns: dict, pairs: list[dict]) -> list[dict]:
-    """The pairs that pass their level anywhere in the run."""
-    peak = pair_peaks(data, columns, pairs)
-    return [r for r, top in zip(pairs, peak) if top > r["level"]]
-
-
 def _load_columns(data, columns: dict, vectors: set[str]) -> dict:
     """{vector: its whole waveform}, read in one pass."""
     if not vectors:
@@ -737,11 +814,27 @@ def _load_columns(data, columns: dict, vectors: set[str]) -> dict:
 def score_run(t: np.ndarray, store: dict, devices: list[dict],
               windows: list[Window], limits: dict) -> list[dict]:
     """One finding row per device pair that left its limit in this run."""
+    return score_run_margin(t, store, devices, windows, limits)[0]
+
+
+def score_run_margin(t: np.ndarray, store: dict, devices: list[dict],
+                     windows: list[Window], limits: dict
+                     ) -> tuple[list[dict], float | None]:
+    """score_run's rows, and the run's margin: the largest (peak - level) /
+    level over every pair, gate and junction alike, negative when every pair
+    stayed under its level (None with no pair). A run that left no limit
+    still has a margin, so a sweep can rank its clean runs and look closer
+    where one came nearest (#563)."""
     data, columns = store["data"], store["columns"]
     if windows and float(t[-1]) < max(w.stop for w in windows) * (1 - 1e-9):
         raise CheckError(f"the stress run stopped at {t[-1]:.4g} s, before its "
                          "last repeating window ends")
-    found_pairs = _candidates(data, columns, pair_list(devices, limits))
+    pairs = pair_list(devices, limits)
+    peak = pair_peaks(data, columns, pairs)
+    margin = max(((float(top) - r["level"]) / r["level"]
+                  for r, top in zip(pairs, peak) if r["level"] > 0),
+                 default=None)
+    found_pairs = [r for r, top in zip(pairs, peak) if top > r["level"]]
     waves = _load_columns(data, columns, {v for r in found_pairs
                                           for v in (r["p"], r["q"]) if v})
     rows = []
@@ -760,7 +853,7 @@ def score_run(t: np.ndarray, store: dict, devices: list[dict],
                                    own["junction"]["dc_reference_v"])
         if found:
             rows.append({**common, **found})
-    return rows
+    return rows, margin
 
 
 def _limit_of(row: dict) -> dict:

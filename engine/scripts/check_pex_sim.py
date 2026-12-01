@@ -214,6 +214,21 @@ near_bound_v (10 mV) of its bound, either side, is a
 then that deck and corner are rerun at that step and judged by the repeat,
 and `stress.fine_repeats` gives both peaks. A block without
 the file is not stress-checked, and its report has no `stress` key.
+
+A deck's bench that disables an oscillator at one fixed time samples one
+phase of the ring: a stage node left with no DC path holds whatever it had
+at that instant, so one disable time is a sample, not a bound (#563). The
+deck key `disable_sweep: {token, start_s, period_s, points, fine_each_side}`
+reruns that deck and corner with the bench's `{token}` set to `points`
+(at least 8, default 8) times evenly over one period from start_s, then
+`fine_each_side` (default 2) more each side of the run that came nearest
+its limits (largest (peak - level) / level over every pair, so a sweep
+whose coarse runs are all clean still looks closer where one came close),
+evenly within one coarse step of it and wrapped into the period. Every run
+is scored; a finding names its disable time, and `stress.disable_sweeps`
+gives each sweep's times, the nearest run's disable time and margin, and
+its volts over the limit (None when it stayed under). The sidecar refuses a
+sweep whose bench never uses `{token}`, or a token the stage already fills.
 """
 from __future__ import annotations
 
@@ -1113,6 +1128,8 @@ def stress_stage(ws: Path, side: Path, block: str, work_dir: Path,
     repeats: list[dict] = []
     needs: list[dict] = []
     watched: list[dict] = []
+    disable_sweeps: list[dict] = []
+    runs_done: list[str] = []
     for row in decks:
         template = row["bench"].read_text(encoding="utf-8")
         outer, cell = stresslib.dut_of(template, row["bench"].name)
@@ -1128,39 +1145,83 @@ def stress_stage(ws: Path, side: Path, block: str, work_dir: Path,
                 raise CheckError(f"{side.name}: deck {row['name']} names "
                                  f"corner {name}, which the sweep lacks")
             tokens = corner_tokens(corner, nominal_vdd)
-            text = template.format(pdk=pdk, extracted=extracted.resolve(),
-                                   **tokens)
             limit = row["timeout"] if row["timeout"] is not None else timeout
             stem = f"{row['name']}__{name}"
             watches = [w for w in row["watch"] if name in w["corners"]]
-            found, seen = _stress_run(out, stem, text, vectors, row, devices,
-                                      limits, limit, watches)
-            near = stresslib.near_bound(found, limits)
-            if near and row["fine_step"] is not None:
-                fine_text = stresslib.with_step(text, row["fine_step"],
-                                                row["bench"].name)
-                fine, seen = _stress_run(out, stem + "__fine", fine_text,
-                                         vectors, row, devices, limits, limit,
-                                         watches)
-                after = {(n["device"], n["pair"]): n
-                         for n in _one_off_peaks(fine)}
-                repeats.append({
-                    "deck": row["name"], "corner": name,
-                    "step_s": row["fine_step"],
-                    "devices": [{
-                        "device": n["device"], "label": n["label"],
-                        "pair": n["pair"],
-                        "coarse_peak_over_v": n["peak_over_v"],
-                        # None: the repeat found no one-off excursion there
-                        "fine_peak_over_v": after.get(
-                            (n["device"], n["pair"]), {}).get("peak_over_v")}
-                        for n in near]})
-                found = fine
-            elif near:
-                for n in near:
-                    needs.append({**n, "deck": row["name"], "corner": name})
-            rows += [{**r, "corner": name, "deck": row["name"]} for r in found]
-            watched += [{**w, "corner": name, "deck": row["name"]} for w in seen]
+
+            def one(run_stem: str, extra: dict, tag: dict) -> list[dict]:
+                text = template.format(pdk=pdk, extracted=extracted.resolve(),
+                                       **tokens, **extra)
+                found, seen, margin = _stress_run(
+                    out, run_stem, text, vectors, row, devices, limits, limit,
+                    watches)
+                runs_done.append(run_stem)
+                near = stresslib.near_bound(found, limits)
+                if near and row["fine_step"] is not None:
+                    fine_text = stresslib.with_step(text, row["fine_step"],
+                                                    row["bench"].name)
+                    fine, seen, margin = _stress_run(
+                        out, run_stem + "__fine", fine_text, vectors, row,
+                        devices, limits, limit, watches)
+                    after = {(n["device"], n["pair"]): n
+                             for n in _one_off_peaks(fine)}
+                    repeats.append({
+                        "deck": row["name"], "corner": name, **tag,
+                        "step_s": row["fine_step"],
+                        "devices": [{
+                            "device": n["device"], "label": n["label"],
+                            "pair": n["pair"],
+                            "coarse_peak_over_v": n["peak_over_v"],
+                            # None: the repeat found no one-off excursion there
+                            "fine_peak_over_v": after.get(
+                                (n["device"], n["pair"]), {}).get("peak_over_v")}
+                            for n in near]})
+                    found = fine
+                elif near:
+                    for n in near:
+                        needs.append({**n, "deck": row["name"], "corner": name,
+                                      **tag})
+                rows.extend({**r, "corner": name, "deck": row["name"], **tag}
+                            for r in found)
+                watched.extend({**w, "corner": name, "deck": row["name"], **tag}
+                               for w in seen)
+                return found, margin
+
+            sw = row["disable_sweep"]
+            if sw is None:
+                one(stem, {}, {})
+                continue
+            # One fixed disable time samples one oscillation phase: run every
+            # coarse phase, then a fine pass around the one that came nearest
+            # its limits, clean or not: a bad window narrower than a coarse
+            # step hides between two clean points (issue #563).
+            runs = []    # (disable time, margin, severity)
+            for t_dis in stresslib.sweep_times(sw):
+                found, margin = one(f"{stem}__dis{len(runs)}",
+                                    {sw["token"]: f"{t_dis:.9g}"},
+                                    {"disable_s": t_dis})
+                runs.append((t_dis, margin, stresslib.run_severity(found)))
+            ranked = [r for r in runs if r[1] is not None]
+            fine = []
+            if ranked and sw["fine_each_side"]:
+                worst_t = max(ranked, key=lambda r: r[1])[0]
+                for t_dis in stresslib.fine_times(sw, worst_t):
+                    found, margin = one(
+                        f"{stem}__dis{len(runs) + len(fine)}",
+                        {sw["token"]: f"{t_dis:.9g}"}, {"disable_s": t_dis})
+                    fine.append((t_dis, margin, stresslib.run_severity(found)))
+            every = [r for r in runs + fine if r[1] is not None]
+            worst = max(every, key=lambda r: r[1]) if every else None
+            disable_sweeps.append({
+                "deck": row["name"], "corner": name, "token": sw["token"],
+                "coarse_s": [r[0] for r in runs],
+                "fine_s": [r[0] for r in fine],
+                # the run nearest its limits: (peak - level) / level over
+                # every pair, negative when it stayed under them all
+                "worst_disable_s": worst[0] if worst else None,
+                "worst_margin": worst[1] if worst else None,
+                # None: that run took no pair past its limit
+                "worst_over_v": worst[2] if worst else None})
 
     for (_dev, pair), bad in sorted(stresslib.failures_by_pair(rows).items()):
         first = bad[0]
@@ -1169,7 +1230,9 @@ def stress_stage(ws: Path, side: Path, block: str, work_dir: Path,
         detail = (stresslib.gate_detail(first) if first["class"] == "gate"
                   else f"peak {first['peak_v']:.3f} V at {first['t_peak_s']:.4g} s, "
                        f"breakdown {first['breakdown_v']:g} V")
-        runs = sorted({f"{r['corner']} / {r['deck']}" for r in bad})
+        runs = sorted({f"{r['corner']} / {r['deck']}" + (
+            f" disable {r['disable_s']:.9g} s" if "disable_s" in r else "")
+            for r in bad})
         violations.append(checklib.violation(
             "pex_sim", "error", rel_gds, topcell, kind,
             [first["label"], pair, first["corner"], first["deck"]],
@@ -1202,11 +1265,12 @@ def stress_stage(ws: Path, side: Path, block: str, work_dir: Path,
                 f"{w['deck']}: peak {w['peak_v']:.3f} V at {w['t_peak_s']:.4g} s "
                 f"is over its watched bound {w['max_v']:.3f} V ({w['why']})",
                 "check_pex_sim"))
-    facts = stresslib.summarise(rows, sum(len(d["corners"]) for d in decks),
+    facts = stresslib.summarise(rows, len(runs_done),
                                 len(devices), limits, others)
     facts["needs_fine_repeat"] = needs
     facts["fine_repeats"] = repeats
     facts["watched"] = watched
+    facts["disable_sweeps"] = disable_sweeps
     return facts
 
 
@@ -1221,9 +1285,10 @@ def _one_off_peaks(found: list[dict]) -> list[dict]:
 def _stress_run(out: Path, stem: str, text: str, vectors: list[str],
                 row: dict, devices: list[dict], limits: dict,
                 limit, watches: list[dict] | None = None
-                ) -> tuple[list[dict], list[dict]]:
-    """One stress run of `text` in `out`: the scored rows and the watched
-    peaks, the raw removed."""
+                ) -> tuple[list[dict], list[dict], float | None]:
+    """One stress run of `text` in `out`: the scored rows, the watched
+    peaks and the run's margin (stresslib.score_run_margin), the raw
+    removed."""
     bench_path, raw = out / f"{stem}.cir", out / f"{stem}.raw"
     layoutlib.fresh(bench_path)
     bench_path.write_text(stresslib.with_control(
@@ -1238,11 +1303,12 @@ def _stress_run(out: Path, stem: str, text: str, vectors: list[str],
     if not raw.is_file():
         raise CheckError(f"stress {stem}: ngspice wrote no {raw.name}")
     t, store = stresslib.read_binary_raw(raw)
-    found = stresslib.score_run(t, store, devices, row["windows"], limits)
+    found, margin = stresslib.score_run_margin(t, store, devices,
+                                               row["windows"], limits)
     seen = stresslib.watch_peaks(t, store, devices, watches or [])
     del store
     raw.unlink()    # every terminal of a macro: gigabytes per run
-    return found, seen
+    return found, seen, margin
 
 
 def fill_view(ws: Path, gds_path: Path, topcell: str, rel_gds: str,
