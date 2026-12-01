@@ -32,9 +32,12 @@ edge clearance from a device.
 """
 from __future__ import annotations
 
+import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -126,18 +129,80 @@ def pdk_root() -> Path:
 
 
 def run_eda(args: list[str], cwd=None, timeout: float = 120.0,
-           stdin_text: str | None = None) -> subprocess.CompletedProcess:
+           stdin_text: str | None = None,
+           repeatable: bool = False) -> subprocess.CompletedProcess:
+    """Run `eda <args>`. `repeatable` runs it with the heap at the same
+    addresses every time: address-space randomisation off and a fixed
+    environment (REPEATABLE_ENV_KEEP from the caller's, nothing else). It is
+    for a tool whose output depends on where malloc put things (magic's
+    extresist, see run_magic_staged); a host that will not turn the
+    randomisation off is a refusal, not a run that may differ."""
+    kw = {}
+    if repeatable:
+        kw["env"] = repeatable_env()
+        kw["preexec_fn"] = _aslr_off_preexec()
     try:
         return subprocess.run(
             [str(EDA_BIN), *args], cwd=str(cwd) if cwd else None,
             capture_output=True, text=True, encoding="utf-8",
             errors="replace", timeout=timeout,
-            input=stdin_text if stdin_text is not None else "")
+            input=stdin_text if stdin_text is not None else "", **kw)
     except subprocess.TimeoutExpired as exc:
         raise LayoutError(
             f"eda {' '.join(args)} timed out after {timeout:g}s") from exc
+    except subprocess.SubprocessError as exc:
+        # Only preexec_fn raises this: the host refused personality().
+        raise LayoutError(
+            f"eda {' '.join(args)}: this host will not turn address-space "
+            "randomisation off for the child (personality(ADDR_NO_RANDOMIZE) "
+            "failed - a container's seccomp profile blocks it), so its "
+            "output could differ from run to run on the same input. Run "
+            "chip-flow on the host, or let the container call personality."
+        ) from exc
     except OSError as exc:
         raise LayoutError(f"eda {' '.join(args)} failed to launch: {exc}") from exc
+
+
+# personality(2) flag: the exec'd program gets its heap, stack and mmaps
+# at the same addresses every run (what `setarch -R` sets).
+_ADDR_NO_RANDOMIZE = 0x0040000
+# What a repeatable run keeps of the caller's environment: what bin/eda
+# needs to find the toolchain and its shim cache. Everything else (and so
+# its length, which moves the heap: Tcl copies the environment into
+# `env`) is left out, and PATH and the locale are fixed.
+REPEATABLE_ENV_KEEP = ("HOME", "EDA_TOOLCHAIN", "PDK_ROOT", "XDG_CACHE_HOME",
+                       "XDG_STATE_HOME", "CC_MEMBER_SANDBOX",
+                       "CC_WORKER_SANDBOX")
+
+
+def repeatable_env() -> dict[str, str]:
+    env = {k: os.environ[k] for k in REPEATABLE_ENV_KEEP if k in os.environ}
+    env.update(PATH="/usr/local/bin:/usr/bin:/bin", LC_ALL="C")
+    return env
+
+
+_personality = None
+
+
+def _aslr_off_preexec():
+    """A preexec_fn that turns address-space randomisation off in the child
+    before it execs (inherited through bin/eda's own execs), raising there
+    if the kernel refuses. libc is looked up here, in the parent, so the
+    child only makes the two system calls."""
+    global _personality
+    if _personality is None:
+        import ctypes
+        fn = ctypes.CDLL(None, use_errno=True).personality
+        fn.argtypes, fn.restype = [ctypes.c_ulong], ctypes.c_int
+        _personality = fn
+    personality = _personality
+
+    def preexec():
+        cur = personality(0xFFFFFFFF)
+        if cur == -1 or personality(cur | _ADDR_NO_RANDOMIZE) == -1 or \
+                not personality(0xFFFFFFFF) & _ADDR_NO_RANDOMIZE:
+            raise OSError("personality(ADDR_NO_RANDOMIZE) refused")
+    return preexec
 
 
 _cells_path_ready = False
@@ -2164,6 +2229,43 @@ def move_mim_shadow_caps(pex_text: str, shadows: list[dict],
     return "".join(lines), moved
 
 
+def run_magic_staged(work_dir, gds_path, tech, topcell: str,
+                     body: list[str], timeout: float, what: str) -> str:
+    """Run magic on `gds_path` (`topcell`, with `tech` loaded if given) and
+    then the `body` commands, leaving what it wrote in work_dir, and return
+    its log (LayoutError if it failed).
+
+    magic 8.3.684's extresist picks which triangles of a net's resistor
+    network to reduce by walking a hash table keyed on heap addresses
+    (ResTriangleCheck), so whether a small net comes out split depends on
+    where malloc put its nodes (#614; upstream magic fixed it in 8.3.699).
+    Every path magic reads or writes takes heap, so magic runs here in a
+    fresh directory whose name is always the same length, reads its inputs
+    under fixed names there, and runs through run_eda(repeatable=True): the
+    same GDS then gives the same netlist every run, however long the
+    caller's work paths and environment are. The temp dir, home and toolchain
+    paths still reach magic, so two setups can still differ from each other;
+    only a magic with upstream's fix makes that go away too."""
+    work_dir = Path(work_dir)
+    with tempfile.TemporaryDirectory(prefix="cf-magic-") as tmp:
+        stage = Path(tmp)
+        inputs = {"in.gds"}
+        (stage / "in.gds").symlink_to(Path(gds_path).resolve())
+        tech_name = None
+        if tech:
+            tech_name = Path(tech).name
+            inputs.add(tech_name)
+            (stage / tech_name).symlink_to(Path(tech).resolve())
+        proc = run_eda(["magic", "-noconsole", "-dnull"], cwd=stage,
+                       timeout=timeout, repeatable=True, stdin_text="\n".join(
+                           _magic_head(tech_name, "in.gds", topcell) + body)
+                       + "\n")
+        for f in sorted(stage.iterdir()):
+            if f.name not in inputs:
+                shutil.move(str(f), str(work_dir / f.name))
+    return require_ok(proc, what)
+
+
 def run_magic_extract(work_dir, gds_path, topcell: str, *, parasitics: bool,
                       timeout: float = 180.0,
                       variant: str | None = None,
@@ -2220,15 +2322,16 @@ def run_magic_extract(work_dir, gds_path, topcell: str, *, parasitics: bool,
     fresh(out_path, *(base.with_suffix(s) for s in
                       (".ext", ".res.ext", ".sim", ".nodes", ".fh")))
     tech = magic_tech(work_dir)
-    lines = _magic_head(tech, gds_path, topcell)
+    head = _magic_head(tech, gds_path, topcell)
+    lines = []
     if variant:
         lines.append(f"extract style ngspice({variant})")
     naming_log = ""
     if parasitics:
-        proc = run_eda(["magic", "-noconsole", "-dnull"], cwd=work_dir,
-                       timeout=timeout, stdin_text="\n".join(
-                           lines + ["extract all", "quit -noprompt"]) + "\n")
-        naming_log = require_ok(proc, "magic extraction (net naming pass)")
+        naming_log = run_magic_staged(
+            work_dir, gds_path, tech, topcell,
+            lines + ["extract all", "quit -noprompt"], timeout,
+            "magic extraction (net naming pass)")
         if not ext_path.is_file():
             raise LayoutError(
                 f"magic's naming pass wrote no {ext_path.name} - the run did "
@@ -2236,7 +2339,7 @@ def run_magic_extract(work_dir, gds_path, topcell: str, *, parasitics: bool,
         lines += name_unlabelled_nets(
             ext_path.read_text(encoding="utf-8", errors="replace"))
         fresh(ext_path)
-        labelled = list(lines)
+        labelled = head + lines
         lines += ["extract do resistance", "extract all",
                   "ext2sim labels on", "ext2sim",
                   "extresist tolerance 0.01", "extresist simplify off",
@@ -2248,9 +2351,8 @@ def run_magic_extract(work_dir, gds_path, topcell: str, *, parasitics: bool,
     else:
         lines += ["extract all", "ext2spice lvs"]
     lines += [f"ext2spice -o {out_path.name}", "quit -noprompt"]
-    proc = run_eda(["magic", "-noconsole", "-dnull"], cwd=work_dir,
-                   timeout=timeout, stdin_text="\n".join(lines) + "\n")
-    out = naming_log + require_ok(proc, "magic extraction")
+    out = naming_log + run_magic_staged(work_dir, gds_path, tech, topcell,
+                                        lines, timeout, "magic extraction")
     if not out_path.is_file():
         raise LayoutError(
             f"magic extraction produced no {out_path.name} - the run did "
