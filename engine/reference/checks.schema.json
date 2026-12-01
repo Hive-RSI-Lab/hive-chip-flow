@@ -32,6 +32,7 @@
         "signoff": {"type": "object"},
         "shipped": {"type": "array"},
         "precheck_drift": {"type": ["object", "null"]},
+        "signoff_tools": {"type": ["object", "null"]},
         "manifest": {"type": "string"},
         "manifest_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
       }

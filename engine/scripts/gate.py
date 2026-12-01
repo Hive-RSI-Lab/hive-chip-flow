@@ -91,6 +91,7 @@ sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(ENGINE / "lib"))
 
 import checklib  # noqa: E402
+import manifestlib  # noqa: E402
 import safelib  # noqa: E402
 import statelib  # noqa: E402
 
@@ -611,6 +612,11 @@ def main(argv: list[str] | None = None) -> int:
                 raise
 
         result = evaluate(args.gate, gate, report)
+        if (not args.report and args.gate
+                in manifestlib.SIGNOFF_TOOL_GATES.get(skill, ())):
+            # #517: the layout tools this run used, so release can tell
+            # a toolchain upgrade since signoff
+            result["tools"] = manifestlib.gate_tools()
         if (result["status"] == "pass" and args.workspace
                 and not args.report and not args.no_record):
             statelib.write_harden_records(Path(args.workspace).resolve(), skill,

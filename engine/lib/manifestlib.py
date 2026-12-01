@@ -248,6 +248,21 @@ def toolchain_versions() -> dict:
             "netgen": ask(["netgen", "-batch", "quit"], r"Netgen (\S+)")}
 
 
+# #517: the gates that run klayout, magic or netgen. Each records the
+# versions it ran (gate.py), and release holds them to toolchain_versions().
+SIGNOFF_TOOLS = ("klayout", "magic", "netgen")
+SIGNOFF_TOOL_GATES = {
+    "vde": ("drc", "lvs"),
+    "ade": ("drc", "lvs", "erc", "layout_match", "pex_sim", "em_ir"),
+    "msde": ("top_drc", "top_lvs", "top_erc")}
+
+
+def gate_tools() -> dict:
+    """The klayout, magic and netgen versions a layout gate runs on."""
+    tc = toolchain_versions()
+    return {k: tc.get(k) for k in SIGNOFF_TOOLS}
+
+
 def versions(ws: Path, skill: str, record: dict) -> dict:
     """What it was signed off with. None where nothing says, never a guess."""
     import qorlib
@@ -271,6 +286,7 @@ def versions(ws: Path, skill: str, record: dict) -> dict:
                ciel=pdk.get("ciel"),
                precheck_tt_support_tools=sign.get("tt_support_tools"),
                precheck_drift=record.get("precheck_drift"),
+               signoff_tools=record.get("signoff_tools"),
                checker_version=checklib.CHECKER_VERSION,
                toolchain=toolchain_versions())
     return out

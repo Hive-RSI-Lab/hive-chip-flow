@@ -25,6 +25,7 @@ import state as state_mod  # noqa: E402
 import statelib  # noqa: E402
 import ttlib  # noqa: E402
 import ttship  # noqa: E402
+from test_check_release import passed  # noqa: E402
 
 TOP = "tt_um_counter8"
 SIGNOFF_LL = "3.1.0.dev3"
@@ -157,7 +158,7 @@ def pass_every_gate(ws: Path) -> None:
     imap = statelib.load_map()
     st = state_mod.State.load(ws / "state.json")
     for g in imap["gate_inputs"]["vde"]:
-        st.record_gate(g, {"status": "pass"})
+        st.record_gate(g, passed("vde", g))
         statelib.write_harden_records(ws.resolve(), "vde", g, imap)
         if g == "harden":
             record_harden_qor(ws)

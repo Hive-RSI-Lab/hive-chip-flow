@@ -507,6 +507,15 @@ def test_ade_release_result_records_against_the_netlist(tmp_path, capsys):
 
 # --- msde (M10): "both nested runs released, top gates fresh" -------------
 
+def passed(skill: str, gate: str) -> dict:
+    """A gate pass as gate.py records it: a layout gate carries the
+    klayout/magic/netgen it ran, here the release toolchain's (#517)."""
+    import manifestlib
+    if gate in manifestlib.SIGNOFF_TOOL_GATES.get(skill, ()):
+        return {"status": "pass", "tools": manifestlib.gate_tools()}
+    return {"status": "pass"}
+
+
 def make_msde_ws(tmp_path: Path) -> Path:
     """An msde block whose top gates and both nested sides have all passed
     and whose nested sides each hold a written, verifying checks.json."""
@@ -522,14 +531,14 @@ def make_msde_ws(tmp_path: Path) -> Path:
         (sub / "layout" / "x.txt").write_text("a\n", encoding="utf-8")
         st = state_mod.State.load(sub / "state.json")
         for g in statelib.load_map()["gate_inputs"][skill]:
-            st.record_gate(g, {"status": "pass"})
+            st.record_gate(g, passed(skill, g))
         st.save()
         att, problems = attest_mod.build(sub)
         assert att is not None, problems
         attest_mod.write_attestation(sub, att)
     st = state_mod.State.load(ws / "state.json")
     for g in statelib.load_map()["gate_inputs"]["msde"]:
-        st.record_gate(g, {"status": "pass"})
+        st.record_gate(g, passed("msde", g))
     st.save()
     return ws
 
