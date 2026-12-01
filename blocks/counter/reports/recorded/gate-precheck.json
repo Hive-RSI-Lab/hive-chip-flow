@@ -21,7 +21,7 @@
  "violations": [],
  "facts": {
   "top": "tt_um_ece298a_counter",
-  "checks_run": 12,
+  "checks_run": 13,
   "pad_reset": {
    "latency": 2,
    "sync": true,
@@ -37,6 +37,6 @@
   "pdk_klayout": "dir_text:876da90e8aab65b830b36eca12bd720adfe8240a0952872419d9f2b4abda605d"
  },
  "strength_at_start": 0,
- "recorded_ts": "2026-11-30T22:19:23",
- "attempts": 18
+ "recorded_ts": "2026-12-01T07:36:18",
+ "attempts": 20
 }

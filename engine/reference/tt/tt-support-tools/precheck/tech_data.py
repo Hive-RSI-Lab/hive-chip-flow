@@ -176,6 +176,12 @@ lyp_filename = {
     "gf180mcuD": "gf180mcu.lyp",
 }
 
+# Loaded into Magic before the project LEF, as the shuttle build does
+tech_lef = {
+    "sky130A": "libs.ref/sky130_fd_sc_hd/techlef/sky130_fd_sc_hd__nom.tlef",
+    "gf180mcuD": "libs.ref/gf180mcu_fd_sc_mcu7t5v0/techlef/gf180mcu_fd_sc_mcu7t5v0__nom.tlef",
+}
+
 # TODO: read layer numbers from lyp file
 valid_lef_port_layers = {
     "sky130A": {
@@ -237,6 +243,55 @@ power_pins_min_width = {
     "ihp-sg13g2": 2100,  # 2.1 um
     "ihp-sg13cmos5l": 2100,  # 2.1 um
     "gf180mcuD": 800,  # 0.8 um
+}
+# Micro tiles sit inside a container project. Its power stripes run over them and
+# connect to the power stripes on their top layer (the last one listed here), so
+# their power pins are lower and narrower than those of a regular project.
+micro_power_pins_layers = {
+    "sky130A": ["met2", "met3"],
+    "ihp-sg13cmos5l": ["Metal2", "Metal3"],
+    "gf180mcuD": ["Metal2", "Metal3"],
+}
+micro_power_pins_min_width = {
+    "sky130A": 800,  # 0.8 um
+    "ihp-sg13cmos5l": 1000,  # 1.0 um
+    "gf180mcuD": 800,  # 0.8 um
+}
+# Layers that must stay empty in a micro tile: those that belong to the container and, for
+# sky130A and gf180mcuD, those whose spacing rules reach further than the container keeps
+# clear around a micro tile (no standard cell uses them)
+micro_forbidden_layers = {
+    "sky130A": [
+        "via3.drawing",
+        "met4.drawing",
+        "met4.pin",
+        "met4.label",
+        "dnwell.drawing",
+        "areaid.photo",
+        "hvi.drawing",
+        "hvntm.drawing",
+        "rpm.drawing",
+        "urpm",
+        "capm.drawing",
+        "capm2.drawing",
+    ],
+    "ihp-sg13cmos5l": [
+        "Via3.drawing",
+        "Metal4.drawing",
+        "Metal4.pin",
+        "Metal4.text",
+    ],
+    "gf180mcuD": [
+        "Via3",
+        "Metal4",
+        "Metal4_Label",
+        "DNWELL",  # DN.2b: 5.42 um to DNWELL of a different potential
+        "LDMOS_XTOR",  # LDMOS marker; MDP.17a: guard ring within 40 um
+        "MVSD",  # MDN.9: LDNMOS drain 4 um to NCOMP
+        "MVPSD",  # MDP.15: its DNWELL 6 um to any DNWELL
+        "NDMY",  # DE.4: 20 um to NDMY
+        "FuseTop",  # MIM capacitor; MIM.1: bottom plate 1.2 um to routing metal
+    ],
 }
 boundary_layer = {
     "sky130A": "prBoundary.boundary",

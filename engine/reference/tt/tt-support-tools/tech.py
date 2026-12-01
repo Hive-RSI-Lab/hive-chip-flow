@@ -2,6 +2,8 @@ import json
 import os
 from typing import Dict, List, Literal, Pattern, Protocol, Tuple, TypedDict, Union
 
+import yaml
+
 TechName = Literal["sky130A", "ihp-sg13g2", "ihp-sg13cmos5l", "gf180mcuD", "fpgaUp5k"]
 
 
@@ -28,10 +30,16 @@ class Tech(Protocol):
     librelane_config: Dict[
         str, Union[bool, int, float, str, List[str], Dict[str, List[str]]]
     ]
+    """ LibreLane configuration of a micro tile (tiles: micro), applied on top of librelane_config. Empty if the PDK has no micro tile.
+    The micro tile routes up to the layer below project_top_metal_layer. Its horizontal power stripes on that layer are its power pins:
+    the vertical power stripes of the container project, on project_top_metal_layer, cross them. """
+    micro_librelane_config: Dict[str, Union[bool, int, float, str]]
     """ These layers will be removed from the SVG render of the layout """
     label_layers: List[Tuple[int, int]]
     """ These layers are hardly visible and will also be removed from the SVG render of the layout """
     buried_layers: List[Tuple[int, int]]
+    """ GDS layer/datatype by "<layer>.<purpose>", the names of the PDK's layer properties (e.g. "met3.pin"). Only the layers the micro tile container draws or reads. """
+    gds_layers: Dict[str, Tuple[int, int]]
     """ Cells with names matching this regex will have their layers shuffled in the SVG render """
     scramble_cells: None | str | Pattern
     """ Default name of the mux config YAML file. """
@@ -76,6 +84,22 @@ class Sky130Tech(Tech):
     netlist_type = "pnl"
     project_top_metal_layer = "met4"
     librelane_config = {}
+    micro_librelane_config = {
+        "RT_MAX_LAYER": "met3",
+        "PDN_MULTILAYER": True,
+        # One pair of met2 stripes at each end of the core ties the met1 rails
+        # together: standard cells cannot be placed under them
+        "PDN_VERTICAL_LAYER": "met2",
+        "PDN_VWIDTH": 0.8,
+        "PDN_VSPACING": 0.58,
+        "PDN_VPITCH": 61.18,
+        "PDN_VOFFSET": 0.92,
+        "PDN_HORIZONTAL_LAYER": "met3",
+        "PDN_HWIDTH": 1.0,
+        "PDN_HSPACING": 9.88,
+        "PDN_HPITCH": 21.76,
+        "PDN_HOFFSET": 6.8,
+    }
     label_layers = [
         (64, 59),  # pwell.label
         (64, 5),  # nwell.label
@@ -93,6 +117,16 @@ class Sky130Tech(Tech):
         (81, 4),  # areaid.standardc
         (70, 20),  # met3.drawing
     ]
+    gds_layers = {
+        "li1.drawing": (67, 20),
+        "met1.drawing": (68, 20),
+        "met2.drawing": (69, 20),
+        "met3.drawing": (70, 20),
+        "met3.pin": (70, 16),
+        "met3.label": (70, 5),
+        "via3.drawing": (70, 44),
+        "met4.drawing": (71, 20),
+    }
     scramble_cells = None
     mux_config_yaml_name = "sky130.yaml"
     mux_macros = [
@@ -136,6 +170,7 @@ class IHPG2Tech(Tech):
     netlist_type = "nl"
     project_top_metal_layer = "TopMetal1"
     librelane_config = {}
+    micro_librelane_config = {}
     label_layers = [
         (8, 1),  # Metal1.label
         (8, 25),  # Metal1.text
@@ -149,6 +184,7 @@ class IHPG2Tech(Tech):
         (51, 0),  # HeatTrans.drawing
         (189, 4),  # prBoundary.boundary
     ]
+    gds_layers = {}
     scramble_cells = "sg13g2_"
     mux_config_yaml_name = "ihp-sg13g2.yaml"
     mux_macros = [
@@ -192,6 +228,22 @@ class IHPCmos5lTech(IHPG2Tech):
     librelane_pdk_args = "--pdk ihp-sg13cmos5l"
     cell_regexp = r"^\s*sg13cmos5l_(?P<cell_name>\S+)_(?P<cell_drive>\d+)"
     project_top_metal_layer = "Metal4"
+    micro_librelane_config = {
+        "RT_MAX_LAYER": "Metal3",
+        "PDN_MULTILAYER": True,
+        # One pair of Metal2 stripes at each end of the core ties the Metal1 rails
+        # together: standard cells cannot be placed under them
+        "PDN_VERTICAL_LAYER": "Metal2",
+        "PDN_VWIDTH": 1.2,
+        "PDN_VSPACING": 0.72,
+        "PDN_VPITCH": 76.8,
+        "PDN_VOFFSET": 0.96,
+        "PDN_HORIZONTAL_LAYER": "Metal3",
+        "PDN_HWIDTH": 1.2,
+        "PDN_HSPACING": 13.92,
+        "PDN_HPITCH": 30.24,
+        "PDN_HOFFSET": 7.56,
+    }
     label_layers = [
         (8, 1),  # Metal1.label
         (8, 25),  # Metal1.text
@@ -251,12 +303,38 @@ class GF180MCUDTech(Tech):
             ],
         },
     }
+    micro_librelane_config = {
+        "RT_MAX_LAYER": "Metal3",
+        "PDN_MULTILAYER": True,
+        # Two pairs of Metal2 stripes tie the Metal1 rails together: standard
+        # cells cannot be placed under them, so they leave room for wide cells
+        "PDN_VERTICAL_LAYER": "Metal2",
+        "PDN_VWIDTH": 1.6,
+        "PDN_VSPACING": 0.56,
+        "PDN_VPITCH": 72.24,
+        "PDN_VOFFSET": 34.76,
+        "PDN_HORIZONTAL_LAYER": "Metal3",
+        "PDN_HWIDTH": 1.6,
+        "PDN_HSPACING": 1.76,
+        "PDN_HPITCH": 30.24,
+        "PDN_HOFFSET": 12.6,
+    }
     label_layers = [
         # TODO: add label layers
     ]
     buried_layers = [
         # TODO: add buried layers
     ]
+    gds_layers = {
+        "Metal1.drawing": (34, 0),
+        "Metal2.drawing": (36, 0),
+        "Metal3.drawing": (42, 0),
+        # Magic writes pins and their labels on the label layer
+        "Metal3.pin": (42, 10),
+        "Metal3.label": (42, 10),
+        "Via3.drawing": (40, 0),
+        "Metal4.drawing": (46, 0),
+    }
     scramble_cells = "gf180mcu_fd_sc_"
     mux_config_yaml_name = "gf180mcuD.yaml"
     mux_macros = [
@@ -293,8 +371,10 @@ class FpgaTech(Tech):
     netlist_type = "nl"
     project_top_metal_layer = ""
     librelane_config = {}
+    micro_librelane_config = {}
     label_layers = []
     buried_layers = []
+    gds_layers = {}
     scramble_cells = None
     mux_config_yaml_name = ""
     mux_macros = []
@@ -314,3 +394,11 @@ tech_map: dict[TechName, Tech] = {
     "sky130A": Sky130Tech(),
     "fpgaUp5k": FpgaTech(),
 }
+
+
+def tile_sizes(pdk: TechName) -> Dict[str, str]:
+    if tech_map[pdk].is_fpga:
+        return {}
+    script_dir = os.path.dirname(os.path.realpath(__file__))
+    with open(os.path.join(script_dir, "tech", pdk, "tile_sizes.yaml")) as f:
+        return yaml.safe_load(f)

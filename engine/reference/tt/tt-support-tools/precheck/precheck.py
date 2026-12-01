@@ -21,6 +21,8 @@ from tech_data import (
     boundary_layer,
     forbidden_layers,
     lyp_filename,
+    micro_forbidden_layers,
+    tech_lef,
     tech_names,
     valid_layers,
 )
@@ -28,7 +30,8 @@ from tech_data import (
 PDK_ROOT = os.getenv("PDK_ROOT")
 PDK_NAME = os.getenv("PDK") or "sky130A"
 LYP_DIR = f"{PDK_ROOT}/{PDK_NAME}/libs.tech/klayout/tech"
-REPORTS_PATH = os.path.join(os.path.dirname(os.path.realpath(__file__)), "reports")
+PRECHECK_DIR = os.path.dirname(os.path.realpath(__file__))
+REPORTS_PATH = os.path.join(PRECHECK_DIR, "reports")
 
 if not PDK_ROOT:
     logging.error("PDK_ROOT environment variable not set")
@@ -48,9 +51,13 @@ def load_layers(tech: str, only_valid: bool = True):
     return layers
 
 
-def magic_drc(gds: str, toplevel: str):
-    logging.info(f"Running magic DRC on {gds} (module={toplevel})")
+# Same patterns as LibreLane's MagicOutputProcessor
+MAGIC_READ_ERROR = re.compile(r"Error while reading cell(?!.*Warning:).*")
+MAGIC_LEF_READ_ERROR = re.compile(r"LEF read.*\(Error\).*")
 
+
+def run_magic(script: str, *args: str) -> subprocess.CompletedProcess[str]:
+    """Runs a Tcl script in batch Magic with the PDK's magicrc and echoes its output."""
     magic = subprocess.run(
         [
             "magic",
@@ -58,19 +65,58 @@ def magic_drc(gds: str, toplevel: str):
             "-dnull",
             "-rcfile",
             f"{PDK_ROOT}/{PDK_NAME}/libs.tech/magic/{PDK_NAME}.magicrc",
-            "magic_drc.tcl",
-            gds,
-            toplevel,
-            PDK_ROOT,
-            f"{REPORTS_PATH}/magic_drc.txt",
-            f"{REPORTS_PATH}/magic_drc.mag",
+            os.path.join(PRECHECK_DIR, script),
+            *args,
         ],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        errors="replace",
     )
+    print(magic.stdout, end="")
+    return magic
+
+
+def magic_drc(gds: str, toplevel: str):
+    logging.info(f"Running magic DRC on {gds} (module={toplevel})")
+
+    magic = run_magic(
+        "magic_drc.tcl",
+        gds,
+        toplevel,
+        PDK_ROOT,
+        f"{REPORTS_PATH}/magic_drc.txt",
+        f"{REPORTS_PATH}/magic_drc.mag",
+    )
+
+    # Magic skips shapes it cannot read (e.g. a layer missing from the tech file's
+    # cifinput) and still exits 0, but LibreLane fails the shuttle build on them.
+    read_errors = MAGIC_READ_ERROR.findall(magic.stdout)
+    if read_errors:
+        raise PrecheckFailure(f"Magic could not read the GDS: {'; '.join(read_errors)}")
 
     if magic.returncode != 0:
         if not has_sky130_devices(gds):
             logging.warning("No sky130 devices present - was the design flattened?")
         raise PrecheckFailure("Magic DRC failed")
+
+
+def magic_lef_read(lef: str):
+    logging.info(f"Reading {lef} with magic")
+
+    magic = run_magic(
+        "magic_lef_read.tcl", f"{PDK_ROOT}/{PDK_NAME}/{tech_lef[PDK_NAME]}", lef
+    )
+
+    # Magic skips what it cannot parse (e.g. an unknown layer) and still exits 0,
+    # but LibreLane fails the shuttle build on it.
+    read_errors = MAGIC_LEF_READ_ERROR.findall(magic.stdout)
+    if read_errors:
+        raise PrecheckFailure(f"Magic could not read the LEF: {'; '.join(read_errors)}")
+
+    if magic.returncode != 0:
+        raise PrecheckFailure("Magic LEF read failed")
 
 
 def check_drc_report(check: str, report_file: str):
@@ -169,7 +215,7 @@ def klayout_gf180mcuD_drc(gds: str, top_module: str):
     )
 
 
-def klayout_checks(gds: str, expected_name: str, tech: str):
+def klayout_checks(gds: str, expected_name: str, tech: str, is_micro: bool = False):
     layout = pya.Layout()
     layout.read(gds)
     layers = load_layers(tech)
@@ -182,7 +228,10 @@ def klayout_checks(gds: str, expected_name: str, tech: str):
         )
 
     logging.info("Running forbidden layer check...")
-    for layer in forbidden_layers[tech]:
+    layer_names = list(forbidden_layers[tech])
+    if is_micro:
+        layer_names += micro_forbidden_layers[tech]
+    for layer in layer_names:
         layer_info = layers[layer]
         logging.info(f"* Checking {layer_info.name}")
         layer_index = layout.find_layer(layer_info.layer, layer_info.data_type)
@@ -303,17 +352,21 @@ def layer_check(gds: str, tech: str):
         raise PrecheckFailure(f"Invalid layers in GDS: {excess}")
 
 
+INVALID_CELL_NAME_CHAR = re.compile(r"[^A-Za-z0-9_$-]")
+
+
 def cell_name_check(gds: str):
-    """Check that there are no cell names with '#' or '/' in them."""
-    for cell_name in gdstk.read_rawcells(gds):
-        if "#" in cell_name:
-            raise PrecheckFailure(
-                f"Cell name {cell_name} contains invalid character '#'"
-            )
-        if "/" in cell_name:
-            raise PrecheckFailure(
-                f"Cell_name {cell_name} contains invalid character '/'"
-            )
+    """Check that cell names only use A-Z, a-z, 0-9, '_', '$' and '-' (foundry requirement)."""
+    invalid = sorted(
+        cell_name
+        for cell_name in gdstk.read_rawcells(gds)
+        if INVALID_CELL_NAME_CHAR.search(cell_name)
+    )
+    if invalid:
+        raise PrecheckFailure(
+            f"Invalid characters in cell names: {invalid}. "
+            "Cell names may only contain A-Z, a-z, 0-9, '_', '$' and '-'"
+        )
 
 
 def urpm_nwell_check(gds: str, top_module: str):
@@ -329,6 +382,25 @@ def hvtp_nwell_check(gds: str, top_module: str):
     extra_vars = {"thr": os.cpu_count(), "top_cell": top_module}
     klayout_drc(
         gds=gds, check="nwell_hvtp", script="nwell_hvtp.drc", extra_vars=extra_vars
+    )
+
+
+def lvtn_nwell_check(gds: str, top_module: str):
+    """Run a DRC check for the enclosure of lvtn by nwell."""
+    extra_vars = {"thr": os.cpu_count(), "top_cell": top_module}
+    klayout_drc(
+        gds=gds, check="nwell_lvtn", script="nwell_lvtn.drc", extra_vars=extra_vars
+    )
+
+
+def special_cl_check(gds: str, top_module: str):
+    """Run the foundry's extra sky130 checks: hvi width, hvntm spacing around p-taps and cfom width."""
+    extra_vars = {"thr": os.cpu_count(), "top_cell": top_module}
+    klayout_drc(
+        gds=gds,
+        check="special_cl",
+        script="sky130_special_cl.drc",
+        extra_vars=extra_vars,
     )
 
 
@@ -463,11 +535,16 @@ def main():
     tiles = project_cfg.get("tiles", "1x1")
     analog_pins = project_cfg.get("analog_pins", 0)
     is_analog = analog_pins > 0
+    is_micro = tiles == "micro"
     # "uses_3v3" is the legacy name for "uses_vapwr"; still accepted for compat.
     uses_vapwr = bool(project_cfg.get("uses_vapwr", project_cfg.get("uses_3v3", False)))
     pinout = yaml_data.get("pinout", {})
     if uses_vapwr and not is_analog:
         raise PrecheckFailure("Projects with VAPWR power need at least one analog pin")
+    if is_micro and is_analog:
+        raise PrecheckFailure("Micro tile projects cannot have analog pins")
+    if is_micro and tech not in micro_forbidden_layers:
+        raise PrecheckFailure(f"Micro tiles are not supported on {tech}")
     def_root = f"../tech/{tech}/def"
     if is_analog:
         analog_def = f"{def_root}/analog/tt_analog_{tiles}"
@@ -499,6 +576,11 @@ def main():
             "name": "Magic DRC",
             "check": lambda: magic_drc(gds_file, top_module),
             "techs": ["sky130A"],
+        },
+        {
+            "name": "Magic LEF read",
+            "check": lambda: magic_lef_read(lef_file),
+            "techs": list(tech_lef),
         },
         {
             "name": "KLayout FEOL",
@@ -536,12 +618,12 @@ def main():
         {"name": "KLayout zero area", "check": lambda: klayout_zero_area(gds_file)},
         {
             "name": "KLayout Checks",
-            "check": lambda: klayout_checks(gds_file, top_module, tech),
+            "check": lambda: klayout_checks(gds_file, top_module, tech, is_micro),
         },
         {
             "name": "Pin check",
             "check": lambda: pin_check(
-                gds_file, lef_file, template_def, top_module, uses_vapwr, tech
+                gds_file, lef_file, template_def, top_module, uses_vapwr, tech, is_micro
             ),
         },
         {
@@ -563,6 +645,16 @@ def main():
         {
             "name": "hvtp/nwell check",
             "check": lambda: hvtp_nwell_check(gds_file, top_module),
+            "techs": ["sky130A"],
+        },
+        {
+            "name": "lvtn/nwell check",
+            "check": lambda: lvtn_nwell_check(gds_file, top_module),
+            "techs": ["sky130A"],
+        },
+        {
+            "name": "Special CL check",
+            "check": lambda: special_cl_check(gds_file, top_module),
             "techs": ["sky130A"],
         },
         {

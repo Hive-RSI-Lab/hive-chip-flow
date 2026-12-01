@@ -691,6 +691,16 @@ case "$TOOL" in
     export TCL_LIBRARY="$T/usr/share/tcltk/tcl8.6"
     export CAD_ROOT="$T/foss/tools/magic/lib"
     export PDK_ROOT="${PDK_ROOT:-$T/foss/pdks}"
+    # A caller that names its own -rcfile (TT precheck's run_magic passes
+    # -noconsole -dnull -rcfile <magicrc> <script> <args>) gets argv exactly
+    # as the image's magic.sh would hand it over (magicdnull -nowrapper "$@"):
+    # precheck's magic_lef_read.tcl reads its two LEFs at fixed argv
+    # positions 6 and 7, and the flags prepended below would shift them.
+    for a in "$@"; do
+      if [ "$a" = "-rcfile" ]; then
+        run_elf "$T/foss/tools/magic/lib/magic/tcl/magicdnull" -nowrapper "$@"
+      fi
+    done
     run_elf "$T/foss/tools/magic/lib/magic/tcl/magicdnull" -dnull -noconsole \
       -rcfile "$PDK_ROOT/gf180mcuD/libs.tech/magic/gf180mcuD.magicrc" "$@"
     ;;

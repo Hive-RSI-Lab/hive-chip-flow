@@ -44,10 +44,19 @@ def test_tile_die_area_reads_the_vendored_tile_sizes_yaml():
 def test_every_digital_tile_size_has_a_vendored_def_template():
     """A spec's `tiles:` (corpus/vde/riscv uses 3x4) reaches harden as
     FP_DEF_TEMPLATE, so every size tile_sizes.yaml lists needs its
-    tt_block_<tiles>_pgvdd.def, with the same digital pins as 1x1."""
+    tt_block_<tiles>_pgvdd.def, with the same digital pins as 1x1.
+    The one exception is `micro` (tt-support-tools 21568ef7): a micro tile
+    sits inside a shuttle container, has no uio pins and is not a size the
+    flow hardens, so its template must fail the pin budget loudly."""
     import yaml
     sizes = yaml.safe_load(ttlib.TILE_SIZES_YAML.read_text(encoding="utf-8"))
+    assert "micro" in sizes
+    assert ttlib.def_template_path("micro").is_file()
+    with pytest.raises(ttlib.TTError, match="no uio_in"):
+        ttlib.pin_budget("micro")
     for tiles in sizes:
+        if tiles == "micro":
+            continue
         assert ttlib.def_template_path(tiles).is_file(), tiles
         assert ttlib.pin_budget(tiles) == ttlib.pin_budget(), tiles
     spec = dict(COUNTER8_SPEC, tiles="3x4")
