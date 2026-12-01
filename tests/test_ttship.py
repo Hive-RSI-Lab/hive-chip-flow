@@ -97,7 +97,23 @@ def make_ws(tmp_path: Path) -> Path:
     (run / "resolved.json").write_text(json.dumps({
         "DESIGN_NAME": TOP, "PDK": "gf180mcuD", "PDK_ROOT": str(pdk_root),
         "meta": {"version": 1, "librelane_version": SIGNOFF_LL}}))
+    plant_drift_verdict(ws)
     return ws
+
+
+def plant_drift_verdict(ws: Path, **over) -> Path:
+    """reports/precheck_drift.json as precheck_drift.py --out writes a
+    fresh pass for VENDORED.md's pin (#512); `over` replaces its fields."""
+    import checklib
+    import precheck_drift
+    doc = checklib.report(
+        "precheck_drift", None, [], pin=precheck_drift.vendored_pin(),
+        upstream_ref="main", head="f" * 40, warnings=[])
+    doc.update(over)
+    out = ws / "reports" / "precheck_drift.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(doc))
+    return out
 
 
 def record_glsim(ws: Path, sha: str | None) -> None:

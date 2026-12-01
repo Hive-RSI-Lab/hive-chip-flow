@@ -27,6 +27,7 @@ import statelib  # noqa: E402
 import ttship  # noqa: E402
 from test_check_release import make_msde_ws  # noqa: E402
 from test_ttship import make_ws as make_vde_tile  # noqa: E402
+from test_ttship import plant_drift_verdict  # noqa: E402
 from test_ttship import record_harden_qor  # noqa: E402
 
 TOP = "tt_um_pll"
@@ -77,6 +78,7 @@ def make_msde_tile(tmp_path: Path, overlay: bool = False) -> Path:
         (tt / "info.yaml").write_text(
             f"project:\n  title: PLL\n  top_module: {TOP}\n  tiles: 1x2\n"
             "  analog_pins: 2\n  clock_hz: 0\n")
+    plant_drift_verdict(ws)
     regate(ws)
     return ws
 
@@ -153,6 +155,72 @@ def test_manifest_records_versions_and_archive_views(tmp_path, capsys):
     archived = [e for e in man["deliverables"] if e["path"] is None]
     assert {Path(e["source"]).name for e in archived} == {f"{TOP}.pnl.v", f"{TOP}.spef"}
     assert all(e["gates"] for e in archived)
+
+
+
+# ------------------------------------------- the precheck drift verdict (#512)
+
+PLANT = REPO / "tests" / "fixtures" / "precheck_drift" / "plant.json"
+
+
+def refused_drift(ws: Path, capsys) -> str:
+    code = check_release.main(["--workspace", str(ws)])
+    out = json.loads(capsys.readouterr().out)
+    assert code == 1, out
+    hits = [v for v in out["violations"]
+            if v["kind"] == "precheck_drift_unrecorded"]
+    assert len(hits) == 1, out["violations"]
+    assert "attestation" not in out
+    return hits[0]["msg"]
+
+
+def test_tile_with_no_drift_verdict_refuses(tmp_path, capsys):
+    ws = make_msde_tile(tmp_path)
+    (ws / "reports" / "precheck_drift.json").unlink()
+    assert "is missing" in refused_drift(ws, capsys)
+
+
+def test_drift_verdict_for_another_pin_refuses(tmp_path, capsys):
+    ws = make_msde_tile(tmp_path)
+    plant_drift_verdict(ws, pin="0" * 40)
+    assert "for pin 00000000" in refused_drift(ws, capsys)
+
+
+def test_stale_drift_verdict_refuses(tmp_path, capsys):
+    from datetime import datetime, timedelta, timezone
+    ws = make_msde_tile(tmp_path)
+    old = datetime.now(timezone.utc) - timedelta(days=8)
+    plant_drift_verdict(ws, generated_at=old.isoformat(timespec="seconds"))
+    assert "days old (bound 7)" in refused_drift(ws, capsys)
+    # the bound is the caller's to set: a wider one takes the same report
+    code = check_release.main(["--workspace", str(ws),
+                               "--max-drift-age-d", "9"])
+    assert code == 0, capsys.readouterr().out
+    capsys.readouterr()
+
+
+def test_failing_drift_verdict_from_the_plant_refuses(tmp_path, capsys):
+    import precheck_drift
+    ws = make_msde_tile(tmp_path)
+    report = ws / "reports" / "precheck_drift.json"
+    assert precheck_drift.main(
+        ["--fixture", str(PLANT), "--out", str(report)]) == 1
+    capsys.readouterr()
+    msg = refused_drift(ws, capsys)
+    assert "'violations'" in msg and "precheck_drift_gf180" in msg
+
+
+def test_fresh_drift_verdict_releases_into_the_manifest(tmp_path, capsys):
+    import precheck_drift
+    ws = make_msde_tile(tmp_path)
+    out = released(ws, capsys)
+    pin = precheck_drift.vendored_pin()
+    got = manifest(ws)["versions"]["precheck_drift"]
+    assert got["status"] == "pass" and got["pin"] == pin
+    assert got["upstream_ref"] == "main" and got["generated_at"]
+    assert out["tt_submission"]["precheck_drift"] == got
+    doc = json.loads((ws / "reports" / "checks.json").read_text())
+    assert doc["tt_submission"]["precheck_drift"] == got
 
 
 def test_attestation_holds_the_manifest_digest(tmp_path, capsys):
