@@ -773,8 +773,9 @@ def prepare(ws: Path, timeout: float, out_subdir: str = OUT_SUBDIR) -> dict:
             "base_keys": {violation_key(v) for v in baseline["violations"]},
             "baseline": baselines[bench_path.name], "sens": sens,
             "abs_sens": abs_sens, "seconds": seconds}
-        for mutant in netlistlib.device_mutants(netlist_text, devices,
-                                                bench_text):
+        for mutant in netlistlib.device_mutants(
+                netlist_text, devices, bench_text, sizing,
+                sim_run.pdk_root(t_root)):
             generated.setdefault(mutant["id"], []).append(
                 (bench_path.name, mutant))
     # "Order the benches so the cheap ones run first, by the baseline's own
