@@ -355,6 +355,69 @@ def test_custom_gds_of_another_gds_refused(tmp_path):
     assert rules(problems) == ["tt_gds_mismatch"]
 
 
+# ------------------------------------- gds the block commits itself (#548)
+
+def gds_stream(*cells: tuple[str, list[str]]) -> bytes:
+    """A minimal GDSII stream: each (name, placed) cell places `placed`."""
+    def rec(kind: int, dtype: int, body: bytes = b"") -> bytes:
+        if len(body) % 2:
+            body += b"\0"
+        return (len(body) + 4).to_bytes(2, "big") + bytes([kind, dtype]) + body
+    out = rec(0x00, 0x02, (600).to_bytes(2, "big"))
+    out += rec(0x01, 0x02, bytes(24)) + rec(0x02, 0x06, b"lib")
+    for name, placed in cells:
+        out += rec(0x05, 0x02, bytes(24)) + rec(0x06, 0x06, name.encode())
+        for sub in placed:
+            out += rec(0x0A, 0x00) + rec(0x12, 0x06, sub.encode())
+            out += rec(0x10, 0x03, bytes(8)) + rec(0x11, 0x00)
+        out += rec(0x07, 0x00)
+    return out + rec(0x04, 0x00)
+
+
+def test_gds_top_cells_reads_the_stream(tmp_path):
+    f = tmp_path / "a.gds"
+    f.write_bytes(gds_stream((TOP, ["inner"]), ("inner", []), ("x", [])))
+    assert ttship.gds_top_cells(f) == {TOP, "x"}
+    f.write_bytes(b"not gds")
+    assert ttship.gds_top_cells(f) is None
+
+
+def test_committed_gds_of_an_older_harden_refused(tmp_path):
+    ws = make_ws(tmp_path)
+    old = gds_stream((TOP, ["cell_a"]), ("cell_a", []))
+    (ws / "gds").mkdir()
+    (ws / "gds" / "tile.gds").write_bytes(old)
+    problems, _ = ttship.release_check(ws, pdk_hash=pdk_hash())
+    assert rules(problems) == ["tt_gds_mismatch"]
+    assert "gds/tile.gds" in problems[0] and TOP in problems[0]
+    # the signed-off GDS there, or another block's GDS, is fine
+    (ws / "gds" / "tile.gds").write_bytes(GDS)
+    (ws / "gds" / "macro.gds").write_bytes(gds_stream(("macro", [])))
+    problems, _ = ttship.release_check(ws, pdk_hash=pdk_hash())
+    assert problems == []
+
+
+def test_committed_gds_under_tt_by_name_refused(tmp_path):
+    ws = make_ws(tmp_path)
+    (ws / "tt" / "gds").mkdir(parents=True)
+    (ws / "tt" / "gds" / f"{TOP}.gds").write_bytes(b"older harden")
+    problems, _ = ttship.release_check(ws, pdk_hash=pdk_hash())
+    assert rules(problems) == ["tt_gds_mismatch"]
+    assert f"tt/gds/{TOP}.gds" in problems[0]
+
+
+def test_staged_repo_under_tt_is_not_rechecked(tmp_path):
+    ws = make_ws(tmp_path)
+    repo = ws / "tt" / "repo"
+    ttship.release_check(ws, repo=repo, pdk_hash=pdk_hash())
+    # a file in the staged repo no workflow ships is ship_problems' to
+    # judge, not a block's own commit
+    (repo / "old").mkdir()
+    (repo / "old" / f"{TOP}.gds").write_bytes(b"older harden")
+    problems, _ = ttship.release_check(ws, repo=repo, pdk_hash=pdk_hash())
+    assert problems == []
+
+
 def test_no_shipping_step_refused(tmp_path):
     ws = make_ws(tmp_path)
     plant(ws, "name: test\non: [push]\njobs:\n  t:\n    runs-on: x\n"
