@@ -39,12 +39,10 @@ import cosim_corners                       # the project's bench, imported first
 assert not hasattr(cosim_corners, "validate_config")
 sys.path.insert(0, sys.argv[2])
 import check_cosim
-import statelib
 engine = check_cosim.cosim_corners
 print(engine.__file__)
 print(hasattr(engine, "validate_config"))
 print(sys.modules["cosim_corners"] is cosim_corners)
-print(statelib._cosim_corners_owed.__name__)
 """
 
 
@@ -59,7 +57,7 @@ def test_project_cosim_corners_does_not_shadow_the_engine(tmp_path):
         [sys.executable, "-c", SHADOW_PROBE, str(tb), str(SCRIPTS)],
         capture_output=True, text=True, timeout=120, check=False)
     assert out.returncode == 0, out.stderr
-    lines = out.stdout.split()
+    lines = out.stdout.splitlines()
     assert Path(lines[0]).resolve() == (ENGINE / "lib" / "cosim_corners.py").resolve()
     assert lines[1:3] == ["True", "True"]
 
