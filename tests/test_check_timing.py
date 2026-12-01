@@ -1660,6 +1660,7 @@ def test_a_mismatch_with_no_ratio_names_both_figures():
         {"net": "n7", "c_ratio": None, "r_ratio": 1.0, "rcx_c_ff": 0.0,
          "magic_c_ff": 4.0, "pins": 2, "c_ratio_less_pins": None,
          "magic_c_less_pins_ff": 3.2, "rcx_r_ohm": 10.0, "magic_r_ohm": 10.0,
+         "r_ratio_less_pins": 1.0, "magic_r_less_pins_ohm": 10.0,
          "c_mismatch": True, "r_mismatch": False}]}
     (v,) = check_timing.pex_violations(x, "t", "warning")
     assert "n7 (C 3.2 against 0.0 ff, R x1.0)" in v["msg"], v

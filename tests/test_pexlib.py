@@ -225,6 +225,50 @@ def test_compare_flags_past_both_either_way_round_less_the_pin_offset():
         "r_floor_ohm": 10.0}
 
 
+def test_r_is_judged_less_the_in_cell_pin_r():
+    """#625: hive-demo's `_0325_` (aoi211_4 ZN to oai21_4 A1). magic's
+    flattened node holds both pin fingers' Metal1, 12.74 ohm of its 18.72;
+    with 18 ohm of vias that read x1.58 OpenRCX's 23.22. Less the pins,
+    23.98: x1.03."""
+    sp = {"_0325_": {"c_ff": 10.0, "r_ohm": 23.22, "pins": 2}}
+    nets = _nets("_0325_")
+    raw = pexlib.compare(nets, sp, {"_0325_": 12.0}, {"_0325_": 18.72},
+                         {"_0325_": 18.0})["nets"][0]
+    assert raw["r_mismatch"] and raw["r_ratio"] == pytest.approx(1.581, abs=1e-3)
+    row = pexlib.compare(nets, sp, {"_0325_": 12.0}, {"_0325_": 18.72},
+                         {"_0325_": 18.0}, {}, {"_0325_": 12.74})["nets"][0]
+    assert not row["r_mismatch"]
+    assert row["magic_r_ohm"] == 36.72  # as read, kept for the report
+    assert row["magic_in_cell_r_ohm"] == 12.74
+    assert row["magic_r_less_pins_ohm"] == 23.98
+    assert row["r_ratio_less_pins"] == pytest.approx(1.0327, abs=1e-4)
+    # the pins never take off more than magic's own wire, nor the vias
+    over = pexlib.compare(nets, sp, {"_0325_": 12.0}, {"_0325_": 5.0},
+                          {"_0325_": 18.0}, {}, {"_0325_": 12.74})["nets"][0]
+    assert over["magic_r_less_pins_ohm"] == 18.0
+    # a doubled OpenRCX R is still caught once the pins are off
+    sp2 = {"_0325_": {"c_ff": 10.0, "r_ohm": 60.0, "pins": 2}}
+    assert pexlib.compare(nets, sp2, {"_0325_": 12.0}, {"_0325_": 18.72},
+                          {"_0325_": 18.0}, {},
+                          {"_0325_": 12.74})["nets"][0]["r_mismatch"]
+
+
+def test_cell_pin_r_reads_each_masters_own_ext(tmp_path):
+    """Each master's .ext, as magic writes it into the work dir: the pin
+    node's metal as squares; a master with no .ext has no figure."""
+    (tmp_path / "aoi211_4.ext").write_text(
+        "resistclasses 1000000 90\n"
+        'node "ZN" 0 0 0 0 m1 0 0 294942 11504\n'
+        'node "A1" 0 0 0 0 m1 0 0 0 0\n', encoding="utf-8")
+    out = pexlib.cell_pin_r(tmp_path, ["aoi211_4", "gone_1"])
+    assert list(out) == ["aoi211_4"]
+    assert out["aoi211_4"]["ZN"] == pytest.approx(10.1, abs=0.01)
+    assert out["aoi211_4"]["A1"] == 0.0
+    r = pexlib.net_cell_c({"u1": "aoi211_4", "u2": "gone_1"},
+                          {"n": [("u1", "ZN"), ("u2", "A1")]}, out)
+    assert r["n"] == pytest.approx(10.1, abs=0.01)
+
+
 def test_a_zero_openrcx_figure_is_judged_by_the_floor():
     sp = {"z": {"c_ff": 0.0, "r_ohm": 0.0}, "zt": {"c_ff": 0.0, "r_ohm": 0.0}}
     out = pexlib.compare(_nets("z", "zt"), sp, {"z": 5.0, "zt": 0.5},
@@ -520,6 +564,15 @@ def test_extract_reads_each_cell_alone_and_refuses_a_missing_one(tmp_path):
                                     *args[2:], cells=["nor2_4"])
     assert caps["n1"] == 3.0 and pin_c["nor2_4"]["ZN"] == 2.0
     assert list(pin_c) == ["nor2_4"]
+    # an old run's cell .ext is cleared too, so cell_pin_r() never reads
+    # a stale pin R (#625)
+    (tmp_path / "w" / "nor2_4.ext").write_text("old", encoding="utf-8")
+
+    pexlib.extract(*two)
+    assert (tmp_path / "w" / "nor2_4.ext").is_file()
+    with pytest.raises(pexlib.PexError):
+        pexlib.extract(args[0], _fake_magic([]), *args[2:], cells=["nor2_4"])
+    assert not (tmp_path / "w" / "nor2_4.ext").exists()
     # an old run's netlist is cleared, so a cell magic skipped refuses
     with pytest.raises(pexlib.PexError, match="inv_1"):
         pexlib.extract(args[0], _fake_magic(["nor2_4"]), *args[2:],

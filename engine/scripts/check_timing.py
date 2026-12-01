@@ -1251,13 +1251,16 @@ def pex_xcheck(r: dict, final_dir: Path, top: str, config: dict,
         vias, cuts = pexlib.lef_via_r(tech_lef.read_text(encoding="utf-8"))
         via_r = pexlib.def_via_r(def_text, vias, cuts)
         rcx = pexlib.parse_spef(spef.read_text(encoding="utf-8"))
+        # and the R of each of their pins' metal (#625)
+        pin_r = pexlib.cell_pin_r(work_dir / "pex_xcheck", cells)
     except (pexlib.PexError, OSError, ValueError) as exc:
         # ValueError: a number pexlib cannot read (a min:typ:max
         # triplet) or a file that is not UTF-8
         raise CheckError(f"second-extractor cross-check (corner {corner}): "
                          f"{exc}") from exc
     found = pexlib.compare(nets, rcx, caps, res, via_r,
-                           pexlib.net_cell_c(masters, conn, pin_c))
+                           pexlib.net_cell_c(masters, conn, pin_c),
+                           pexlib.net_cell_c(masters, conn, pin_r))
     if not found["nets"]:
         raise CheckError(
             f"second-extractor cross-check (corner {corner}): none of the "
@@ -1274,11 +1277,12 @@ def pex_violations(x: dict, top: str, severity: str) -> list[dict]:
     if not bad and not x["unmatched"]:
         return []
     def fig(n, q, unit):
-        # C as judged, with magic's in-cell pin C and per-pin offset
-        # taken off; no ratio
+        # C and R as judged, with magic's in-cell pin C (and per-pin
+        # offset) and in-cell pin R taken off; no ratio
         # when OpenRCX's figure is 0: show both figures
         ratio, mag = ((n["c_ratio_less_pins"], n["magic_c_less_pins_ff"])
-                      if q == "c" else (n["r_ratio"], n["magic_r_ohm"]))
+                      if q == "c" else (n["r_ratio_less_pins"],
+                                        n["magic_r_less_pins_ohm"]))
         if ratio is not None:
             return f"{q.upper()} x{ratio}"
         return f"{q.upper()} {mag} against {n[f'rcx_{q}_{unit}']} {unit}"
@@ -1289,7 +1293,8 @@ def pex_violations(x: dict, top: str, severity: str) -> list[dict]:
            f"x{1 + pexlib.C_TOL:g} and {pexlib.C_FLOOR_FF:g} fF on C "
            f"(magic less its in-cell pin C and {pexlib.C_PIN_FF:g} fF a "
            "pin) / "
-           f"{pexlib.R_TOL:.0%} and {pexlib.R_FLOOR_OHM:g} ohm on R: "
+           f"{pexlib.R_TOL:.0%} and {pexlib.R_FLOOR_OHM:g} ohm on R (magic "
+           "less its in-cell pin R): "
            f"{_shown(named)}")
     if x["unmatched"]:
         msg += (f"; {len(x['unmatched'])} critical net(s) only one "
