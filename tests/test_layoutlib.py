@@ -1202,52 +1202,38 @@ def test_move_mim_plate_caps_refuses_a_measure_it_cannot_use():
 # MIM_TECH with the metal4 plane's overlap caps (GF180's, cut down): the
 # largest onto a type below the plate is metal3's; metal5 onto metal4 is
 # another plate's and does not count
-MIM_OVERLAP_TECH = MIM_TECH.replace(
-    " defaultareacap allm4 metal4 7.602\n",
-    " defaultareacap allm4 metal4 7.602\n"
-    " defaultoverlap allm4 metal4 allm1 metal1 12.212\n"
-    " defaultoverlap allm4 metal4 allm3 metal3 59.027\n"
-    " defaultoverlap allm5 metal5 allm4 metal4 99.9\n").replace(
-    " defaultareacap allm4 metal4 8.213\n",
-    " defaultareacap allm4 metal4 8.213\n"
-    " defaultoverlap allm4 metal4 allm3 metal3 64.0\n")
-
-
-def test_mim_plate_overlapcaps_takes_the_largest_below_the_plate():
-    assert layoutlib.mim_plate_overlapcaps(
-        MIM_OVERLAP_TECH, "ngspice", "") == {
-        "cap_mim_2f0_m4m5_noshield": 59.027}
-    assert layoutlib.mim_plate_overlapcaps(
-        MIM_OVERLAP_TECH, "ngspice", "hrhc") == {
-        "cap_mim_2f0_m4m5_noshield": 64.0}
-    assert layoutlib.mim_plate_overlapcaps(MIM_TECH, "ngspice", "") == {}
-
-
-def test_move_mim_plate_caps_bounds_a_plate_over_the_substrate_net_by_overlap():
-    # a metal3 strip of vss under d2's plate: magic booked the plate's
-    # overlap onto it as d2's C to the substrate, so the edit took 0.9 fF,
-    # above the 0.7602 fF area C but under the plate's area at metal3's
-    # overlap cap (5.9 fF) - it moves, where without the strip it refuses
+def test_move_mim_plate_caps_bounds_a_plate_by_its_islands_c():
+    # a 0.5 x 10 um metal3 strip of vss under d2's 10 x 10 um plate: magic
+    # booked the plate's overlap onto it (5 um^2 at 59.027) as d2's C to
+    # the substrate, in place of that area's 7.602, so the island painted
+    # back there has 0.7602 - 0.038 + 0.2951 = 1.0174 fF. The edit took
+    # 1.0 fF, above the 0.7602 fF area C: it moves, bounded near the strip's
+    # own C, not at the whole plate's area at metal3's overlap cap (5.9 fF)
     caps = {"cap_mim_2f0_m4m5_noshield": 7.602}
-    over = {"cap_mim_2f0_m4m5_noshield": 59.027}
+    island = {("d2", "out"): 1.0174}
     out, moved = layoutlib.move_mim_plate_caps(
-        MIM_EXT, MIM_PEX, caps, {"d2": 0.9}, overlapcap=over,
-        over_sub={("d2", "out")})
-    assert moved["X0"]["ff"] == pytest.approx(0.9)
-    assert c_to(out, "d2", "vss") == pytest.approx(0.1, abs=1e-5)
-    assert c_to(out, "out", "vss") == pytest.approx(1.1, abs=1e-5)
-    for kw in ({"over_sub": {("q", "out")}}, {"over_sub": {("d2", "q")}},
-               {"over_sub": {("d2", "out")}, "overlapcap": {}}):
+        MIM_EXT, MIM_PEX, caps, {"d2": 1.0}, island=island)
+    assert moved["X0"]["ff"] == pytest.approx(1.0)
+    assert c_to(out, "d2", "vss") == pytest.approx(0.0, abs=1e-5)
+    assert c_to(out, "out", "vss") == pytest.approx(1.2, abs=1e-5)
+    # an edit that took more than the plate and the strip (2 fF, which the
+    # whole-plate overlap bound let through) is a refusal
+    for took in (1.2, 2.0):
         with pytest.raises(layoutlib.LayoutError, match="more than the "
-                           "0.7602 fF their area gives them -"):
+                           "1.017 fF the metal painted back on them "
+                           "measures, over a shape on the substrate net -"):
             layoutlib.move_mim_plate_caps(MIM_EXT, MIM_PEX, caps,
-                                          {"d2": 0.9}, **dict(
-                                              {"overlapcap": over}, **kw))
-    with pytest.raises(layoutlib.LayoutError, match="5.903 fF their area "
-                       "gives them at the largest overlap cap"):
-        layoutlib.move_mim_plate_caps(MIM_EXT, MIM_PEX, caps, {"d2": 7.0},
-                                      overlapcap=over,
-                                      over_sub={("d2", "out")})
+                                          {"d2": took}, island=island)
+    # an island under the area C (the unit's rim it lacks) keeps the area
+    with pytest.raises(layoutlib.LayoutError, match="more than the "
+                       "0.7602 fF their area gives them -"):
+        layoutlib.move_mim_plate_caps(MIM_EXT, MIM_PEX, caps, {"d2": 0.9},
+                                      island={("d2", "out"): 0.75})
+    # a pair with no island measured is a refusal, not the area bound
+    with pytest.raises(layoutlib.LayoutError, match="X0 .d2 over out. has "
+                       "no plate whose metal"):
+        layoutlib.move_mim_plate_caps(MIM_EXT, MIM_PEX, caps, {"d2": 0.5},
+                                      island={("d2", "q"): 1.0})
 
 
 MIM_TWO_PEX = """\
@@ -1260,33 +1246,32 @@ C0 d2 vss 3f
 
 
 def test_move_mim_plate_caps_splits_by_bound_when_one_plate_is_over_vss():
-    # d2 tops two plates: X0's over a vss strip, X1's over nothing. The
-    # 2 fF lost is above both plates' area C (1.52 fF), so it is X0's
-    # overlap: split by each plate's share of the bound (5.9027 : 0.7602),
-    # not by area, so most of it goes to X0's bottom plate, not to b2
+    # d2 tops two plates: X0's over a vss strip (island 1.0174 fF), X1's
+    # over nothing (island at its area C, 0.7602). The 1.7 fF lost is above
+    # both plates' area C (1.52 fF), so the rest is X0's overlap: split by
+    # each plate's share of the bound, not by area, so more of it goes to
+    # X0's bottom plate than to b2
     caps = {"cap_mim_2f0_m4m5_noshield": 7.602}
-    over = {"cap_mim_2f0_m4m5_noshield": 59.027}
+    island = {("d2", "out"): 1.0174, ("d2", "b2"): 0.7602}
     out, moved = layoutlib.move_mim_plate_caps(
-        MIM_EXT, MIM_TWO_PEX, caps, {"d2": 2.0}, overlapcap=over,
-        over_sub={("d2", "out")})
-    share = 5.9027 / (5.9027 + 0.7602)
-    assert moved["X0"]["ff"] == pytest.approx(2.0 * share, rel=1e-4)
-    assert moved["X1"]["ff"] == pytest.approx(2.0 * (1 - share), rel=1e-4)
-    assert c_to(out, "out", "vss") == pytest.approx(2.0 * share, rel=1e-4)
-    assert c_to(out, "b2", "vss") == pytest.approx(2.0 * (1 - share),
+        MIM_EXT, MIM_TWO_PEX, caps, {"d2": 1.7}, island=island)
+    share = 1.0174 / (1.0174 + 0.7602)
+    assert moved["X0"]["ff"] == pytest.approx(1.7 * share, rel=1e-4)
+    assert moved["X1"]["ff"] == pytest.approx(1.7 * (1 - share), rel=1e-4)
+    assert c_to(out, "out", "vss") == pytest.approx(1.7 * share, rel=1e-4)
+    assert c_to(out, "b2", "vss") == pytest.approx(1.7 * (1 - share),
                                                    rel=1e-4)
-    assert c_to(out, "d2", "vss") == pytest.approx(1.0, abs=1e-5)
-    # both plates over vss: the bound is both at the overlap cap and the
-    # split is by area again
+    assert c_to(out, "d2", "vss") == pytest.approx(1.3, abs=1e-5)
+    # both islands at their area C: the split is by area again
     out, moved = layoutlib.move_mim_plate_caps(
-        MIM_EXT, MIM_TWO_PEX, caps, {"d2": 2.0}, overlapcap=over,
-        over_sub={("d2", "out"), ("d2", "b2")})
-    assert moved["X0"]["ff"] == pytest.approx(1.0)
-    assert moved["X1"]["ff"] == pytest.approx(1.0)
+        MIM_EXT, MIM_TWO_PEX, caps, {"d2": 1.5},
+        island={("d2", "out"): 0.7602, ("d2", "b2"): 0.7602})
+    assert moved["X0"]["ff"] == pytest.approx(0.75)
+    assert moved["X1"]["ff"] == pytest.approx(0.75)
     with pytest.raises(layoutlib.LayoutError, match="more than the "
                        "1.52 fF their area gives them -"):
         layoutlib.move_mim_plate_caps(MIM_EXT, MIM_TWO_PEX, caps,
-                                      {"d2": 2.0}, overlapcap=over)
+                                      {"d2": 2.0})
 
 
 MIM_NODES_REF = ('substrate "vss" 0 0 0 0 pw\n'
@@ -1314,14 +1299,33 @@ def test_mim_plate_sub_caps_refuses_a_top_net_the_cut_lost():
         layoutlib.mim_plate_sub_caps(MIM_NODES_REF, cut, [SHADOW_PLATE])
 
 
-def test_mim_plates_over_substrate_names_plates_over_the_substrate_net():
-    def over(below):
-        return layoutlib.mim_plates_over_substrate(
-            {"ref_ext": MIM_NODES_REF, "plates": [SHADOW_PLATE],
-             "below": below})
-    assert over({0: ["a_1_1#", "vss"]}) == {("t", "b")}
-    assert over({0: ["a_1_1#"]}) == set()
-    assert over({}) == set()
+def test_mim_island_caps_reads_the_new_node_on_each_plate():
+    island = 'node "m4_1_1#" 0 1017.4 1 1 m4 0 0\n'
+    got = layoutlib.mim_island_caps(MIM_NODES_REF, MIM_NODES_CUT + island,
+                                    [SHADOW_PLATE])
+    assert got == {("t", "b"): pytest.approx(1.0174)}
+    # the plate lying l x w, and a new node off the plate, which is not its
+    plate = dict(SHADOW_PLATE, x=100, y=0)
+    cut = (MIM_NODES_CUT + 'node "m4_130_10#" 0 500 130 10 m4 0 0\n'
+           'node "a_300_300#" 0 9 300 300 m3 0 0\n')
+    assert layoutlib.mim_island_caps(MIM_NODES_REF, cut, [plate]) == {
+        ("t", "b"): pytest.approx(0.5)}
+    # two plates of one pair add up
+    two = [SHADOW_PLATE, plate]
+    assert layoutlib.mim_island_caps(
+        MIM_NODES_REF, MIM_NODES_CUT + island +
+        'node "m4_130_10#" 0 500 130 10 m4 0 0\n', two) == {
+        ("t", "b"): pytest.approx(1.5174)}
+
+
+def test_mim_island_caps_refuses_a_plate_without_one_island():
+    # a node the reference names is not new, so it is no island
+    for cut in (MIM_NODES_CUT,
+                MIM_NODES_CUT + 'node "m4_1_1#" 0 1 1 1 m4 0 0\n'
+                'node "m4_2_30#" 0 1 2 30 m4 0 0\n'):
+        with pytest.raises(layoutlib.LayoutError, match="new nodes at the "
+                           "MIM at .0, 0."):
+            layoutlib.mim_island_caps(MIM_NODES_REF, cut, [SHADOW_PLATE])
 
 
 def test_move_mim_plate_caps_leaves_a_netlist_without_a_mim_alone():
@@ -1667,14 +1671,18 @@ def test_mim_with_its_bottom_plate_on_the_substrate_moves_its_open_c(
 
 
 @pytest.mark.slow
-def test_mim_over_a_substrate_net_shape_moves_its_overlap_c(tmp_path):
+@pytest.mark.parametrize("cover", [0.75, 0.025])
+def test_mim_over_a_substrate_net_shape_moves_its_overlap_c(tmp_path, cover):
     # C12i: the shield case with W replaced by a metal3 strip of vss tied
     # to a P+ tap, as a PLL's ground rows under its caps are. magic books
     # the plate's overlap onto it (59 aF/um^2 on metal3) as T's C to the
     # substrate, not as a coupling, so painting the plate out takes about
     # 9 fF from T, six times the plate's 1.5 fF of area C. That is the
     # plate's C, not the edit's error: it moves to the bottom plate, where
-    # the area C bound alone refused it
+    # the area C bound alone refused it. C12k: the island magic paints
+    # back at the plate measures that C, so a thin strip (cover 0.025, a
+    # 0.5 um strip under a 20 um plate) bounds it near the strip's own C,
+    # not at the whole plate's area at the overlap cap
     import re
     import gdsfactory as gf
     import devicelib
@@ -1684,7 +1692,7 @@ def test_mim_over_a_substrate_net_shape_moves_its_overlap_c(tmp_path):
     b = max(layoutlib.layer_boxes(mim, (46, 0)),
             key=lambda x: (x[2] - x[0]) * (x[3] - x[1]))
     x0, y0, x1, y1 = t
-    xc = x0 + 0.75 * (x1 - x0)
+    xc = x0 + cover * (x1 - x0)
     top = gf.Component()
     top.add_ref(mim)
     lay = dict(layoutlib._NET_STACK)
@@ -1716,6 +1724,18 @@ def test_mim_over_a_substrate_net_shape_moves_its_overlap_c(tmp_path):
     area = (x1 - x0) * (y1 - y0)
     over_ff = (xc - x0) * (y1 - y0) * 59.027e-3
     open_ff = (x1 - xc) * (y1 - y0) * 7.602e-3
-    assert float(m.group(2)) == pytest.approx(over_ff + open_ff, rel=0.1)
-    assert float(m.group(2)) > 1.1 * area * 7.602e-3
+    moved = float(m.group(2))
+    if cover > 0.5:
+        assert moved == pytest.approx(over_ff + open_ff, rel=0.1)
+        assert moved > 1.1 * area * 7.602e-3
     assert float(m.group(3)) == pytest.approx(area * 7.602e-3, rel=1e-3)
+    ref = (tmp_path / "subrow_mimref.ext").read_text()
+    plates = layoutlib.ext_mim_plates(ref, {"cap_mim_2f0_m4m5_noshield"})
+    island = layoutlib.mim_island_caps(
+        ref, (tmp_path / "subrow_mimcut.ext").read_text(), plates)
+    # the island measures what the plate lost (the thin strip's edge
+    # fringe onto the plate too, which an area x cap sum misses), well
+    # under the whole plate at metal3's overlap cap the bound used to be
+    assert island == {("T", "B"): pytest.approx(moved, rel=0.02)}
+    if cover < 0.5:
+        assert island[("T", "B")] < 0.25 * area * 59.027e-3
