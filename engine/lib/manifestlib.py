@@ -170,6 +170,9 @@ def deliverables(ws: Path, skill: str, repo: Path, record: dict,
         elif rel.startswith("test/"):
             e["gates"] = []
             e["unsigned"] = "test bench: not silicon, no gate reads it here"
+        elif rel.startswith("docs/"):
+            e["gates"] = []
+            e["unsigned"] = "documentation: not silicon, no gate reads it here"
         else:
             e["gates"] = _gate_ties(ws, skill, src, data, imap, fresh) if src else []
             why = "no gate reads it"

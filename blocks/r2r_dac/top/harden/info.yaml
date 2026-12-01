@@ -2,6 +2,31 @@ project:
   title: r2r_dac_digital
   top_module: tt_um_r2r_dac_digital
   tiles: 1x2
+  clock_hz: 50000000
   analog_pins: 1
 pinout:
+  ui[0]: ui_in[0]
+  ui[1]: ui_in[1]
+  ui[2]: ui_in[2]
+  ui[3]: ui_in[3]
+  ui[4]: ui_in[4]
+  ui[5]: ui_in[5]
+  ui[6]: ui_in[6]
+  ui[7]: ui_in[7]
+  uo[0]: uo_out[0]
+  uo[1]: uo_out[1]
+  uo[2]: uo_out[2]
+  uo[3]: uo_out[3]
+  uo[4]: uo_out[4]
+  uo[5]: uo_out[5]
+  uo[6]: uo_out[6]
+  uo[7]: uo_out[7]
+  uio[0]: mode[0], dac_code[0], uio_en[0]
+  uio[1]: mode[1], dac_code[1], uio_en[1]
+  uio[2]: slow, dac_code[2], uio_en[2]
+  uio[3]: dac_code[3], uio_en[3]
+  uio[4]: dac_code[4], uio_en[4]
+  uio[5]: dac_code[5], uio_en[5]
+  uio[6]: dac_code[6], uio_en[6]
+  uio[7]: dac_code[7], uio_en[7]
   ua[0]: vout

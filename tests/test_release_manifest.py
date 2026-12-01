@@ -49,7 +49,14 @@ def make_msde_tile(tmp_path: Path, overlay: bool = False) -> Path:
     (ws / "top" / "macros" / "macro.v").write_text(BLACKBOX)
     (h / f"{TOP}.v").write_text(WRAPPER)
     (h / "config.json").write_text(json.dumps({"DESIGN_NAME": TOP}))
-    (h / "info.yaml").write_text(f"project:\n  top_module: {TOP}\n  tiles: 1x2\n  analog_pins: 2\n")
+    (h / "info.yaml").write_text(
+        f"project:\n  top_module: {TOP}\n  tiles: 1x2\n  analog_pins: 2\n"
+        "  clock_hz: 0\n")
+    # TT reads docs/info.md (written from this) and test/ beside it (#508)
+    (ws / "top" / "spec").mkdir(parents=True, exist_ok=True)
+    (ws / "top" / "spec" / "spec.yaml").write_text(f"top: {TOP}\n")
+    (ws / "tb").mkdir(exist_ok=True)
+    (ws / "tb" / "test_top.py").write_text("# the cosim bench\n")
     run = h / "runs" / "run"
     (run / "resolved.json").write_text(json.dumps({
         "DESIGN_NAME": TOP, "PDK": "gf180mcuD",
@@ -68,7 +75,8 @@ def make_msde_tile(tmp_path: Path, overlay: bool = False) -> Path:
         (tt / "src" / "macro.v").write_text(BLACKBOX)
         (tt / "test" / "tb.v").write_text("module tb; endmodule\n")
         (tt / "info.yaml").write_text(
-            f"project:\n  title: PLL\n  top_module: {TOP}\n  tiles: 1x2\n  analog_pins: 2\n")
+            f"project:\n  title: PLL\n  top_module: {TOP}\n  tiles: 1x2\n"
+            "  analog_pins: 2\n  clock_hz: 0\n")
     regate(ws)
     return ws
 
@@ -382,12 +390,14 @@ def test_info_yaml_that_disagrees_on_tiles_refuses(tmp_path, capsys):
 # ------------------------------------------------------------ the analog tree
 
 def assemble_plan(ws: Path) -> set[str]:
-    """What the PLL's hand-written tt/assemble.py lays out for this block."""
+    """What the PLL's hand-written tt/assemble.py lays out for this block,
+    and the docs/info.md TT reads beside it (#508)."""
     names = {p.name for p in (ws / "tt" / "src").glob("*.v")}
     names |= {p.name for p in (ws / "digital" / "rtl").glob("*.v")}
     return ({f"src/{n}" for n in names}
             | {f"test/{p.name}" for p in (ws / "tt" / "test").iterdir()}
-            | {"info.yaml", f"gds/{TOP}.gds", f"lef/{TOP}.lef"})
+            | {"info.yaml", "docs/info.md", f"gds/{TOP}.gds",
+               f"lef/{TOP}.lef"})
 
 
 def test_stage_analog_lays_out_what_assemble_does(tmp_path, capsys):
@@ -531,6 +541,8 @@ def make_spec_tile(tmp_path: Path, overlay: bool = False) -> Path:
                         "power": {"vdd": "vdd", "vss": "vss"}}]}
     (ws / "top" / "spec").mkdir(exist_ok=True)
     (ws / "top" / "spec" / "spec.yaml").write_text(json.dumps(spec))
+    with (ws / "top" / "harden" / "info.yaml").open("a") as f:
+        f.write("pinout:\n  ui[0]: n[0]\n  ui[1]: n[1]\n  uo[0]: lock\n")
     (ws / "top" / "harden" / f"{TOP}.v").write_text(ttlib.generate_tt_wrapper(spec))
     (ws / "top" / "macros" / "macro.v").write_text(POWERED_BLACKBOX)
     if overlay:

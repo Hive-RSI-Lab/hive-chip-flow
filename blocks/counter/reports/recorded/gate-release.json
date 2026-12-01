@@ -21,13 +21,14 @@
  "violations": [],
  "facts": {
   "attestation": "reports/checks.json",
-  "attestation_sha256": "79aaa8ef9fe63a21ec484fee8b8587b47993db36e80f2322e8b3d6b2a9bdff7d",
+  "attestation_sha256": "1a834bea4ec9813af0dd27071b6b7fde0fef8c654f80cddadbd6f3a418c8fe9e",
   "disposition": "gates-green",
   "waived": [],
   "tt_submission": {
    "repo": "release/tt",
    "staged": [
     ".github/workflows/gds.yaml",
+    "docs/info.md",
     "gds/tt_um_ece298a_counter.gds",
     "gl/tt_um_ece298a_counter.v",
     "info.yaml",
@@ -49,7 +50,7 @@
     "librelane_pdk": "f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7",
     "tt_support_tools": "0922544e6c7f6126047c3fba720b0437fa32a1b8",
     "gds": "harden/runs/run/final/gds/tt_um_ece298a_counter.gds",
-    "gds_sha256": "224f6e3db808305ff0bcffaaa692539e7cc36a6df2390755f01313cf81230362",
+    "gds_sha256": "9dee51b20aa9645a509486c9b08c9fd54ef6b8686f8a7cd13670dc7b3b501774",
     "lef": "harden/runs/run/final/lef/tt_um_ece298a_counter.lef",
     "lef_sha256": "0e02af726f19109d54f7e795d768f49e5e6ce57382d05816cc08dd3bc70f3855",
     "gl": "harden/runs/run/final/pnl/tt_um_ece298a_counter.pnl.v",
@@ -65,7 +66,7 @@
      "top_module": "tt_um_ece298a_counter",
      "pdk": "gf180mcuD",
      "gds_path": "gds/tt_um_ece298a_counter.gds",
-     "gds_sha256": "224f6e3db808305ff0bcffaaa692539e7cc36a6df2390755f01313cf81230362",
+     "gds_sha256": "9dee51b20aa9645a509486c9b08c9fd54ef6b8686f8a7cd13670dc7b3b501774",
      "lef_path": "lef/tt_um_ece298a_counter.lef",
      "lef_sha256": "0e02af726f19109d54f7e795d768f49e5e6ce57382d05816cc08dd3bc70f3855",
      "verilog_path": "gl/tt_um_ece298a_counter.v",
@@ -75,14 +76,17 @@
    ]
   },
   "manifest": "release/manifest.json",
-  "manifest_released": true
+  "manifest_released": true,
+  "private_scan": {
+   "tracked_files": 45
+  }
  },
  "inputs_at_start": {
   "rtl": "dir_text:aa4436b381bcec7f90468678cdd7f947f043ff26c9e6434a4f318d1428e1b97f",
-  "harden": "harden_signoff:ce12b9aaecd39a5b13c10aaf3428f905ca3d19e57359e53a19a4a74cf381cbcb",
+  "harden": "harden_signoff:3958ab3acd423e48b85f9be3ec09899216731c517f476a8c7b9e4752a7a21a8b",
   "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2"
  },
  "strength_at_start": 0,
- "recorded_ts": "2026-11-28T17:24:40",
- "attempts": 25
+ "recorded_ts": "2026-11-30T22:22:12",
+ "attempts": 26
 }
