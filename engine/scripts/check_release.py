@@ -81,6 +81,12 @@ the tt-support-tools commit VENDORED.md pins now, and be at most
 --max-drift-age-d days old. A missing, failing, other-pin or stale one
 refuses as `precheck_drift_unrecorded`; a passing one is written into the
 manifest's versions and the tt_submission record.
+
+Each layout gate (klayout, magic, netgen; an msde tile's sides' too)
+records the versions it ran on (#517). A record with none, or with one
+the release toolchain no longer has, refuses as `signoff_tools_mismatch`
+naming the gate, the tool and both versions; the recorded versions go
+into the manifest's versions and the tt_submission as `signoff_tools`.
 """
 from __future__ import annotations
 
@@ -396,6 +402,46 @@ def precheck_drift_verdict(ws: Path, max_age_d: float
                 "report": DRIFT_REPORT}
 
 
+def signoff_tools_problems(ws: Path, skill: str
+                           ) -> tuple[list[str], dict]:
+    """#517: each layout gate that ran (msde: its sides' too) must have
+    recorded the klayout, magic and netgen it ran on, and they must be the
+    release toolchain's. Returns (problems, {gate: tools it recorded})."""
+    now = manifestlib.gate_tools()
+    places = [("", ws, skill)]
+    if skill == "msde":
+        places += [(f"{side}/", ws / side, sk)
+                   for side, sk in attest_mod.NESTED.items()]
+    problems, held = [], {}
+    for pre, where, sk in places:
+        try:
+            gates = json.loads((where / "state.json").read_text(
+                encoding="utf-8")).get("gates") or {}
+        except (OSError, ValueError):
+            continue    # attest has refused a missing or bad state.json
+        for g in manifestlib.SIGNOFF_TOOL_GATES.get(sk, ()):
+            last = (gates.get(g) or {}).get("last")
+            if not isinstance(last, dict):
+                continue    # never ran: attest refuses that on its own
+            name = pre + g
+            tools = last.get("tools")
+            if not isinstance(tools, dict):
+                problems.append(
+                    f"signoff_tools_mismatch: {name}'s record holds no "
+                    "klayout/magic/netgen versions; re-run "
+                    f"{name} on this toolchain")
+                continue
+            held[name] = {k: tools.get(k)
+                          for k in manifestlib.SIGNOFF_TOOLS}
+            for k in manifestlib.SIGNOFF_TOOLS:
+                if tools.get(k) != now[k]:
+                    problems.append(
+                        f"signoff_tools_mismatch: {name} ran {k} "
+                        f"{tools.get(k)}, the release toolchain has "
+                        f"{now[k]}; re-run {name} on this toolchain")
+    return problems, held
+
+
 def run(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--workspace", required=True, help="block workspace")
@@ -445,11 +491,15 @@ def run(argv=None):
         drift, verdict = precheck_drift_verdict(ws, args.max_drift_age_d)
         if drift:
             att, problems = None, problems + drift
+        tools_off, tools = signoff_tools_problems(ws, skill)
+        if tools_off:
+            att, problems = None, problems + tools_off
         ship, tt_record = ttship.release_check(ws, repo, skill=skill)
         if ship:
             att, problems = None, problems + ship
         if tt_record is not None:
             tt_record["precheck_drift"] = verdict
+            tt_record["signoff_tools"] = tools
         if tt_record:
             entries, untied = manifestlib.deliverables(ws, skill, repo, tt_record,
                                                        waivers)
@@ -498,6 +548,8 @@ def run(argv=None):
                            if p.startswith("qor_record_missing")
                            else "precheck_drift_unrecorded"
                            if p.startswith("precheck_drift_unrecorded")
+                           else "signoff_tools_mismatch"
+                           if p.startswith("signoff_tools_mismatch")
                            else "gate_not_ready", [], p, "attest")
         for p in problems
     ]

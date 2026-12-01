@@ -489,6 +489,9 @@ class State:
                  "job": result.get("job")}
         if moved:
             entry["inputs_changed_during_run"] = moved
+        # #517: the klayout/magic/netgen versions a layout gate ran
+        if isinstance(result.get("tools"), dict):
+            entry["tools"] = dict(result["tools"])
         # M6: keep the scalar facts a check reported (kill_rate, area,
         # line_pct ...) and timing's per-corner slack, so evals/ladder.py can
         # score a finished run from state.json without re-running its gates.

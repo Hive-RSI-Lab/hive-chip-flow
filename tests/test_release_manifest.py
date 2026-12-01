@@ -26,6 +26,7 @@ import state as state_mod  # noqa: E402
 import statelib  # noqa: E402
 import ttship  # noqa: E402
 from test_check_release import make_msde_ws  # noqa: E402
+from test_check_release import passed  # noqa: E402
 from test_ttship import make_ws as make_vde_tile  # noqa: E402
 from test_ttship import plant_drift_verdict  # noqa: E402
 from test_ttship import record_harden_qor  # noqa: E402
@@ -89,7 +90,7 @@ def regate(ws: Path, skill: str = "msde") -> None:
     imap = statelib.load_map()
     st = state_mod.State.load(ws / "state.json")
     for g in imap["gate_inputs"][skill]:
-        st.record_gate(g, {"status": "pass"})
+        st.record_gate(g, passed(skill, g))
         statelib.write_harden_records(ws.resolve(), skill, g, imap)
         if g == manifestlib.HARDEN_GATE.get(skill):
             record_harden_qor(ws, g)
@@ -221,6 +222,61 @@ def test_fresh_drift_verdict_releases_into_the_manifest(tmp_path, capsys):
     assert out["tt_submission"]["precheck_drift"] == got
     doc = json.loads((ws / "reports" / "checks.json").read_text())
     assert doc["tt_submission"]["precheck_drift"] == got
+
+
+# ------------------------------- the layout tools the gates ran (#517)
+
+def vde_tile_with_lvs(tmp_path, monkeypatch, tools) -> Path:
+    """A vde tile on a release toolchain with magic 8.3.500, its lvs
+    record holding `tools` (no key at all when None)."""
+    monkeypatch.setattr(ttship, "librelane_pdk_hash", lambda *_: None)
+    monkeypatch.setattr(manifestlib, "toolchain_versions", lambda: {
+        "image": "img", "klayout": "0.30.12", "magic": "8.3.500",
+        "netgen": "1.5.323"})
+    ws = make_vde_tile(tmp_path)
+    regate(ws, "vde")
+    st = state_mod.State.load(ws / "state.json")
+    st.record_gate("lvs", {"status": "pass", **(
+        {"tools": tools} if tools is not None else {})})
+    st.save()
+    return ws
+
+
+def refused_tools(ws: Path, capsys) -> list[str]:
+    code = check_release.main(["--workspace", str(ws)])
+    out = json.loads(capsys.readouterr().out)
+    assert code == 1, out
+    assert "attestation" not in out
+    return [v["msg"] for v in out["violations"]
+            if v["kind"] == "signoff_tools_mismatch"]
+
+
+def test_lvs_run_on_an_older_magic_refuses(tmp_path, capsys, monkeypatch):
+    ws = vde_tile_with_lvs(tmp_path, monkeypatch, {
+        "klayout": "0.30.12", "magic": "8.3.400", "netgen": "1.5.323"})
+    msgs = refused_tools(ws, capsys)
+    assert len(msgs) == 1, msgs
+    assert all(w in msgs[0] for w in ("lvs", "magic", "8.3.400", "8.3.500"))
+
+
+def test_layout_gate_with_no_tools_recorded_refuses(tmp_path, capsys,
+                                                    monkeypatch):
+    ws = vde_tile_with_lvs(tmp_path, monkeypatch, None)
+    msgs = refused_tools(ws, capsys)
+    assert len(msgs) == 1 and "lvs's record holds no" in msgs[0], msgs
+
+
+def test_matching_tools_release_into_the_manifest(tmp_path, capsys,
+                                                  monkeypatch):
+    same = {"klayout": "0.30.12", "magic": "8.3.500", "netgen": "1.5.323"}
+    ws = vde_tile_with_lvs(tmp_path, monkeypatch, same)
+    out = released(ws, capsys)
+    st = json.loads((ws / "state.json").read_text())
+    records = {g: st["gates"][g]["last"]["tools"] for g in ("drc", "lvs")}
+    assert records["lvs"] == same
+    got = manifest(ws)["versions"]["signoff_tools"]
+    assert got == records
+    assert out["tt_submission"]["signoff_tools"] == got
 
 
 def test_attestation_holds_the_manifest_digest(tmp_path, capsys):
