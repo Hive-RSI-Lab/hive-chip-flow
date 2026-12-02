@@ -18,6 +18,8 @@ whose docstring has the rules. Findings:
   rdc_unsynced_release      a raw reset reaches a domain with no synchroniser
   rdc_comb_reset            a reset net driven by combinational logic
   rdc_nonreset_drives_reset a flop with no reset of its own on an async pin
+  reset_less_to_reset_path  (warning) a flop with no reset feeds the D of one
+                            with a reset in its domain, load not reset-gated
   cdc_clock_unknown         a flop's clock pin has no driver
   cdc_clock_undeclared      a clock root spec.yaml's clock.domains leaves out
   cdc_port_no_domain        several domains, no primary, no declared domain
@@ -135,7 +137,6 @@ NOT_CHECKED = ["that data a handshake or mux-enable qualifies is held "
                "reconvergence after a further flop in the destination domain",
                "reset release order between domains",
                "recovery/removal timing of a synchronised release (STA's)",
-               "a data path from a flop with no reset into a flop with one",
                "a raw reset read synchronously, other than tt_pins's pad "
                "reset (a data input: declare it `async` in ports to check it)"]
 FLOP_CELL_RE = re.compile(r"__s?(?:dff|lat)")
@@ -579,6 +580,7 @@ def run(argv=None):
                         f"domain {where}: unknown until its first clock",
         }[r["kind"]]
         open_items.append(finding(RESET_KINDS[r["kind"]], text, reset=r))
+    reset_less = an.reset_less_paths()
     multibit, reconvergence, buses = an.bus_findings()
     for b in multibit:
         open_items.append(finding(
@@ -600,6 +602,15 @@ def run(argv=None):
         violations.append(checklib.violation(
             "cdc", "error", None, top, f["kind"], [], f["msg"], "cdclib",
             **extra))
+    for r in reset_less:
+        # a warning: the gate's fail_severities is [error] (#529)
+        violations.append(checklib.violation(
+            "cdc", "warning", None, top, "reset_less_to_reset_path", [],
+            f"{r['from']} has no async reset and feeds the D of {r['to']} "
+            f"({r['bits']} bit(s), domain {'/'.join(r['domain'])}), which "
+            f"has one: out of reset {r['to']} loads whatever {r['from']} "
+            "powered up holding - reset it too, or gate the load with an "
+            "enable an async-reset flop drives", "cdclib", path=r))
     for w in unused:
         violations.append(checklib.violation(
             "cdc", "error", CDC_REL, top, "cdc_waiver_unused", [],
@@ -639,7 +650,8 @@ def run(argv=None):
         domains=an.all_roots, clocks=an.clocks(), crossings=crossings,
         clock_gates=gates, reset_trees=reset_trees,
         reset_syncs=an.reset_syncs(), buses=buses,
-        reconvergence=reconvergence, waived=waived, crosscheck=xcheck,
+        reconvergence=reconvergence, reset_less_paths=reset_less,
+        waived=waived, crosscheck=xcheck,
         port_domains=port_rows, assumed_ports=sorted(an.assumed),
         assumptions=assumptions, scope=scope,
         block=block_top,

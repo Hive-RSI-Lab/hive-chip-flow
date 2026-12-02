@@ -1011,6 +1011,69 @@ class Analysis:
                      sorted(comb.items())]
         return rows, findings
 
+    @staticmethod
+    def _has_async_reset(ff: Flop) -> bool:
+        return not ff.latch and any(p not in CONST for p in ff.reset_pins)
+
+    def _reset_gated(self, bits) -> bool:
+        """A select or enable some async-reset flop drives: during reset it
+        holds a known value, so the load it gates waits for it."""
+        nl = self.nl
+        for s in bits:
+            if s is None or s in CONST:
+                continue
+            leaves, _ = nl.cone(s)
+            if any(leaf in nl.flops and self._has_async_reset(nl.flops[leaf])
+                   for leaf in leaves):
+                return True
+        return False
+
+    def reset_less_paths(self) -> list[dict]:
+        """Data paths from a flop with no async set/reset into the D cone of
+        a flop in the same domain that has one (#529): out of reset the
+        destination loads whatever the reset-less flop powered up holding.
+        A load gated by a mux select or flop enable that an async-reset flop
+        drives is not one: the gate holds the load off until that flop is
+        out of reset. Rows are by source and destination name, with the bit
+        count: {from, to, domain, bits, clock_nets}."""
+        nl = self.nl
+        rows: dict[tuple, dict] = {}
+        for ff in nl.flops.values():
+            if not self._has_async_reset(ff) or not ff.data:
+                continue
+            if ff.enable is not None and self._reset_gated([ff.enable]):
+                continue
+            dom = self.domains[ff.q]
+            stack, seen, hit = list(ff.data), set(), set()
+            while stack:
+                b = stack.pop()
+                if b in CONST or b is None or b in seen:
+                    continue
+                seen.add(b)
+                src = nl.flops.get(b)
+                if src is not None:
+                    if not src.latch and not self._has_async_reset(src) \
+                            and self.domains[b] == dom:
+                        hit.add(b)
+                    continue
+                c = nl.combs.get(b)
+                if c is None:
+                    continue
+                if c.kind == "mux" and c.select and \
+                        self._reset_gated(c.select):
+                    continue
+                stack.extend(c.inputs + c.select)
+            for b in hit:
+                key = (base_name(nl.label(b)), base_name(nl.label(ff.q)))
+                row = rows.setdefault(key, {
+                    "from": key[0], "to": key[1], "domain": sorted(dom),
+                    "bits": set(), "clock_nets": set()})
+                row["bits"].add(ff.q)
+                row["clock_nets"].add(nl.label(nl.canon(ff.clk)[0]))
+        return [{**r, "bits": len(r["bits"]),
+                 "clock_nets": sorted(r["clock_nets"])}
+                for _, r in sorted(rows.items())]
+
     # ---- reporting -------------------------------------------------------
 
     def clocks(self) -> list[dict]:
