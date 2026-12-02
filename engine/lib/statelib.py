@@ -322,6 +322,13 @@ def _spec_sans(path: Path, drop: tuple[str, ...]) -> bytes:
     reqs = doc.get("requirements")
     if isinstance(reqs, list):
         doc["requirements"] = [_req_sans_source(r) for r in reqs]
+    # clock.operating_hz is the clock the design runs at, staged as TT's
+    # info.yaml clock_hz (#645); only spec_lint (whole spec) and release's
+    # staging read it, so declaring it leaves the signed-off passes fresh.
+    # period_ns and the rest of clock: still count.
+    clock = doc.get("clock")
+    if isinstance(clock, dict) and "operating_hz" in clock:
+        doc["clock"] = {k: v for k, v in clock.items() if k != "operating_hz"}
     return json.dumps(doc, sort_keys=True, ensure_ascii=True,
                       separators=(",", ":")).encode("utf-8")
 

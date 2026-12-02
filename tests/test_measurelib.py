@@ -221,6 +221,22 @@ def test_wiring_a_source_leaves_hardened_gates_fresh_but_a_limit_does_not(
     assert digest("{x: {min: 1, source: timing.a}}") != bare
 
 
+def test_operating_hz_leaves_hardened_gates_fresh_but_period_does_not(
+        tmp_path):
+    # clock.operating_hz feeds only release's info.yaml clock_hz (#645);
+    # spec_lint hashes the whole spec, so it still re-checks the value.
+    def digest(clock):
+        p = tmp_path / "spec.yaml"
+        p.write_text(f"top: t\nclock: {clock}\n", encoding="utf-8")
+        return (statelib._norm_json_canonical_sans_formal(p),
+                statelib._norm_json_canonical(p))
+    bare = digest("{period_ns: 50, domains: [clk]}")
+    hz = digest("{period_ns: 50, operating_hz: 10000000, domains: [clk]}")
+    assert hz[0] == bare[0]
+    assert hz[1] != bare[1]
+    assert digest("{period_ns: 40, domains: [clk]}")[0] != bare[0]
+
+
 def test_spec_lint_refuses_a_measure_with_no_source():
     found = lint(spec_with("{clk_wns_ns: {min: 0}}"))
     assert [v["kind"] for v in found] == ["requirement_measure_no_source"]
