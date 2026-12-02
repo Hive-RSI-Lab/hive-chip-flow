@@ -22,6 +22,7 @@ sys.path.insert(0, str(ENGINE / "lib"))
 import attest as attest_mod  # noqa: E402
 import check_release  # noqa: E402
 import state as state_mod  # noqa: E402
+import speclib  # noqa: E402
 import statelib  # noqa: E402
 import ttlib  # noqa: E402
 import ttship  # noqa: E402
@@ -422,9 +423,9 @@ def test_no_shipping_step_refused(tmp_path):
     ws = make_ws(tmp_path)
     plant(ws, "name: test\non: [push]\njobs:\n  t:\n    runs-on: x\n"
               "    steps:\n      - run: make test\n")
-    # its bare `make test` also trips test/Makefile's GATES guard (#551)
+    # its bare `make test` is test/Makefile's RTL run, not a netlist job's
     problems, _ = ttship.release_check(ws, pdk_hash=pdk_hash())
-    assert rules(problems) == ["tt_gl_make_unguarded", "tt_not_shipped"]
+    assert rules(problems) == ["tt_not_shipped"]
 
 
 # ---------------------------------------------------------------- release
@@ -962,13 +963,108 @@ def test_step_env_gates_yes_passes(tmp_path):
 
 
 def test_bare_make_without_the_guard_is_not_checked(tmp_path):
+    # the old guarded Makefile edited to let make through: outside a netlist
+    # job nothing is checked
+    ws = make_ws(tmp_path)
+    repo = staged(ws)
+    plant(ws, staged_wf(ws) + TT_TEST_JOB)
+    assert ttship._gl_make_problems(repo) == []
+
+
+# TT's template test.yaml (ttgf-verilog-template main): the RTL test job a
+# repo made from the template keeps, which runs on every push
+TT_TEST_JOB = """  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Run tests
+        run: |
+          cd test
+          make clean
+          make
+          python -m cocotb_tools.check_results results.xml
+"""
+
+OLD_GUARDED_MAKEFILE_HEAD = (
+    "ifneq ($(GATES),yes)\n"
+    "$(error this tile ships a hardened netlist: run with GATES=yes)\n"
+    "endif\n")
+
+
+def test_staged_makefile_has_an_rtl_branch_on_src(tmp_path):
+    repo = staged(make_ws(tmp_path))
+    mk = (repo / "test" / "Makefile").read_text()
+    assert "$(error" not in mk
+    rtl, gl = mk.split("\nelse\n")
+    assert "SIM_BUILD = sim_build/rtl" in rtl
+    assert "VERILOG_SOURCES += $(SRC_DIR)/counter8.v" in rtl
+    assert f"VERILOG_SOURCES += $(SRC_DIR)/{TOP}.v" in rtl
+    # no pad synchroniser on make_ws's tile: the bench drives the block
+    assert "TOPLEVEL = counter8" in rtl and "gate_level_netlist" not in rtl
+    assert "gate_level_netlist.v" in gl and "TOPLEVEL = counter8" in gl
+
+
+def test_rtl_branch_runs_through_the_pad_frame(tmp_path):
+    ws = make_ws(tmp_path)
+    (ws / "spec" / "spec.yaml").write_text(
+        "top: counter8\nrequirements: []\n"
+        "ports: {clk: {dir: input, width: 1}, rst_n: {dir: input, width: 1},"
+        " q: {dir: output, width: 1}}\n"
+        "tt_pins: {clk: clk, rst_n: rst_n, q: 'uo_out[0]'}\n"
+        "clock: {period_ns: 20, domains: [clk]}\n")
+    info = ws / "harden" / "info.yaml"
+    info.write_text(info.read_text().replace("clock_hz: 0", "clock_hz: 50000000"))
+    spec = speclib.load_spec(ws / "spec" / "spec.yaml")
+    assert ttlib.pad_reset_latency(spec)
+    repo = staged(ws)
+    frame = ttlib.SIM_FRAME_PREFIX + "counter8"
+    rtl = (repo / "test" / "Makefile").read_text().split("\nelse\n")[0]
+    assert f"TOPLEVEL = {frame}" in rtl
+    assert f"VERILOG_SOURCES += $(PWD)/{frame}.v" in rtl
+    text = (repo / "test" / f"{frame}.v").read_text()
+    assert f"module {frame}" in text and ttlib.PAD_RESET_LATENCY_NET in text
+    # the wrapper is src/'s own, not a second copy in test/
+    assert not (repo / "test" / f"{TOP}.v").exists()
+
+
+def test_tile_with_macros_keeps_the_gates_guard(tmp_path):
+    put = lambda *a: pytest.fail("nothing staged for a macro tile")
+    assert ttship.rtl_test_sources({"top": "t", "macros": [{"cell": "m"}]},
+                                   ["t.v"], put) is None
+    mk = ttship.gl_test_makefile("t", ["test_t"], "glsim_harness.v")
+    assert ttship._GATES_GUARD.search(mk)
+
+
+def test_tt_template_test_job_beside_the_staged_one_passes(tmp_path):
+    ws = make_ws(tmp_path)
+    staged(ws)
+    plant(ws, staged_wf(ws) + TT_TEST_JOB)
+    problems, _ = ttship.release_check(ws, pdk_hash=pdk_hash())
+    assert "tt_gl_make_unguarded" not in rules(problems)
+
+
+def test_bare_make_in_the_netlist_job_is_refused(tmp_path):
+    # with an RTL branch, a bare make there tests src/ and passes
+    ws = make_ws(tmp_path)
+    staged(ws)
+    plant(ws, _with_gl_run(ws, ["GATES=yes make clean", "make"]))
+    problems, _ = ttship.release_check(ws, pdk_hash=pdk_hash())
+    assert rules(problems) == ["tt_gl_make_unguarded"]
+    assert "RTL branch" in problems[0]
+
+
+def test_old_guarded_makefile_still_holds_every_job(tmp_path):
+    # a tree staged before the RTL branch: TT's test job dies on its make
     ws = make_ws(tmp_path)
     repo = staged(ws)
     mk = repo / "test" / "Makefile"
-    text = mk.read_text().replace("ifneq ($(GATES),yes)", "ifneq (1,1)")
-    mk.write_text(text)
-    plant(ws, _with_gl_run(ws, ["make clean", "GATES=yes make"]))
-    assert ttship._gl_make_problems(repo) == []
+    text = mk.read_text()
+    head, rest = text.split("SRC_DIR = ", 1)
+    gl = rest.split("\nelse\n", 1)[1].replace("\nendif\n", "\n")
+    mk.write_text(head + OLD_GUARDED_MAKEFILE_HEAD + "\n" + gl)
+    plant(ws, staged_wf(ws) + TT_TEST_JOB)
+    problems = ttship._gl_make_problems(repo)
+    assert problems and all("tt_gl_make_unguarded" in p for p in problems)
+    assert any("`make clean`" in p and "stops any make" in p for p in problems)
 
 
 # --- what TT reads beside the GDS: info.yaml, docs/info.md, test/ (#508)
