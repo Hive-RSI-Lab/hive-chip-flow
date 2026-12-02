@@ -98,6 +98,18 @@ def run_staged_makefile(repo: Path, tmp_path: Path, netlist: bytes) -> ET.Elemen
     shutil.copytree(repo / "test", tmp_path / "test")
     (tmp_path / "tt_submission").mkdir()
     (tmp_path / "tt_submission" / "top.v").write_bytes(netlist)
+    doc = yaml.safe_load((repo / ".github/workflows/gds.yaml").read_text())
+    run = next(s["run"] for s in doc["jobs"]["gl_test"]["steps"]
+               if "GATES=yes" in str(s.get("run")))
+    return run_in(tmp_path, run)
+
+
+# the "Run tests" step of the template's .github/workflows/test.yaml, which a
+# repo made from the template keeps and runs on every push (no GATES)
+TT_RTL_TEST_RUN = "cd test\nmake clean\nmake\n"
+
+
+def run_in(tmp_path: Path, run: str) -> ET.ElementTree:
     shim = tmp_path / "bin"
     shim.mkdir()
     cfg = shim / "cocotb-config"
@@ -106,9 +118,6 @@ def run_staged_makefile(repo: Path, tmp_path: Path, netlist: bytes) -> ET.Elemen
     env = {**os.environ, "PATH": f"{shim}:{os.environ['PATH']}",
            "PDK_ROOT": str(check_precheck._pdk_root())}
     env.pop("GATES", None)
-    doc = yaml.safe_load((repo / ".github/workflows/gds.yaml").read_text())
-    run = next(s["run"] for s in doc["jobs"]["gl_test"]["steps"]
-               if "GATES=yes" in str(s.get("run")))
     proc = subprocess.run(["bash", "-e", "-c", run], cwd=tmp_path, env=env,
                           capture_output=True, text=True, timeout=600)
     results = tmp_path / "test" / "results.xml"
@@ -122,6 +131,19 @@ def test_staged_makefile_passes_on_the_shipped_netlist(tree, tmp_path):
     cases = list(results.iter("testcase"))
     assert cases and not [c for c in cases if c.find("failure") is not None
                           or c.find("error") is not None]
+
+
+def test_template_rtl_test_job_passes_on_the_staged_src(tree, tmp_path):
+    """TT's own test job (no GATES) on the staged test/ and src/: the RTL
+    branch of the staged Makefile, so a push to the repo doesn't go red."""
+    repo, _ = tree
+    for d in ("src", "test"):
+        shutil.copytree(repo / d, tmp_path / d)
+    results = run_in(tmp_path, TT_RTL_TEST_RUN)
+    cases = list(results.iter("testcase"))
+    assert cases and not [c for c in cases if c.find("failure") is not None
+                          or c.find("error") is not None]
+    assert (tmp_path / "test" / "sim_build" / "rtl").is_dir()
 
 
 def test_staged_makefile_fails_on_a_broken_netlist(tree, tmp_path):

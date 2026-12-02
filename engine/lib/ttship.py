@@ -409,21 +409,46 @@ jobs:
 {gl_test}"""
 
 
-def gl_test_makefile(top: str, modules: list[str], harness: str) -> str:
+def gl_test_makefile(top: str, modules: list[str], harness: str,
+                     rtl: tuple[list[str], str] | None = None) -> str:
     """test/Makefile: what glsim's functional pass builds, as TT's template
-    spells it (GATES=yes, gate_level_netlist.v copied in by the workflow)."""
+    spells it (GATES=yes, gate_level_netlist.v copied in by the workflow).
+    `rtl` is (sources, toplevel) for the run without GATES, the one TT's
+    template test job makes on every push: the sources are the staged src/
+    files by name and test/ files (a sim frame) by `$(PWD)/` path. Without
+    it, any make without GATES=yes stops with an error, as before."""
+    if rtl is None:
+        head = """ifneq ($(GATES),yes)
+$(error this tile ships a hardened netlist: run with GATES=yes)
+endif
+
+"""
+        tail = f"\nTOPLEVEL = {top}\n"
+    else:
+        sources, rtl_top = rtl
+        lines = "".join(f"VERILOG_SOURCES += {s}\n" for s in sources)
+        head = f"""SRC_DIR = $(PWD)/../src
+COMPILE_ARGS += -I$(SRC_DIR)
+
+ifneq ($(GATES),yes)
+
+# RTL (TT's template test job runs `make` on every push): the staged src/,
+# through the pad as chip-flow's RTL sim runs it
+SIM_BUILD = sim_build/rtl
+{lines}TOPLEVEL = {rtl_top}
+
+else
+
+"""
+        tail = f"TOPLEVEL = {top}\n\nendif\n"
     return f"""# Staged by chip-flow release (engine/lib/ttship.py): the block's tb/ suite on
-# the gate-level netlist, as the glsim gate's functional pass runs it.
+# the gate-level netlist (GATES=yes), as the glsim gate's functional pass runs it.
 SIM ?= icarus
 TOPLEVEL_LANG ?= verilog
 COCOTB_HDL_TIMEUNIT = 1ns
 COCOTB_HDL_TIMEPRECISION = 1ps
 
-ifneq ($(GATES),yes)
-$(error this tile ships a hardened netlist: run with GATES=yes)
-endif
-
-SIM_BUILD = sim_build/gl
+{head}SIM_BUILD = sim_build/gl
 COMPILE_ARGS += -DGL_TEST
 COMPILE_ARGS += -DFUNCTIONAL
 COMPILE_ARGS += -DUSE_POWER_PINS
@@ -432,12 +457,36 @@ VERILOG_SOURCES += $(PDK_ROOT)/gf180mcuD/libs.ref/gf180mcu_fd_sc_mcu7t5v0/verilo
 VERILOG_SOURCES += $(PDK_ROOT)/gf180mcuD/libs.ref/gf180mcu_fd_sc_mcu7t5v0/verilog/gf180mcu_fd_sc_mcu7t5v0.v
 # copied in by the workflow from tt_submission
 VERILOG_SOURCES += $(PWD)/gate_level_netlist.v
-
-TOPLEVEL = {top}
+{tail}
 COCOTB_TEST_MODULES = {",".join(modules)}
 
 include $(shell cocotb-config --makefiles)/Makefile.sim
 """
+
+
+def rtl_test_sources(spec: dict, src_names: list[str], put) -> tuple[list[str], str] | None:
+    """(Makefile sources, toplevel) for test/'s RTL run: the staged src/ HDL
+    and, when the tile has a pad reset synchroniser, ttlib's sim frame staged
+    into test/ (ttlib.write_sim_frame's harness, so the bench sees the pad
+    latency it sees in chip-flow's own RTL sim). None when the tile has hard
+    macros: src/ has no model of them, so the RTL run keeps the GATES guard."""
+    if spec.get("macros"):
+        return None
+    sources = [f"$(SRC_DIR)/{n}" for n in src_names]
+    if not ttlib.pad_reset_latency(spec) or ttlib.wrapper_name(spec) == spec["top"]:
+        return sources, spec["top"]
+    if f"{ttlib.wrapper_name(spec)}.v" not in src_names:
+        put(f"test/{ttlib.wrapper_name(spec)}.v",
+            ttlib.generate_tt_wrapper(spec).encode("utf-8"))
+        sources.append(f"$(PWD)/{ttlib.wrapper_name(spec)}.v")
+    frame = ttlib.SIM_FRAME_PREFIX + spec["top"]
+    try:
+        text = ttlib.generate_glsim_harness(spec, module_name=frame)
+    except ttlib.TTError as exc:
+        raise ShipError(str(exc)) from exc
+    put(f"test/{frame}.v", text.encode("utf-8"))
+    sources.append(f"$(PWD)/{frame}.v")
+    return sources, frame
 
 
 def _project_author(doc) -> str:
@@ -815,7 +864,7 @@ def stage(ws: Path, dest: Path, sign: dict,
             put(f"{kind}/{top}.{kind}", f.read_bytes(), sign[kind])
     if (ws / sign["gl"]).is_file():
         put(f"gl/{top}.v", (ws / sign["gl"]).read_bytes(), sign["gl"])
-    _stage_gl_test(ws, put)
+    _stage_gl_test(ws, put, info_source_files(dest))
     wf = dest / ".github" / "workflows"
     current = _marked(default_workflow(
         tools_ref=sign.get("tt_support_tools"),
@@ -897,9 +946,11 @@ def standalone_padreset() -> str:
     return text
 
 
-def _stage_gl_test(ws: Path, put) -> None:
-    """test/: tb/, the glsim harness and a Makefile. Nothing when the block
-    has no test modules or pin map; ship_problems then refuses."""
+def _stage_gl_test(ws: Path, put, src_names: list[str]) -> None:
+    """test/: tb/, the glsim harness and a Makefile that runs them on the
+    netlist with GATES=yes and on src/ (`src_names`, the staged HDL) without
+    it. Nothing when the block has no test modules or pin map; ship_problems
+    then refuses."""
     tb = ws / "tb"
     spec_path = ws / "spec" / "spec.yaml"
     if not tb.is_dir() or not spec_path.is_file():
@@ -921,8 +972,9 @@ def _stage_gl_test(ws: Path, put) -> None:
             "engine/lib/padreset.py")
     name = "glsim_harness.v"
     put(f"test/{name}", harness.encode("utf-8"))
+    rtl = rtl_test_sources(spec, src_names, put)
     put("test/Makefile",
-        gl_test_makefile(spec["top"], modules, name).encode("utf-8"))
+        gl_test_makefile(spec["top"], modules, name, rtl).encode("utf-8"))
     put("test/requirements.txt", TEST_REQUIREMENTS.encode("utf-8"))
 
 
@@ -1048,6 +1100,15 @@ def stage_analog(ws: Path, dest: Path, sign: dict,
 
 
 # --------------------------------------------------------------- checking
+
+def _jobs(repo: Path):
+    """(workflow file, [its steps]) for every job in repo's workflows."""
+    for wf in sorted((repo / ".github" / "workflows").glob("*.y*ml")):
+        doc = yaml.safe_load(wf.read_text(encoding="utf-8")) or {}
+        for job in (doc.get("jobs") or {}).values():
+            yield wf.relative_to(repo).as_posix(), [
+                s for s in (job or {}).get("steps") or [] if isinstance(s, dict)]
+
 
 def _steps(repo: Path):
     """(workflow file, step) for every step in repo's workflows."""
@@ -1326,8 +1387,8 @@ def _test_import_problems(repo: Path) -> list[str]:
     return problems
 
 
-_GATES_GUARD = re.compile(r"^\s*ifneq\s*\(\s*\$\(GATES\)\s*,\s*yes\s*\)",
-                          re.M)
+# the old GL-only test/Makefile: any make without GATES=yes stops here
+_GATES_GUARD = re.compile(r"^\s*\$\(error\b[^\n]*GATES=yes", re.M)
 _SHELL_SEP = re.compile(r"&&|\|\||[;|&\n]")
 _ASSIGN = re.compile(r"^[A-Za-z_]\w*=")
 
@@ -1357,24 +1418,35 @@ def _bare_makes(run: str, env_gates: bool) -> list[str]:
 
 
 def _gl_make_problems(repo: Path) -> list[str]:
-    """A test/Makefile with the GATES guard dies on any make run without
-    GATES=yes, a `make clean` included (#551): every run step of every
-    staged workflow must prefix each make, or set GATES=yes for the step."""
+    """Every make in a job that runs the netlist test (any step of it with
+    GATES=yes) carries GATES=yes too, or the step sets it: a bare make there
+    runs test/Makefile's RTL branch on src/ and passes without testing the
+    netlist. A test/Makefile staged with the old GATES guard (no RTL branch)
+    dies on any make without it, a `make clean` included (#551), so with
+    that one every run step of every staged workflow is held to it."""
     mk = repo / "test" / "Makefile"
     if not mk.is_file():
         return []
-    if not _GATES_GUARD.search(mk.read_text(encoding="utf-8")):
-        return []
+    guarded = bool(_GATES_GUARD.search(mk.read_text(encoding="utf-8")))
     problems = []
-    for wf, step in _steps(repo):
-        env = step.get("env") or {}
-        env_gates = str(env.get("GATES", "")).strip() == "yes"
-        where = f"{wf} ({step.get('name') or step.get('uses') or 'run'})"
-        for cmd in _bare_makes(str(step.get("run", "")), env_gates):
-            problems.append(
-                f"tt_gl_make_unguarded: {where} runs `{cmd}` without "
-                "GATES=yes, and test/Makefile stops any make without it - "
-                "prefix it `GATES=yes`")
+    for wf, steps in _jobs(repo):
+        def gates(step):
+            env = step.get("env") or {}
+            return str(env.get("GATES", "")).strip() == "yes"
+        if not guarded and not any(gates(s) or "GATES=yes" in str(s.get("run", ""))
+                                   for s in steps):
+            continue
+        for step in steps:
+            where = f"{wf} ({step.get('name') or step.get('uses') or 'run'})"
+            for cmd in _bare_makes(str(step.get("run", "")), gates(step)):
+                problems.append(
+                    f"tt_gl_make_unguarded: {where} runs `{cmd}` without "
+                    "GATES=yes, " + (
+                        "and test/Makefile stops any make without it"
+                        if guarded else
+                        "so in the job that tests the netlist it runs "
+                        "test/Makefile's RTL branch on src/ instead") +
+                    " - prefix it `GATES=yes`")
     return problems
 
 
