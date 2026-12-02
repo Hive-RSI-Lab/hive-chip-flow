@@ -56,7 +56,10 @@
 #   json_canonical_sans_formal
 #                    json_canonical of spec.yaml minus its top-level
 #                    `formal:` and `fpga:` keys (kind spec_yaml_sans_formal):
-#                    what a vde gate that reads neither depends on.
+#                    what a vde gate that reads neither depends on. It also
+#                    drops a requirement's source/note and clock.operating_hz
+#                    (info.yaml's clock_hz, #645), which only spec_lint and
+#                    release read.
 #   json_canonical_fpga
 #                    json_canonical_sans_formal with `fpga:` kept (kind
 #                    spec_yaml_fpga): what check_fpga.py depends on.
