@@ -119,10 +119,14 @@ cpu_cap() {
   [ -n "$had_m" ] || set +m
   # `trap -p` prints `trap -- 'CMD' EXIT` with CMD quoted for reuse, so the
   # middle is safe to hand to eval: dying mid-run still runs the caller's.
+  # TERM first, with the verdict path's 2 s of grace before KILL: a shell
+  # in the group that runs a cpu_cap of its own (a test of this very file)
+  # ends its own group from its EXIT trap, which a bare KILL never lets it
+  # run, leaving that group running for good.
   old_cmd="${old_trap#trap -- }"
   old_cmd="${old_cmd% EXIT}"
   # shellcheck disable=SC2064  # $pid and $old_cmd are meant to expand now
-  trap "kill -KILL -- -$pid 2>/dev/null || true${old_trap:+; eval $old_cmd}" EXIT
+  trap "kill -TERM -- -$pid 2>/dev/null && _cpu_cap_nap 2 -$pid; kill -KILL -- -$pid 2>/dev/null || true${old_trap:+; eval $old_cmd}" EXIT
 
   start=$SECONDS
   moved=$SECONDS

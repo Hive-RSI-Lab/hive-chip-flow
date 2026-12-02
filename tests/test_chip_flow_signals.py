@@ -39,6 +39,30 @@ def _scratch_of(pgid: int) -> str | None:
     return None
 
 
+def _default_int() -> None:
+    """Ctrl-C in a terminal reaches a shell whose INT is not ignored. A
+    shell that starts this suite with `&` and no job control (a background
+    runner) hands it INT ignored, and a POSIX sh cannot trap a signal it
+    was started ignoring, so the INT case would hang (#650)."""
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+
+
+def _session_left(sid: int) -> list[str]:
+    """What is still running in session `sid`, one line per process."""
+    left = []
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            if os.getsid(int(pid)) != sid:
+                continue
+            cmd = Path(f"/proc/{pid}/cmdline").read_bytes()
+        except (OSError, ProcessLookupError):
+            continue
+        left.append(f"{pid} {cmd.replace(b'\0', b' ').decode(errors='replace')}")
+    return left
+
+
 @pytest.mark.skipif(not _shm_has_room(),
                     reason="test_scratch only uses /dev/shm with 512 MB free")
 @pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT, signal.SIGHUP])
@@ -48,6 +72,7 @@ def test_signal_removes_scratch_dir(sig):
     env = dict(os.environ, TMPDIR="/tmp")
     proc = subprocess.Popen([str(REPO / "bin" / "chip-flow"), "test", "engine"],
                             cwd=REPO, env=env, start_new_session=True,
+                            preexec_fn=_default_int,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     scratch = None
     try:
@@ -68,3 +93,42 @@ def test_signal_removes_scratch_dir(sig):
             proc.wait()
     assert rc != 0
     assert not os.path.exists(scratch), f"{scratch} left behind after {sig.name}"
+
+
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT, signal.SIGHUP])
+def test_signal_ends_nested_cpu_cap_groups(sig):
+    # A test inside the suite runs its own cpu_cap, which puts its command
+    # in a process group of its own. When a signal ends the outer cpu_cap,
+    # its EXIT trap must give that inner shell a chance to end its group
+    # too: a bare KILL left the inner group running for good, a busy loop
+    # among them.
+    lib = REPO / "tests" / "lib" / "cpu-cap.sh"
+    inner = f". '{lib}'; cpu_cap 100 600 sleep 1000"
+    outer = f". '{lib}'; cpu_cap 100 600 bash -c \"{inner}\""
+    proc = subprocess.Popen(["bash", "-c", outer], start_new_session=True,
+                            preexec_fn=_default_int,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        deadline = time.monotonic() + 30
+        while not any(p.split(" ", 1)[1].startswith("sleep 1000")
+                      for p in _session_left(proc.pid)):
+            assert time.monotonic() < deadline, "the inner sleep never started"
+            time.sleep(0.1)
+        # only the outer shell's own group: the inner groups hear nothing
+        # but what the outer shell's trap sends them
+        os.killpg(proc.pid, sig)
+        proc.wait(timeout=30)
+        deadline = time.monotonic() + 10
+        while _session_left(proc.pid) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        assert not _session_left(proc.pid), \
+            f"left running after {sig.name}: {_session_left(proc.pid)}"
+    finally:
+        for line in _session_left(proc.pid):
+            try:
+                os.kill(int(line.split()[0]), signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
