@@ -237,6 +237,23 @@ def test_operating_hz_leaves_hardened_gates_fresh_but_period_does_not(
     assert digest("{period_ns: 40, domains: [clk]}")[0] != bare[0]
 
 
+def test_datasheet_words_leave_hardened_gates_fresh(tmp_path):
+    # description and pin_names feed only release's info.yaml; spec_lint
+    # hashes the whole spec, so it still re-checks them.
+    def digest(extra):
+        p = tmp_path / "spec.yaml"
+        p.write_text("top: t\nclock: {period_ns: 50, domains: [clk]}\n"
+                     + extra, encoding="utf-8")
+        return (statelib._norm_json_canonical_sans_formal(p),
+                statelib._norm_json_canonical_fpga(p),
+                statelib._norm_json_canonical(p))
+    bare = digest("")
+    named = digest("description: A die.\npin_names: {\"ui[0]\": ROLL_SW}\n")
+    assert named[:2] == bare[:2]
+    assert named[2] != bare[2]
+    assert digest("tt_pins: {clk: clk}\n")[0] != bare[0]
+
+
 def test_spec_lint_refuses_a_measure_with_no_source():
     found = lint(spec_with("{clk_wns_ns: {min: 0}}"))
     assert [v["kind"] for v in found] == ["requirement_measure_no_source"]
