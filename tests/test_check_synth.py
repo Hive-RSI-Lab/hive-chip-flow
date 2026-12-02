@@ -598,3 +598,138 @@ def test_fake_librelane_run_that_stopped_reports_the_failed_step(
     out = _librelane(ws, spec)
     assert out["status"] != "pass"
     assert [v["kind"] for v in out["violations"]] == ["flow_step_failed"]
+
+
+# ---- #531: a cell the spec's text names that the netlist never has -----
+
+LIB7 = "gf180mcu_fd_sc_mcu7t5v0"
+KNOWN_531 = {f"{LIB7}__{c}" for c in (
+    "dffq_1", "dffrnq_2", "dffrnq_1", "hold", "antenna", "clkbuf_4",
+    "filltie", "fillcap_4", "tieh", "dlya_1", "inv_1")}
+
+
+def _ws_531(tmp_path: Path, md: str | None = None,
+            yaml_extra: str = "") -> Path:
+    ws = tmp_path / "ws"
+    (ws / "spec").mkdir(parents=True)
+    (ws / "spec" / "spec.yaml").write_text(
+        f"top: top\n{yaml_extra or 'requirements: []'}\n", encoding="utf-8")
+    if md is not None:
+        (ws / "spec" / "spec.md").write_text(md, encoding="utf-8")
+    return ws
+
+
+def _doc_v(ws: Path, cells: dict[str, int]) -> list[dict]:
+    spec = _yaml.safe_load((ws / "spec" / "spec.yaml").read_text())
+    return check_synth.doc_cell_violations(ws, spec, KNOWN_531, cells)
+
+
+def test_doc_cell_names_skip_layout_cells_and_driveless_short_names():
+    names = check_synth.doc_cell_names(KNOWN_531)
+    assert {"dffq_1", "dffrnq_2", "inv_1", f"{LIB7}__dffq_1",
+            f"{LIB7}__hold"} <= names
+    # a bare English word is only a cell in its full form
+    assert "hold" not in names
+    # cells only layout adds are never looked for, in either form
+    for c in ("antenna", "clkbuf_4", "filltie", "fillcap_4", "tieh",
+              "dlya_1"):
+        assert c not in names and f"{LIB7}__{c}" not in names
+
+
+def test_spec_md_naming_a_gone_cell_warns_once_with_file_and_line(tmp_path):
+    ws = _ws_531(tmp_path, "# Shift stage\n\n"
+                 "Each stage is a dffq_1, as the dffq_1 chain shows.\n")
+    got = _doc_v(ws, {f"{LIB7}__dffrnq_2": 8})
+    assert len(got) == 1, got
+    v = got[0]
+    assert (v["kind"], v["severity"], v["file"], v["line"]) == (
+        "doc_cell_not_in_netlist", "warning", "spec/spec.md", 3)
+    assert "dffq_1" in v["msg"] and v["cell"] == "dffq_1"
+
+
+def test_spec_md_naming_the_cell_the_netlist_has_is_clean(tmp_path):
+    ws = _ws_531(tmp_path, "Each stage is a dffrnq_2 "
+                 f"({LIB7}__dffrnq_2).\n")
+    assert _doc_v(ws, {f"{LIB7}__dffrnq_2": 8}) == []
+
+
+def test_full_cell_name_is_caught_and_words_are_not(tmp_path):
+    ws = _ws_531(tmp_path,
+                 f"Uses {LIB7}__dffq_1 for the stage.\n"
+                 "Hold the antenna at reset; clkbuf_4 and filltie are "
+                 "layout's.\n"
+                 "dffq_10 and my_dffq_1 and $dffq_1 are not cell names.\n")
+    got = _doc_v(ws, {f"{LIB7}__dffrnq_2": 8})
+    assert [(v["line"], v["cell"]) for v in got] == [
+        (1, f"{LIB7}__dffq_1")]
+
+
+def test_requirement_text_in_spec_yaml_names_its_line_and_id(tmp_path):
+    ws = _ws_531(tmp_path, None, (
+        "requirements:\n"
+        "  - id: R1\n"
+        "    text: the counter wraps\n"
+        "    check: sim\n"
+        "  - id: R2\n"
+        "    text: >-\n"
+        "      each stage holds its bit\n"
+        "      in a dffq_1\n"
+        "    check: sim\n"))
+    got = _doc_v(ws, {f"{LIB7}__dffrnq_2": 8})
+    assert len(got) == 1, got
+    v = got[0]
+    assert (v["file"], v["line"], v["cell"], v["refs"]) == (
+        "spec/spec.yaml", 9, "dffq_1", ["R2", "dffq_1"])
+    assert "R2" in v["msg"]
+
+
+def test_a_listed_macro_cell_counts_as_present(tmp_path):
+    ws = _ws_531(tmp_path, "The inverter is an inv_1 macro.\n",
+                 f"requirements: []\nmacros:\n  - cell: {LIB7}__inv_1\n")
+    assert _doc_v(ws, {f"{LIB7}__dffrnq_2": 8}) == []
+    # without the macro entry it is stale
+    ws2 = _ws_531(tmp_path / "b", "The inverter is an inv_1 macro.\n")
+    assert [v["cell"] for v in _doc_v(ws2, {f"{LIB7}__dffrnq_2": 8})] \
+        == ["inv_1"]
+
+
+@pytest.mark.parametrize("named,warns", [("dffq_1", 1), ("dffrnq_1", 0)])
+def test_fake_librelane_doc_cell_warning_leaves_the_gate_passing(
+        tmp_path, monkeypatch, named, warns):
+    ws, spec = _fake_librelane(tmp_path, monkeypatch)
+    lib = check_synth.liberty_path(tmp_path / "pdk",
+                                   check_synth.tt_std_cell())
+    lib.write_text(lib.read_text() + f"cell ({LIB7}__dffq_1) {{}}\n")
+    (ws / "spec" / "spec.md").write_text(
+        f"The count register is eight {named}.\n", encoding="utf-8")
+    out = _librelane(ws, spec)
+    assert [(v["kind"], v["severity"], v["line"]) for v in out["violations"]] \
+        == [("doc_cell_not_in_netlist", "warning", 1)] * warns, out
+    assert gate.evaluate("synth", _synth_gate_row(), out)["status"] == "pass"
+
+
+DFFRNQ2_V = """\
+module top (input wire clk, input wire rst_n, input wire d,
+            output wire q);
+  gf180mcu_fd_sc_mcu9t5v0__dffrnq_2 r0 (.D(d), .CLK(clk), .RN(rst_n),
+                                       .Q(q));
+endmodule
+"""
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("named,warns", [("dffq_1", 1), ("dffrnq_2", 0)])
+def test_spec_md_cell_against_real_synth(tmp_path, capsys, named, warns):
+    ws = make_ws(tmp_path, DFFRNQ2_V)
+    (ws / "spec" / "spec.md").write_text(
+        f"# Stage\n\nThe stage is one {named}.\n", encoding="utf-8")
+    code = check_synth.main(["--workspace", str(ws)])
+    out = json.loads(capsys.readouterr().out)
+    doc = [v for v in out["violations"]
+           if v["kind"] == "doc_cell_not_in_netlist"]
+    assert len(doc) == warns, out
+    assert len(out["violations"]) == warns, out
+    assert code == (1 if warns else 0), out
+    if warns:
+        assert (doc[0]["file"], doc[0]["line"]) == ("spec/spec.md", 3)
+    assert gate.evaluate("synth", _synth_gate_row(), out)["status"] == "pass"

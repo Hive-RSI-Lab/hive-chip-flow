@@ -66,6 +66,14 @@ combinational loops, no `must_keep` name lost; area recorded.
                        a net of the flattened top carries (`<name>`, a
                        hierarchical `....<name>` or anything under
                        `<name>.`) - optimised or flattened away.
+  doc cell stale       (#531, a warning) spec/spec.md or a spec.yaml
+                       requirement text names a liberty cell (full name, or
+                       the short `dffq_1` after `__`) that the synthesized
+                       netlist never instantiates and no spec.yaml macro
+                       is: the text describes a design that is gone.
+                       `doc_cell_not_in_netlist`, naming the file and line;
+                       cells only layout adds (fill, tie, clock tree,
+                       hold-fix delays) are never looked for.
 `check -assert` was tried and rejected here: on this exact liberty/ABC
 recipe it reports "Wire counter8.count[N] is used but has no driver" on
 every clean, correctly-synthesized design (verified against the final
@@ -130,6 +138,11 @@ CELLS_HEADER_RE = re.compile(r"^\s*\d+\s+\S+\s+cells\s*$")
 CELL_ROW_RE = re.compile(r"^\s*(\d+)\s+[0-9.eE+-]+\s+(\S+)\s*$")
 AREA_RE = re.compile(r"Chip area for module '\\?(\S+?)':\s*([0-9.]+)")
 LATCH_RE = re.compile(r"__lat[a-z]*_\d+$")
+# #531: short cell names a spec's text may cite carry a drive strength, and
+# the cells only layout adds are never in a synth netlist (doc_cell_names)
+DRIVE_RE = re.compile(r"_\d+$")
+PLACED_CELL_RE = re.compile(
+    r"^(antenna|endcap|fill\w*|tie[hl]|clkbuf_\d+|clkinv_\d+|dly[a-d]_\d+)$")
 # pre-PnR STA's per-corner worst slack, as LibreLane names it
 SETUP_WS_RE = re.compile(r"^timing__setup__ws__corner:(.+)$")
 HOLD_WS = "timing__hold__ws__corner:{}"
@@ -368,6 +381,87 @@ def must_keep_violations(nl: dict, top: str, keep: list[str]) -> list[dict]:
         for name in must_keep_missing(nl, top, keep)]
 
 
+def doc_cell_names(known: set[str]) -> set[str]:
+    """The cell names a spec's text could cite: each liberty cell's full
+    name and, when it ends in a drive strength (`dffq_1`), the part after
+    `__`. A bare short name with no drive (`hold`, `antenna`) is an English
+    word as often as a cell, so only its full name counts. Cells the layout
+    steps add after synthesis (fill, endcap, antenna, tie, clock-tree
+    buffers and inverters, hold-fix delays) are left out: the synth netlist
+    never has them, so a spec naming one is not stale."""
+    names = set()
+    for full in known:
+        lib, sep, short = full.partition("__")
+        if not sep or not lib or PLACED_CELL_RE.match(short):
+            continue
+        names.add(full)
+        if DRIVE_RE.search(short):
+            names.add(short)
+    return names
+
+
+def doc_cell_violations(ws: Path, spec: dict, known: set[str],
+                        cells: dict[str, int]) -> list[dict]:
+    """#531: a cell named in spec/spec.md or a spec.yaml requirement text
+    that the synthesized netlist never instantiates - the text describes a
+    design that is no longer there (a stage written up as dffq_1 that is now
+    dffrnq_2). A warning naming the file and line; the gate still fails on
+    errors only. A listed spec.yaml macro counts as instantiated."""
+    names = doc_cell_names(known)
+    if not names:
+        return []
+    have = {c for c in cells if not c.startswith("$")}
+    have |= {str(m.get("cell")) for m in spec.get("macros") or []
+             if isinstance(m, dict) and m.get("cell")}
+    have |= {c.partition("__")[2] for c in have if "__" in c}
+    word = re.compile(r"(?<![\w$])(" + "|".join(
+        re.escape(n) for n in sorted(names, key=len, reverse=True))
+        + r")(?![\w$])")
+    out, seen = [], set()
+
+    def flag(file: str, line: int | None, name: str, where: str,
+             refs: list[str]) -> None:
+        if name in have or (file, line, name) in seen:
+            return
+        seen.add((file, line, name))
+        out.append(checklib.violation(
+            "synth", "warning", file, spec.get("top"),
+            "doc_cell_not_in_netlist", [name, *refs],
+            f"{where} names cell {name}, which the synthesized netlist "
+            "never instantiates - update the text to the cells the design "
+            "uses now, or instantiate the one it describes", "spec",
+            line=line, cell=name))
+
+    md = ws / "spec" / "spec.md"
+    if md.is_file():
+        for n, text in enumerate(md.read_text(
+                encoding="utf-8", errors="replace").splitlines(), 1):
+            for m in word.finditer(text):
+                flag("spec/spec.md", n, m.group(1), f"spec/spec.md:{n}", [])
+
+    yaml_path = ws / "spec" / "spec.yaml"
+    raw = (yaml_path.read_text(encoding="utf-8", errors="replace")
+           .splitlines() if yaml_path.is_file() else [])
+    for req in spec.get("requirements") or []:
+        if not isinstance(req, dict) or not isinstance(req.get("text"), str):
+            continue
+        rid = str(req.get("id") or "")
+        start = next((i for i, t in enumerate(raw)
+                      if rid and re.search(r"\bid:\s*['\"]?"
+                                           + re.escape(rid)
+                                           + r"['\"]?\s*$", t)), 0)
+        for m in word.finditer(req["text"]):
+            name = m.group(1)
+            hit = re.compile(r"(?<![\w$])" + re.escape(name) + r"(?![\w$])")
+            line = next((i + 1 for i in range(start, len(raw))
+                         if hit.search(raw[i])), None)
+            flag("spec/spec.yaml", line, name,
+                 f"requirement {rid or '?'}'s text"
+                 + (f" (spec/spec.yaml:{line})" if line else ""),
+                 [rid] if rid else [])
+    return out
+
+
 def spec_must_keep(spec: dict) -> list[str]:
     keep = spec.get("must_keep") or []
     if not isinstance(keep, list) or not all(
@@ -512,6 +606,8 @@ def run_librelane(ws: Path, spec: dict, top: str, keep: list[str],
             cells = {}
     known = liberty_cells(liberty)
     violations += cell_violations(cells, liberty.name, known)
+    if cells:
+        violations += doc_cell_violations(ws, spec, known, cells)
 
     nl_v = step / f"{wrapper}.nl.v" if step else None
     nl_json = step / f"{wrapper}.nl.v.json" if step else None
@@ -650,6 +746,7 @@ def run(argv=None):
         raise CheckError(f"yosys wrote no readable {netlist_json.name}, so "
                          f"must_keep could not be checked: {exc}") from exc
     violations += must_keep_violations(nl, top, keep)
+    violations += doc_cell_violations(ws, spec, known, cells)
 
     m = AREA_RE.search(output)
     area = float(m.group(2)) if m else None
