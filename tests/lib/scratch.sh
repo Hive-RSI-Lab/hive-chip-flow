@@ -17,6 +17,41 @@
 #                         cleanup, and is empty when nothing was made.
 # On a shared disk under io pressure one fsync took 2.3-8 s: the engine
 # suite once ran 1033 s of wall on ~25 s of CPU, and 5.5 min with both.
+#
+# The callers' EXIT trap removes the dir, but nothing can trap SIGKILL (a
+# systemd timeout, an OOM kill), and tmpfs is RAM: one shared machine held
+# 69 such dirs, 6.9 GB, after 11 hours (#651). So each new dir records its
+# owner (the shell's pid and its start time, /proc/PID/stat field 22) in
+# .chip-flow-owner, and before making one test_scratch removes this user's
+# dirs whose owner is gone or whose pid now names another process; a dir
+# with no owner file (made before this, or caught between mkdir and the
+# write) goes once it is 3 hours old.
+_scratch_starttime() {
+	# field 22 of /proc/PID/stat; comm (field 2) may hold spaces and ")"
+	sed -n 's/.*) //p' "/proc/$1/stat" 2>/dev/null | awk '{ print $20 }'
+}
+
+scratch_sweep() {
+	[ -r /proc/self/stat ] || return 0
+	_uid=$(id -u)
+	for _d in /dev/shm/chip-flow-test.*; do
+		[ -d "$_d" ] && [ ! -L "$_d" ] || continue
+		[ -n "$(find "$_d" -maxdepth 0 -user "$_uid" 2>/dev/null)" ] || continue
+		_pid=''
+		_start=''
+		[ -f "$_d/.chip-flow-owner" ] &&
+			read -r _pid _start <"$_d/.chip-flow-owner" 2>/dev/null
+		case "$_pid:$_start" in
+		[0-9]*:[0-9]*)
+			case "$_pid$_start" in *[!0-9]*) continue ;; esac
+			[ "$(_scratch_starttime "$_pid")" = "$_start" ] && continue ;;
+		*)
+			[ -n "$(find "$_d" -maxdepth 0 -mmin +180 2>/dev/null)" ] || continue ;;
+		esac
+		rm -rf "$_d"
+	done
+}
+
 test_scratch() {
 	export CHIP_FLOW_NO_FSYNC=1
 	case " ${LD_PRELOAD:-} " in *libeatmydata*) ;; *)
@@ -31,9 +66,17 @@ test_scratch() {
 	esac
 	TEST_SCRATCH=
 	case "${TMPDIR:-/tmp}" in /dev/shm/*) return 0 ;; esac
-	_free=$(df -Pk /dev/shm 2>/dev/null | awk 'NR == 2 { print $4 }')
+	_free=
+	if [ -w /dev/shm ]; then
+		scratch_sweep
+		_free=$(df -Pk /dev/shm 2>/dev/null | awk 'NR == 2 { print $4 }')
+	fi
 	if [ -w /dev/shm ] && [ "${_free:-0}" -ge 524288 ] 2>/dev/null; then
 		TEST_SCRATCH=$(mktemp -d /dev/shm/chip-flow-test.XXXXXX) || TEST_SCRATCH=
+		_start=$(_scratch_starttime $$)
+		if [ -n "$TEST_SCRATCH" ] && [ -n "$_start" ]; then
+			echo "$$ $_start" >"$TEST_SCRATCH/.chip-flow-owner"
+		fi
 	fi
 	if [ -n "$TEST_SCRATCH" ]; then
 		export TMPDIR="$TEST_SCRATCH"
