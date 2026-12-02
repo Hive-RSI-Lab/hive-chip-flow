@@ -238,6 +238,7 @@ FIXER_HINTS: dict[str, str] = {
     "rdc_unsynced_release": "rtl",
     "rdc_comb_reset": "rtl",
     "rdc_nonreset_drives_reset": "rtl",
+    "reset_less_to_reset_path": "rtl",
     "no_driver": "rtl",
     "unmapped_cell": "rtl",
     "cell_not_in_liberty": "rtl",

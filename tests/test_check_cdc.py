@@ -564,6 +564,65 @@ always @(posedge clk or negedge s2)
     assert p["status"] == "pass", p["violations"]
 
 
+# ---- reset-less flop into a reset flop's D (#529) -----------------------
+
+# `shift` has no reset and feeds `dst`, which the synchronised reset clears;
+# {load} is dst's update.
+RESET_LESS = """\
+module top (input wire clk, input wire rst_n, input wire a,
+            output reg dst, output reg en, output reg chain);
+  reg s1, s2, shift;
+  wire rst_i = s2;
+  always @(posedge clk or negedge rst_n)
+    if (!rst_n) {{s2, s1}} <= 2'b00; else {{s2, s1}} <= {{s1, 1'b1}};
+  always @(posedge clk) begin shift <= a; chain <= shift; end
+  always @(posedge clk or negedge rst_i)
+    if (!rst_i) en <= 1'b0; else en <= ~en;
+  always @(posedge clk or negedge rst_i)
+    if (!rst_i) dst <= 1'b0; else {load}
+endmodule
+"""
+
+
+def cdc_gate_row() -> dict:
+    gates = yaml.safe_load((REPO / "engine" / "reference" / "gates.yaml")
+                           .read_text(encoding="utf-8"))["gates"]
+    return gates["vde"]["cdc"]
+
+
+@pytest.mark.slow
+def test_reset_less_flop_into_a_reset_flop_warns_and_passes(tmp_path):
+    import gate
+    p = run(make_ws(tmp_path, RESET_LESS.format(load="dst <= shift;"),
+                    ONE_CLOCK))
+    warns = [v for v in p["violations"]
+             if v["kind"] == "reset_less_to_reset_path"]
+    assert [(v["severity"], v["path"]["from"], v["path"]["to"])
+            for v in warns] == [("warning", "shift", "dst")], p["violations"]
+    assert "shift" in warns[0]["msg"] and "dst" in warns[0]["msg"]
+    assert [v for v in p["violations"] if v["severity"] == "error"] == []
+    assert gate.evaluate("cdc", cdc_gate_row(), p)["status"] == "pass"
+    assert not any("no reset into a flop with one" in n
+                   for n in p["not_checked"])
+
+
+@pytest.mark.slow
+def test_its_load_gated_by_a_reset_flop_is_clean(tmp_path):
+    p = run(make_ws(tmp_path, RESET_LESS.format(
+        load="if (en) dst <= shift;"), ONE_CLOCK))
+    assert p["status"] == "pass", p["violations"]
+    assert p["reset_less_paths"] == []
+
+
+@pytest.mark.slow
+def test_reset_less_into_reset_less_is_clean(tmp_path):
+    # chain <= shift: neither has a reset; dst reads only its own reset flop
+    p = run(make_ws(tmp_path, RESET_LESS.format(load="dst <= en;"),
+                    ONE_CLOCK))
+    assert p["status"] == "pass", p["violations"]
+    assert p["reset_less_paths"] == []
+
+
 TWO_DOMAINS = """\
 module top (input wire clk, input wire clk2, input wire rst_n,
             output reg a, output reg b);
@@ -1032,7 +1091,11 @@ def test_a_sync_reset_step_the_receiver_misses_fails(tmp_path):
     # the receiver isn't reset with the bus: it can sample the jump
     p = run(make_ws(tmp_path, _fifo_sync("1'b0", receiver_reset=False),
                     cdc=SYNC_CDC))
-    assert kinds(p) == ["cdc_multibit_unsafe"], p["violations"]
+    errors = [v["kind"] for v in p["violations"] if v["severity"] == "error"]
+    assert errors == ["cdc_multibit_unsafe"], p["violations"]
+    # and the reset-less receiver feeds `empty` into rbin/rgray (#529)
+    assert {(r["from"], r["to"]) for r in p["reset_less_paths"]} == {
+        ("wq2", "rbin"), ("wq2", "rgray")}, p["reset_less_paths"]
     wg = next(b for b in p["buses"] if b["bus"] == "wgray")
     assert not wg["gray"]["proven"]
     assert wg["gray"]["sync_resets"][0]["covered"] is False
