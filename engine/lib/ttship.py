@@ -601,6 +601,58 @@ def completed_info(text: str, project: dict) -> str:
     return out
 
 
+def clocked_info(text: str, spec: dict | None) -> str:
+    """info.yaml `text` with project.clock_hz set to the spec's
+    clock.operating_hz, by line so its comments stay. statelib leaves the
+    signed-off passes fresh when operating_hz is declared or changed (#648),
+    so harden/info.yaml can still carry the clock harden was constrained at;
+    only the staged copy takes the clock the design runs at. A spec without
+    operating_hz leaves `text` as it is (its clock_hz is period_ns's, which
+    harden wrote and freshness tracks)."""
+    clock = spec.get("clock") if isinstance(spec, dict) else None
+    hz = clock.get("operating_hz") if isinstance(clock, dict) else None
+    if isinstance(hz, bool) or not isinstance(hz, int) or hz <= 0:
+        return text
+    try:
+        doc = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise ShipError(f"info.yaml is not valid YAML: {exc}") from exc
+    if not isinstance(doc, dict) or not isinstance(doc.get("project"), dict):
+        raise ShipError("info.yaml has no project block to write the clock in")
+    if doc["project"].get("clock_hz") == hz:
+        return text
+    lines = text.splitlines(keepends=True)
+    head = next((i for i, l in enumerate(lines)
+                 if re.match(r"project:\s*(#.*)?$", l)), None)
+    if head is None:
+        raise ShipError("info.yaml's project block is not in block style, "
+                        "so the clock can't be written by line")
+    end = next((i for i in range(head + 1, len(lines))
+                if re.match(r"[^\s#]", lines[i])), len(lines))
+    children = [i for i in range(head + 1, end)
+                if re.match(r"\s+[^\s#]", lines[i])]
+    indent = re.match(r"\s*", lines[children[0]]).group() if children else "  "
+    new = f"{indent}clock_hz: {hz}\n"
+    found = [i for i in children if lines[i].startswith(indent + "clock_hz:")]
+    if found:
+        lines[found[0]] = new
+    else:
+        at = children[-1] if children else head
+        if not lines[at].endswith("\n"):
+            lines[at] += "\n"
+        lines.insert(at + 1, new)
+    out = "".join(lines)
+    want = {**doc, "project": {**doc["project"], "clock_hz": hz}}
+    try:
+        same = yaml.safe_load(out) == want
+    except yaml.YAMLError:
+        same = False
+    if not same:
+        raise ShipError("writing the clock into info.yaml changed more than "
+                        "clock_hz; make its clock_hz a single line")
+    return out
+
+
 def info_source_files(repo: Path, first: str | None = None) -> list[str]:
     """info.yaml's project.source_files: the HDL files in repo/src, by name,
     `first` (when there) ahead of the rest."""
@@ -619,7 +671,7 @@ def staged_info(ws: Path, text: str, repo: Path, skill: str = "vde") -> str:
     msde = skill == "msde"
     hdl = info_source_files(repo, Path(ANALOG_NETLIST).name if msde else None)
     spec = _load_spec(ws / ("top" if msde else "") / "spec" / "spec.yaml")
-    return completed_info(stamped_info(ws, text), {
+    return completed_info(clocked_info(stamped_info(ws, text), spec), {
         "description": info_description(spec),
         "language": "Analog" if msde else info_language(hdl),
         "source_files": hdl})

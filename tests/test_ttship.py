@@ -1120,6 +1120,39 @@ def test_clock_hz_is_the_design_clock_not_a_tighter_constraint(tmp_path):
     assert "10000000 Hz" in problems[0]
 
 
+def test_operating_hz_declared_after_harden_is_staged(tmp_path):
+    # harden wrote info.yaml at period_ns's 20 MHz; operating_hz declared
+    # later leaves harden fresh (#648), so release stages the spec's clock
+    # rather than refusing what harden wrote
+    ws = make_ws(tmp_path)
+    before = yaml.safe_load(SPEC_HALF.replace("operating_hz: 10000000, ", ""))
+    ttlib.write_info_yaml(before, ws / "harden" / "info.yaml", tiles="1x1")
+    kept = (ws / "harden" / "info.yaml").read_text()
+    assert "clock_hz: 20000000" in kept
+    (ws / "spec" / "spec.yaml").write_text(SPEC_HALF)
+    tree = staged(ws)
+    assert yaml.safe_load((tree / "info.yaml").read_text())[
+        "project"]["clock_hz"] == 10_000_000
+    assert (ws / "harden" / "info.yaml").read_text() == kept
+    problems, _ = ttship.ship_problems(
+        tree, ttship.signoff(ws, pdk_hash=pdk_hash()),
+        yaml.safe_load(SPEC_HALF))
+    assert "tt_info_mismatch" not in rules(problems)
+
+
+def test_clocked_info_keeps_comments_and_leaves_a_spec_without_operating_hz():
+    text = "# top\nproject:\n  title: t  # mine\n  clock_hz: 20000000\n"
+    half = {"clock": {"period_ns": 50, "operating_hz": 10_000_000}}
+    out = ttship.clocked_info(text, half)
+    assert out == text.replace("20000000", "10000000")
+    assert ttship.clocked_info(out, half) == out
+    assert ttship.clocked_info(text, {"clock": {"period_ns": 50}}) == text
+    assert ttship.clocked_info(text, None) == text
+    added = ttship.clocked_info("project:\n  title: t\n", half)
+    assert yaml.safe_load(added)["project"] == {"title": "t",
+                                                "clock_hz": 10_000_000}
+
+
 @pytest.mark.parametrize("edit, refused", [
     (lambda t: (t / "docs" / "info.md").unlink(), False),
     (lambda t: (t / "docs" / "info.md").write_text(" \n"), False),
