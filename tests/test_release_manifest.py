@@ -611,7 +611,8 @@ def test_stage_analog_lays_out_what_assemble_does(tmp_path, capsys):
     assert not (repo / ".github/workflows/fpga.yaml").exists()
     assert (repo / ".github/workflows/gds.yaml").read_text() == wf
     man = manifest(ws)
-    assert set(by_path(man)) == assemble_plan(ws) | {".github/workflows/gds.yaml"}
+    assert set(by_path(man)) == assemble_plan(ws) | {".github/workflows/gds.yaml",
+                                                     "LICENSE"}
     assert man["tree"] is None
     # a repo outside the workspace carries its manifest; --manifest also works
     code, out = verify(capsys, repo)

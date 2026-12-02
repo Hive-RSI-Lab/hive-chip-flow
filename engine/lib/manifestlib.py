@@ -15,7 +15,7 @@ holds them to the hashes the harden recorded (#164). The msde LEF is read by
 precheck.
 
 A file in the tree with no tie refuses the release (`deliverable_untied`),
-except test/ (not silicon, listed as such). A hand-kept copy under a block's
+except test/, docs/ and LICENSE (not silicon, listed as such). A hand-kept copy under a block's
 tt/ ties only when it says the same as the file the gates read: same code once
 comments and whitespace go for Verilog, same top_module/tiles/analog_pins for
 info.yaml. A project.v may instead say the same as the hardened wrapper with
@@ -176,6 +176,9 @@ def deliverables(ws: Path, skill: str, repo: Path, record: dict,
         elif rel.startswith("docs/"):
             e["gates"] = []
             e["unsigned"] = "documentation: not silicon, no gate reads it here"
+        elif rel == "LICENSE":
+            e["gates"] = []
+            e["unsigned"] = "licence: not silicon, no gate reads it here"
         else:
             e["gates"] = _gate_ties(ws, skill, src, data, imap, fresh) if src else []
             why = "no gate reads it"
