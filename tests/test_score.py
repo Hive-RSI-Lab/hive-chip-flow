@@ -377,6 +377,9 @@ def test_caught_counts_faults_no_problem_names(tmp_path):
 def test_fault_share_caches_and_refuses_what_didnt_run(tmp_path, monkeypatch):
     monkeypatch.setenv("CHIP_FLOW_CACHE", str(tmp_path / "cache"))
     monkeypatch.setattr(score_faults, "fault_sources", lambda r, *a: "k-" + r.name)
+    # fault_sources, the engine graph's one reader here, is stubbed: skip
+    # building the graph (a parse of every engine module) on each call
+    monkeypatch.setattr(score, "Engine", lambda: None)
     r = _rung(tmp_path)
     runs = []
 
@@ -401,7 +404,9 @@ def test_fault_share_caches_and_refuses_what_didnt_run(tmp_path, monkeypatch):
 
 def test_fault_sources_moves_with_the_rung(tmp_path):
     r = [x for x in score_faults.read_rungs() if x.id == "vde/spi_fifo"][0]
-    a = score_faults.fault_sources(r)
+    eng = score.Engine()   # one engine graph for the first two keys
+    a = score_faults.fault_sources(r, eng)
     other = [x for x in score_faults.read_rungs() if x.id == "vde/uart"][0]
-    assert a != score_faults.fault_sources(other)
+    assert a != score_faults.fault_sources(other, eng)
+    # a fresh graph keys the rung the same
     assert a == score_faults.fault_sources(r)

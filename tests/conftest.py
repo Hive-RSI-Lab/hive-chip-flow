@@ -206,3 +206,14 @@ def _stub_layers_rc(request, monkeypatch):
         sys.path.insert(0, str(lib))
     import ttlib
     monkeypatch.setattr(ttlib, "layers_rc", lambda pdk_dir: {"*": {}})
+
+
+def pytest_runtest_teardown(item, nextitem):
+    """gdsfactory keeps every cell a test builds in one global layout, and
+    each later build pays for the pile (#649: the PLL generate tests took
+    0.3 s alone but 1.5-3 s each late in the suite). Clear it after each
+    test that loaded gdsfactory; a test that needs a cell builds its own."""
+    import sys
+    gf = sys.modules.get("gdsfactory")
+    if gf is not None:
+        gf.clear_cache()
