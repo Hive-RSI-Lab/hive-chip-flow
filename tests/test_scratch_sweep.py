@@ -56,6 +56,24 @@ def _scratch_once() -> str:
     return out
 
 
+def _age(d: str, minutes: float) -> None:
+    """Make everything under `d` look last written `minutes` ago."""
+    t = time.time() - minutes * 60
+    for root, dirs, files in os.walk(d):
+        for name in dirs + files:
+            os.utime(os.path.join(root, name), (t, t), follow_symlinks=False)
+    os.utime(d, (t, t))
+
+
+def _own_ns() -> str:
+    return os.readlink("/proc/self/ns/pid")
+
+
+def _own_start() -> str:
+    stat = Path(f"/proc/{os.getpid()}/stat").read_text()
+    return stat.rsplit(") ", 1)[1].split()[19]
+
+
 def test_sigkilled_runs_scratch_goes_at_the_next_start():
     proc, scratch = _start_run()
     try:
@@ -65,6 +83,11 @@ def test_sigkilled_runs_scratch_goes_at_the_next_start():
         proc.send_signal(signal.SIGKILL)
         proc.wait(timeout=30)
         assert os.path.isdir(scratch), "SIGKILL ran a trap?"
+        Path(scratch, "pytest-of-x").mkdir()
+        _scratch_once()
+        assert os.path.isdir(scratch), \
+            "a dir written to just now was swept (its shell's child may live on)"
+        _age(scratch, 11)
         _scratch_once()
         assert not os.path.exists(scratch), f"{scratch} left behind after SIGKILL"
     finally:
@@ -79,11 +102,13 @@ def test_ownerless_dirs_go_only_when_old():
     old = tempfile.mkdtemp(prefix="chip-flow-test.", dir="/dev/shm")
     new = tempfile.mkdtemp(prefix="chip-flow-test.", dir="/dev/shm")
     try:
-        t = time.time() - 4 * 3600
-        os.utime(old, (t, t))
+        Path(old, "f").write_text("x")
+        _age(old, 4 * 60)
+        Path(new, "f").write_text("x")
+        _age(new, 2 * 60)
         _scratch_once()
         assert not os.path.exists(old), "a 4 h old dir with no owner file stayed"
-        assert os.path.isdir(new), "a fresh dir with no owner file was swept"
+        assert os.path.isdir(new), "a 2 h quiet dir with no owner file was swept"
     finally:
         shutil.rmtree(old, ignore_errors=True)
         shutil.rmtree(new, ignore_errors=True)
@@ -93,8 +118,39 @@ def test_reused_pid_does_not_keep_a_dir():
     d = tempfile.mkdtemp(prefix="chip-flow-test.", dir="/dev/shm")
     try:
         # our own pid, but a start time it never had: the owner is gone
-        Path(d, ".chip-flow-owner").write_text(f"{os.getpid()} 1\n")
+        Path(d, ".chip-flow-owner").write_text(f"{os.getpid()} 1 {_own_ns()}\n")
+        _scratch_once()
+        assert os.path.isdir(d), "swept with no 10 min quiet"
+        _age(d, 11)
         _scratch_once()
         assert not os.path.exists(d)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def test_owner_in_another_pid_namespace_falls_to_the_3h_rule():
+    """A sandbox or container sharing /dev/shm writes pids of its own
+    namespace (its shell may be pid 1): they say nothing about liveness."""
+    d = tempfile.mkdtemp(prefix="chip-flow-test.", dir="/dev/shm")
+    try:
+        Path(d, ".chip-flow-owner").write_text("1 2 pid:[1]\n")
+        _age(d, 60)
+        _scratch_once()
+        assert os.path.isdir(d), "a foreign-namespace owner's dir was swept"
+        _age(d, 4 * 60)
+        _scratch_once()
+        assert not os.path.exists(d)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def test_live_owner_keeps_an_old_quiet_dir():
+    d = tempfile.mkdtemp(prefix="chip-flow-test.", dir="/dev/shm")
+    try:
+        Path(d, ".chip-flow-owner").write_text(
+            f"{os.getpid()} {_own_start()} {_own_ns()}\n")
+        _age(d, 5 * 60)
+        _scratch_once()
+        assert os.path.isdir(d)
     finally:
         shutil.rmtree(d, ignore_errors=True)

@@ -21,33 +21,48 @@
 # The callers' EXIT trap removes the dir, but nothing can trap SIGKILL (a
 # systemd timeout, an OOM kill), and tmpfs is RAM: one shared machine held
 # 69 such dirs, 6.9 GB, after 11 hours (#651). So each new dir records its
-# owner (the shell's pid and its start time, /proc/PID/stat field 22) in
-# .chip-flow-owner, and before making one test_scratch removes this user's
-# dirs whose owner is gone or whose pid now names another process; a dir
-# with no owner file (made before this, or caught between mkdir and the
-# write) goes once it is 3 hours old.
+# owner in .chip-flow-owner: the shell's pid, its start time (/proc/PID/stat
+# field 22) and its pid namespace. Before making a dir, test_scratch removes
+# this user's dirs that look abandoned, and nothing written in them lately:
+#   - owner in our pid namespace, and that pid gone or now another process
+#     (start time differs): nothing written for 10 minutes. The quiet time
+#     covers a run whose shell alone was killed while its pytest goes on.
+#   - anything else (no owner file, from before this or caught between the
+#     mkdir and the write; an owner in another pid namespace, a sandbox or
+#     container sharing /dev/shm, whose pids mean nothing here): nothing
+#     written for 3 hours.
 _scratch_starttime() {
 	# field 22 of /proc/PID/stat; comm (field 2) may hold spaces and ")"
 	sed -n 's/.*) //p' "/proc/$1/stat" 2>/dev/null | awk '{ print $20 }'
 }
 
+# _scratch_quiet DIR MIN -- true when nothing under DIR changed in MIN minutes
+_scratch_quiet() {
+	[ -z "$(find "$1" -mmin "-$2" 2>/dev/null | head -n 1)" ]
+}
+
 scratch_sweep() {
 	[ -r /proc/self/stat ] || return 0
 	_uid=$(id -u)
+	_ns=$(readlink /proc/self/ns/pid 2>/dev/null)
 	for _d in /dev/shm/chip-flow-test.*; do
 		[ -d "$_d" ] && [ ! -L "$_d" ] || continue
 		[ -n "$(find "$_d" -maxdepth 0 -user "$_uid" 2>/dev/null)" ] || continue
 		_pid=''
 		_start=''
+		_ons=''
 		[ -f "$_d/.chip-flow-owner" ] &&
-			read -r _pid _start <"$_d/.chip-flow-owner" 2>/dev/null
+			read -r _pid _start _ons <"$_d/.chip-flow-owner" 2>/dev/null
+		_quiet=180
 		case "$_pid:$_start" in
-		[0-9]*:[0-9]*)
-			case "$_pid$_start" in *[!0-9]*) continue ;; esac
-			[ "$(_scratch_starttime "$_pid")" = "$_start" ] && continue ;;
+		*[!0-9:]* | :* | *:) ;;
 		*)
-			[ -n "$(find "$_d" -maxdepth 0 -mmin +180 2>/dev/null)" ] || continue ;;
+			if [ -n "$_ns" ] && [ "$_ons" = "$_ns" ]; then
+				[ "$(_scratch_starttime "$_pid")" = "$_start" ] && continue
+				_quiet=10
+			fi ;;
 		esac
+		_scratch_quiet "$_d" "$_quiet" || continue
 		rm -rf "$_d"
 	done
 }
@@ -75,7 +90,8 @@ test_scratch() {
 		TEST_SCRATCH=$(mktemp -d /dev/shm/chip-flow-test.XXXXXX) || TEST_SCRATCH=
 		_start=$(_scratch_starttime $$)
 		if [ -n "$TEST_SCRATCH" ] && [ -n "$_start" ]; then
-			echo "$$ $_start" >"$TEST_SCRATCH/.chip-flow-owner"
+			echo "$$ $_start $(readlink "/proc/$$/ns/pid" 2>/dev/null)" \
+				>"$TEST_SCRATCH/.chip-flow-owner"
 		fi
 	fi
 	if [ -n "$TEST_SCRATCH" ]; then
