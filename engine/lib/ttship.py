@@ -44,7 +44,11 @@ is under harden/, an msde top's under top/harden/):
   blank author refuses too, and so does an info.yaml TT can't read the
   tile from (`_info_problems`): no clock_hz or one the spec's clock
   doesn't give, a tt_pins bit with no pinout entry naming its port, no
-  docs/info.md or an empty test/.
+  docs/info.md or an empty test/, and one tt-support-tools' own
+  ProjectInfo (vendored) refuses, or whose source_files are not in src/
+  (`tt_info_rejected`, #645). Staging writes what harden doesn't
+  (`completed_info`): yaml_version, description, language, source_files
+  and a blank pinout entry for each unused pin.
 
 `signoff(ws)` reads the signoff side from the run itself (resolved.json's
 meta.librelane_version, its PDK and PDK_ROOT, the PDK's SOURCES), so it is
@@ -54,6 +58,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import functools
 import json
 import os
 import re
@@ -502,6 +507,124 @@ def stamped_info(ws: Path, text: str) -> str:
     return out
 
 
+# What TT's own reader of info.yaml (vendored project_info.py, YAML_VERSION)
+# needs beyond what harden writes (#645).
+INFO_YAML_VERSION = 6
+TT_PIN_BUSES = ("ui", "uo", "uio")
+HDL_SUFFIXES = {".v": "Verilog", ".sv": "SystemVerilog"}
+
+
+def info_language(source_files: list[str]) -> str:
+    """info.yaml's project.language for these staged sources: SystemVerilog
+    when any is .sv, else Verilog."""
+    return "SystemVerilog" if any(f.endswith(".sv") for f in source_files) \
+        else "Verilog"
+
+
+def info_description(spec: dict | None) -> str:
+    """info.yaml's project.description: the spec's `description`, else a
+    line naming its top."""
+    spec = spec if isinstance(spec, dict) else {}
+    text = spec.get("description")
+    if isinstance(text, str) and text.strip():
+        return " ".join(text.split())
+    return f"The {spec.get('top') or 'chip-flow'} design."
+
+
+def completed_info(text: str, project: dict) -> str:
+    """info.yaml `text` with what TT reads and harden does not write added by
+    line, so its comments stay (#645): yaml_version, each `project` key it
+    lacks (description, language, source_files) and a blank pinout entry for
+    each ui/uo/uio bit it has none for. A key already there is kept as it is
+    (release's tt_info_rejected judges it)."""
+    try:
+        doc = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise ShipError(f"info.yaml is not valid YAML: {exc}") from exc
+    if not isinstance(doc, dict) or not isinstance(doc.get("project"), dict):
+        raise ShipError("info.yaml has no project block to complete")
+    pin = doc.get("pinout")
+    if pin is not None and not isinstance(pin, dict):
+        raise ShipError("info.yaml's pinout is not a mapping")
+    add_project = {k: v for k, v in project.items() if k not in doc["project"]}
+    add_pinout = {f"{bus}[{k}]": "" for bus in TT_PIN_BUSES for k in range(8)
+                  if f"{bus}[{k}]" not in (pin or {})}
+    add_version = "yaml_version" not in doc
+    if not (add_project or add_pinout or add_version):
+        return text
+    lines = text.splitlines(keepends=True)
+    if lines and not lines[-1].endswith("\n"):
+        lines[-1] += "\n"
+
+    def block(name: str):
+        head = next((i for i, l in enumerate(lines)
+                     if re.match(rf"{name}:\s*(#.*)?$", l)), None)
+        if head is None:
+            return None, None, "  "
+        end = next((i for i in range(head + 1, len(lines))
+                    if re.match(r"[^\s#]", lines[i])), len(lines))
+        while end > head + 1 and not lines[end - 1].strip():
+            end -= 1
+        child = next((lines[i] for i in range(head + 1, end)
+                      if re.match(r"\s+[^\s#]", lines[i])), "  x")
+        return head, end, re.match(r"\s*", child).group()
+
+    def put(name: str, items: dict) -> None:
+        if not items:
+            return
+        head, end, indent = block(name)
+        new = [f"{indent}{json.dumps(k) if '[' in k else k}: "
+               f"{json.dumps(v, ensure_ascii=False)}\n" for k, v in items.items()]
+        if head is None:
+            lines.extend([f"{name}:\n"] + new)
+        else:
+            lines[end:end] = new
+
+    put("project", add_project)
+    put("pinout", add_pinout)
+    if add_version:
+        lines.append(f"yaml_version: {INFO_YAML_VERSION}\n")
+    out = "".join(lines)
+    want = {**doc, "project": {**doc["project"], **add_project}}
+    if add_pinout:
+        want["pinout"] = {**(pin or {}), **add_pinout}
+    if add_version:
+        want["yaml_version"] = INFO_YAML_VERSION
+    try:
+        same = yaml.safe_load(out) == want
+    except yaml.YAMLError:
+        same = False
+    if not same:
+        raise ShipError("completing info.yaml changed more than the keys it "
+                        "adds; write its project and pinout blocks in block "
+                        "style")
+    return out
+
+
+def info_source_files(repo: Path, first: str | None = None) -> list[str]:
+    """info.yaml's project.source_files: the HDL files in repo/src, by name,
+    `first` (when there) ahead of the rest."""
+    src = Path(repo) / "src"
+    names = sorted(p.name for p in src.iterdir()
+                   if p.is_file() and p.suffix in HDL_SUFFIXES) if src.is_dir() else []
+    return sorted(names, key=lambda n: n != first)
+
+
+def staged_info(ws: Path, text: str, repo: Path, skill: str = "vde") -> str:
+    """The info.yaml release stages from `text` into `repo` (whose src/ is
+    already written): its author written (`stamped_info`), then what TT
+    reads and harden does not write (`completed_info`, #645) - an msde
+    tile's language is Analog, its project.v first among the sources."""
+    ws = Path(ws)
+    msde = skill == "msde"
+    hdl = info_source_files(repo, Path(ANALOG_NETLIST).name if msde else None)
+    spec = _load_spec(ws / ("top" if msde else "") / "spec" / "spec.yaml")
+    return completed_info(stamped_info(ws, text), {
+        "description": info_description(spec),
+        "language": "Analog" if msde else info_language(hdl),
+        "source_files": hdl})
+
+
 def stage(ws: Path, dest: Path, sign: dict,
           sources: dict | None = None) -> list[str]:
     """Write the TT repo tree for this tile at `dest`; return the paths
@@ -551,8 +674,9 @@ def stage(ws: Path, dest: Path, sign: dict,
     if sdc.is_file() and "constraints.sdc" not in copied:
         put("src/constraints.sdc", sdc.read_bytes(), "harden/constraints.sdc")
     if (harden / "info.yaml").is_file():
-        put("info.yaml", stamped_info(ws, (harden / "info.yaml").read_text(encoding="utf-8")).encode("utf-8"),
-            "harden/info.yaml")
+        put("info.yaml", staged_info(
+            ws, (harden / "info.yaml").read_text(encoding="utf-8"), dest)
+            .encode("utf-8"), "harden/info.yaml")
     _stage_docs(ws, put, ws / "docs" / "info.md", ws / "spec" / "spec.yaml")
     top = sign["top_module"]
     for kind in ("gds", "lef"):
@@ -752,7 +876,8 @@ def stage_analog(ws: Path, dest: Path, sign: dict,
         if rel == ANALOG_NETLIST and powered is not None:
             out.write_text(powered, encoding="utf-8")
         elif rel == "info.yaml":
-            out.write_text(stamped_info(ws, p.read_text(encoding="utf-8")), encoding="utf-8")
+            out.write_text(staged_info(ws, p.read_text(encoding="utf-8"),
+                                       dest, "msde"), encoding="utf-8")
         else:
             shutil.copyfile(p, out)
         written.append(rel)
@@ -1158,10 +1283,76 @@ def _author_problems(repo: Path) -> list[str]:
     return []
 
 
+TT_SUPPORT_TOOLS = ENGINE_DIR / "reference" / "tt" / "tt-support-tools"
+TT_MODULE_RE = re.compile(r"(?:^|[\s])module[\s]{1,}([\w]+)")
+
+
+@functools.lru_cache(maxsize=None)
+def _tt_tile_sizes(pdk: str) -> dict:
+    """TT's tile sizes for `pdk`, from the vendored tech/ (VENDORED.md)."""
+    return yaml.safe_load((TT_SUPPORT_TOOLS / "tech" / pdk / "tile_sizes.yaml")
+                          .read_text(encoding="utf-8"))
+
+
+@functools.lru_cache(maxsize=None)
+def _tt_project_info():
+    """The vendored tt-support-tools project_info module (VENDORED.md)."""
+    import importlib.util
+    path = TT_SUPPORT_TOOLS / "project_info.py"
+    spec = importlib.util.spec_from_file_location("tt_project_info", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def tt_info_errors(repo: Path, pdk: str = "gf180mcuD") -> list[str]:
+    """What TT's own loader says of repo/info.yaml (#645): tt-support-tools'
+    ProjectInfo on it with the PDK's tile sizes, then project.py's two
+    source checks - each source_files entry is a file in src/, and exactly
+    one of them declares top_module. [] when TT would load it."""
+    repo = Path(repo)
+    try:
+        doc = yaml.safe_load((repo / "info.yaml").read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError, UnicodeDecodeError) as exc:
+        return [f"info.yaml can't be read: {exc}"]
+    if not isinstance(doc, dict):
+        return ["info.yaml is not a mapping"]
+    pi = _tt_project_info()
+    try:
+        info = pi.ProjectInfo(doc, _tt_tile_sizes(pdk))
+    except pi.ProjectYamlError as exc:
+        return list(exc.errors)
+    except (AttributeError, TypeError, ValueError) as exc:
+        return [f"ProjectInfo can't read it: {exc}"]
+    if getattr(info, "language", "") == "Wokwi":
+        return []
+    errors: list[str] = []
+    found: list[str] = []
+    for name in info.source_files:
+        if not isinstance(name, str) or "*" in name:
+            errors.append(f"source_files entry {name!r} is not one file name")
+            continue
+        try:
+            text = (repo / "src" / name).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            errors.append(f"{name} doesn't exist in the repo (src/{name})")
+            continue
+        if any(m.group(1) == info.top_module
+               for line in text.splitlines() for m in TT_MODULE_RE.finditer(line)):
+            found.append(name)
+    if not errors and len(found) != 1:
+        errors.append(
+            f"top module '{info.top_module}' is declared in "
+            + (f"{len(found)} source files ({', '.join(found)})" if found
+               else "none of the project's source files"))
+    return errors
+
+
 def _info_problems(repo: Path, spec: dict | None) -> list[str]:
     """What TT reads beside the GDS (#508): info.yaml's clock_hz and a
     pinout line on every bit tt_pins uses, each as the spec says, a
-    docs/info.md and a test/ with a file in it. Without `spec` only what
+    docs/info.md and a test/ with a file in it, and an info.yaml TT's own
+    ProjectInfo loads (tt_info_rejected, #645). Without `spec` only what
     needs none is checked."""
     problems: list[str] = []
 
@@ -1185,7 +1376,7 @@ def _info_problems(repo: Path, spec: dict | None) -> list[str]:
         problems.append(
             f"tt_info_mismatch: info.yaml's project.clock_hz is {hz}, the "
             f"spec's clock is {ttlib.info_clock_hz(spec)} Hz "
-            "(round(1e9 / clock.period_ns))")
+            "(clock.operating_hz, else round(1e9 / clock.period_ns))")
     for key, names in (ttlib.tt_pinout_ports(spec) if spec else {}).items():
         entry = pinout.get(key)
         if not isinstance(entry, str) or not entry.strip():
@@ -1207,6 +1398,13 @@ def _info_problems(repo: Path, spec: dict | None) -> list[str]:
     test = repo / "test"
     if not (test.is_dir() and any(p.is_file() for p in test.rglob("*"))):
         lack("test/ has no file in it")
+    if isinstance(doc.get("project"), dict):
+        problems += [f"tt_info_rejected: TT's ProjectInfo refuses info.yaml: "
+                     f"{err} - stage it again, which writes yaml_version, "
+                     "description, language, source_files and blank pins; "
+                     "what staging doesn't write (title, tiles, top_module) "
+                     "goes in harden's info.yaml"
+                     for err in tt_info_errors(repo)]
     return problems
 
 

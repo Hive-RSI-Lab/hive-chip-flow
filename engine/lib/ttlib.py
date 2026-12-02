@@ -1689,10 +1689,17 @@ _PINOUT_KEY = {"ui_in": "ui", "uo_out": "uo", "uio_in": "uio",
 
 
 def info_clock_hz(spec: dict) -> int:
-    """info.yaml's project.clock_hz for `spec`: round(1e9 / period_ns),
-    0 when the spec has no clock (#508)."""
+    """info.yaml's project.clock_hz for `spec`: the clock the design runs
+    at, clock.operating_hz when the spec gives one (a constraint tighter
+    than the design's clock, for slack, is not its clock: #645), else
+    round(1e9 / period_ns); 0 when the spec has no clock (#508)."""
     clock = spec.get("clock")
-    period = clock.get("period_ns") if isinstance(clock, dict) else None
+    if not isinstance(clock, dict):
+        return 0
+    hz = clock.get("operating_hz")
+    if isinstance(hz, int) and not isinstance(hz, bool) and hz > 0:
+        return hz
+    period = clock.get("period_ns")
     if not period:
         return 0
     return round(1e9 / float(period))

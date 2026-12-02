@@ -101,12 +101,15 @@ def _sha_differs(ws: Path, src: str, path: Path) -> bool:
     return ref.is_file() and path.is_file() and ttship._sha256(ref) != ttship._sha256(path)
 
 
-def _stamp_matches(ws: Path, source: str, path: Path) -> bool:
+def _stamp_matches(ws: Path, skill: str, source: str, repo: Path) -> bool:
+    """The staged info.yaml is exactly what staging writes from `source`:
+    its author and the keys TT reads that harden doesn't (#645)."""
     try:
-        want = ttship.stamped_info(ws, (ws / source).read_text(encoding="utf-8"))
+        want = ttship.staged_info(ws, (ws / source).read_text(encoding="utf-8"),
+                                  repo, skill)
     except ttship.ShipError:
         return False
-    return path.read_text(encoding="utf-8") == want
+    return (repo / "info.yaml").read_text(encoding="utf-8") == want
 
 
 def _signed_counterpart(ws: Path, source: str, top: str) -> tuple[str, list[str]] | None:
@@ -187,14 +190,16 @@ def deliverables(ws: Path, skill: str, repo: Path, record: dict,
                     why = f"differs from {src}, which it was staged from"
             stamp_broken = False
             if rel == "info.yaml" and src and _sha_differs(ws, src, repo / rel):
-                # stage writes the author into this copy: it must still be
-                # exactly what that writes, whatever else ties the source
-                if _stamp_matches(ws, src, repo / rel):
-                    e["derived"] = "ttship.stamped_info"
+                # stage writes the author and TT's keys into this copy: it
+                # must still be exactly what that writes, whatever else ties
+                # the source
+                if _stamp_matches(ws, skill, src, repo):
+                    e["derived"] = "ttship.staged_info"
                 else:
                     stamp_broken = True
                     e["gates"] = []
-                    why = f"differs from {src} by more than the author stage writes"
+                    why = (f"differs from {src} by more than the author and "
+                           "TT keys stage writes")
             if not e["gates"] and src and not stamp_broken:
                 ref = _signed_counterpart(ws, src, top)
                 if ref:

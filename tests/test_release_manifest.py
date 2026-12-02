@@ -71,7 +71,7 @@ def make_msde_tile(tmp_path: Path, overlay: bool = False) -> Path:
     (h / f"{TOP}.v").write_text(WRAPPER)
     (h / "config.json").write_text(json.dumps({"DESIGN_NAME": TOP}))
     (h / "info.yaml").write_text(
-        f"project:\n  top_module: {TOP}\n  tiles: 1x2\n  analog_pins: 2\n"
+        f"project:\n  top_module: {TOP}\n  tiles: 1x2\n  title: PLL\n  analog_pins: 2\n"
         "  clock_hz: 0\n")
     # TT reads docs/info.md (written from this) and test/ beside it (#508)
     (ws / "top" / "spec").mkdir(parents=True, exist_ok=True)
@@ -489,7 +489,7 @@ def test_overlay_that_says_the_same_as_the_signed_file_is_tied(tmp_path, capsys)
     assert files["src/project.v"]["agrees_with"] == f"top/harden/{TOP}.v"
     assert files["src/project.v"]["gates"]
     assert files["info.yaml"]["agrees_with"] == "top/harden/info.yaml"
-    assert files["info.yaml"]["derived"] == "ttship.stamped_info"
+    assert files["info.yaml"]["derived"] == "ttship.staged_info"
     assert files["test/tb.v"]["gates"] == [] and files["test/tb.v"]["unsigned"]
 
 
@@ -666,10 +666,14 @@ def test_stamped_info_yaml_stays_tied_only_while_it_is_what_stage_writes(tmp_pat
     ws = make_msde_tile(tmp_path)
     released(ws, capsys)
     tree = ws / "release" / "tt"
-    assert yaml.safe_load((tree / "info.yaml").read_text())["project"]["author"] == "Hive"
+    project = yaml.safe_load((tree / "info.yaml").read_text())["project"]
+    assert project["author"] == "Hive"
+    # TT's keys harden doesn't write (#645): an analog tile, project.v first
+    assert project["language"] == "Analog"
+    assert project["source_files"][0] == "project.v"
     assert (ws / "top/harden/info.yaml").read_text() != (tree / "info.yaml").read_text()
     entry = by_path(manifest(ws))["info.yaml"]
-    assert entry["derived"] == "ttship.stamped_info" and entry["gates"]
+    assert entry["derived"] == "ttship.staged_info" and entry["gates"]
     edited = tree / "info.yaml"
     edited.write_text(edited.read_text().replace(f"top_module: {TOP}", "top_module: other"))
     record = {"sources": {"info.yaml": "top/harden/info.yaml"},

@@ -26,9 +26,14 @@ exists, is the only artifact early enough):
                                  cover gate must see hit (#80b)
     ports: {name: {dir, width}} optional, loose
     tt_pins: {name: pin}         optional (M4+); a non-empty mapping when present
-    clock: {period_ns, domains, primary?}  optional, loose; primary must
-                                 name a domain, and is required by harden
-                                 when there is more than one
+    clock: {period_ns, domains, primary?, operating_hz?}  optional, loose;
+                                 primary must name a domain, and is
+                                 required by harden when there is more than
+                                 one; operating_hz is the clock the design
+                                 runs at (info.yaml's clock_hz, #645) when
+                                 period_ns is a tighter constraint, and
+                                 must be a positive whole number no faster
+                                 than 1e9 / period_ns
     timing: {min_slack_ns: {clock: {setup?, hold?}}}  optional (#497);
                                  each clock in clock.domains or
                                  clock.jitter, each floor ns >= 0
@@ -1302,6 +1307,20 @@ def lint_spec(spec: dict, rel_path: str = "spec/spec.yaml") -> list[dict]:
                     or period <= 0:
                 bad("clock_bad_period",
                    "'clock.period_ns' must be a positive number")
+            hz = clock.get("operating_hz")
+            if hz is not None:
+                if not isinstance(hz, int) or isinstance(hz, bool) or hz <= 0:
+                    bad("clock_bad_operating_hz",
+                        "'clock.operating_hz' must be a positive whole number "
+                        "of hertz (the clock the design runs at)")
+                elif isinstance(period, (int, float)) and \
+                        not isinstance(period, bool) and period > 0 \
+                        and hz * period > 1e9 * (1 + 1e-9):
+                    bad("clock_operating_unconstrained",
+                        f"'clock.operating_hz' is {hz} Hz, faster than the "
+                        f"{period} ns 'clock.period_ns' that timing is signed "
+                        f"off at ({round(1e9 / period)} Hz) - nothing checks "
+                        "the design at the clock info.yaml would ship")
             domains = clock.get("domains")
             if not isinstance(domains, list) or not domains:
                 bad("clock_no_domains",
