@@ -30,8 +30,11 @@ Fetched with git, pinned at these commits (M4, docs/design.md "### M4."):
   placement template, the "pin constraints come from the template" half;
   a spec's `tiles:` picks one, as corpus/vde/riscv does; `micro`, the
   container-only tile tt-support-tools added in 21568ef7, is kept too but has
-  no uio pins and is not a size the flow hardens), and the whole `precheck/` tool (`precheck.py` and its siblings) -
-  the signoff check the shuttle itself runs before accepting a submission.
+  no uio pins and is not a size the flow hardens), the whole `precheck/` tool (`precheck.py` and its siblings) -
+  the signoff check the shuttle itself runs before accepting a submission -
+  and `project_info.py` (`ProjectInfo`, the reader of `info.yaml` that
+  `tt_tool.py --check-docs` and every shuttle step load the project with;
+  release runs it on the staged `info.yaml`, `tt_info_rejected`, #645).
   The analog tile (tt-analog-tile) adds, from the same commit,
   `tech/gf180mcuD/def/analog/tt_analog_{1x2,2x2,3x2,4x2}.def` and their
   `_pgvaa` twins: the analog tiles' pin templates, the digital pins plus

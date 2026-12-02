@@ -168,6 +168,21 @@ def test_bad_clock_flagged():
     assert "clock_no_domains" in kinds
 
 
+@pytest.mark.parametrize("hz, kind", [
+    (10_000_000, None),            # run at half the 50 ns constraint
+    (20_000_000, None),            # at it
+    (40_000_000, "clock_operating_unconstrained"),
+    (0, "clock_bad_operating_hz"),
+    (1.5e7, "clock_bad_operating_hz"),
+    (True, "clock_bad_operating_hz"),
+])
+def test_clock_operating_hz(hz, kind):
+    spec = {**GOOD_SPEC, "clock": {"period_ns": 50, "operating_hz": hz,
+                                   "domains": ["clk"]}}
+    kinds = {v["kind"] for v in speclib.lint_spec(spec)}
+    assert kinds == ({kind} if kind else set())
+
+
 def test_clock_primary_must_name_a_domain():
     good = {**GOOD_SPEC, "clock": {"period_ns": 10, "domains": ["a", "b"],
                                    "primary": "b"}}

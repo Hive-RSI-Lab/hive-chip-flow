@@ -80,7 +80,7 @@ def make_ws(tmp_path: Path) -> Path:
         "VERILOG_FILES": ["dir::../rtl/counter8.v", f"dir::{TOP}.v"],
         "PNR_SDC_FILE": "dir::constraints.sdc"}))
     (h / "info.yaml").write_text(
-        f"project:\n  top_module: {TOP}\n  tiles: 1x1\n" + INFO_TAIL)
+        f"project:\n  top_module: {TOP}\n  tiles: 1x1\n  title: counter8\n" + INFO_TAIL)
     pdk_root = tmp_path / "pdks"
     (pdk_root / "gf180mcuD").mkdir(parents=True)
     (pdk_root / "gf180mcuD" / "SOURCES").write_text(
@@ -807,7 +807,7 @@ def test_kept_author_the_spec_never_chose_is_refused(tmp_path):
     name = " ".join(["Some", "Person"])
     (ws / "harden" / "info.yaml").write_text(
         f"project:\n  author: \"{name}\"\n  top_module: {TOP}\n"
-        "  tiles: 1x1\n" + INFO_TAIL)
+        "  tiles: 1x1\n  title: counter8\n" + INFO_TAIL)
     problems, _ = ttship.release_check(ws, pdk_hash=pdk_hash())
     assert rules(problems) == ["tt_author_unset"]
     assert "spec/spec.yaml" in problems[0]
@@ -838,8 +838,10 @@ def test_tree_with_no_author_is_refused(tmp_path, edit):
     tree = staged(ws)
     edit(tree / "info.yaml")
     problems, _ = ttship.ship_problems(tree, ttship.signoff(ws, pdk_hash=pdk_hash()))
-    # an info.yaml gone or unreadable is incomplete as well (#508)
-    assert set(rules(problems)) - {"tt_info_incomplete"} == {"tt_author_blank"}
+    # an info.yaml gone or unreadable is incomplete as well (#508), and
+    # TT's own ProjectInfo refuses a blank author too (#645)
+    assert set(rules(problems)) - {"tt_info_incomplete", "tt_info_rejected"} \
+        == {"tt_author_blank"}
 
 
 # --- custom_gds's PNG preview: optional, never quiet
@@ -1029,16 +1031,106 @@ def test_release_refuses_a_wrong_clock_kept_in_harden(tmp_path):
     assert rules(problems) == ["tt_info_mismatch"] * 2
 
 
-@pytest.mark.parametrize("edit", [
-    lambda t: (t / "docs" / "info.md").unlink(),
-    lambda t: (t / "docs" / "info.md").write_text(" \n"),
-    lambda t: [p.unlink() for p in (t / "test").rglob("*") if p.is_file()],
-    lambda t: (t / "info.yaml").write_text(
-        (t / "info.yaml").read_text().replace("  clock_hz: 100000000\n", "")),
-    lambda t: (t / "info.yaml").write_text(
-        (t / "info.yaml").read_text().replace("  ui[3]: en\n", "")),
+# --- what TT's docs check reads that harden doesn't write (#645)
+
+def test_completed_info_adds_what_tt_reads_and_keeps_the_rest():
+    text = (f"# kept\nproject:\n  title: t  # stays\n  top_module: {TOP}\n"
+            "  language: \"SystemVerilog\"\npinout:\n  ui[0]: a  # mine\n")
+    out = ttship.completed_info(text, {
+        "description": "Counts.", "language": "Verilog",
+        "source_files": ["counter8.v", f"{TOP}.v"]})
+    assert out.startswith("# kept\n") and "# stays" in out and "# mine" in out
+    doc = yaml.safe_load(out)
+    assert doc["yaml_version"] == ttship.INFO_YAML_VERSION == 6
+    assert doc["project"]["description"] == "Counts."
+    assert doc["project"]["language"] == "SystemVerilog"     # kept, not replaced
+    assert doc["project"]["source_files"] == ["counter8.v", f"{TOP}.v"]
+    assert doc["pinout"]["ui[0]"] == "a"
+    assert len(doc["pinout"]) == 24
+    assert all(doc["pinout"][f"{bus}[{i}]"] == ""
+               for bus in ("uo", "uio") for i in range(8))
+    assert ttship.completed_info(out, {"description": "x", "language": "x",
+                                       "source_files": ["x.v"]}) == out
+
+
+def test_staged_info_yaml_is_one_tt_project_info_loads(tmp_path):
+    tree = staged(make_ws(tmp_path))
+    doc = yaml.safe_load((tree / "info.yaml").read_text())
+    assert doc["yaml_version"] == 6
+    assert doc["project"]["language"] == "Verilog"
+    assert doc["project"]["description"] == "The counter8 design."
+    assert sorted(doc["project"]["source_files"]) == sorted(
+        p.name for p in (tree / "src").iterdir() if p.suffix == ".v")
+    assert ttship.tt_info_errors(tree) == []
+
+
+def test_spec_description_is_the_staged_one(tmp_path):
+    ws = make_ws(tmp_path)
+    spec = ws / "spec" / "spec.yaml"
+    spec.write_text(spec.read_text() + 'description: "An 8-bit counter."\n')
+    tree = staged(ws)
+    assert yaml.safe_load((tree / "info.yaml").read_text())[
+        "project"]["description"] == "An 8-bit counter."
+
+
+@pytest.mark.parametrize("edit, says", [
+    (lambda t: (t / "info.yaml").write_text(
+        (t / "info.yaml").read_text().replace("yaml_version: 6", "yaml_version: 5")),
+     "yaml_version"),
+    (lambda t: (t / "info.yaml").write_text(
+        "\n".join(l for l in (t / "info.yaml").read_text().split("\n")
+                  if not l.lstrip().startswith("language:"))),
+     "language"),
+    (lambda t: (t / "info.yaml").write_text(
+        (t / "info.yaml").read_text().replace("counter8.v", "gone.v")),
+     "gone.v"),
 ])
-def test_what_tt_reads_missing_is_incomplete(tmp_path, edit):
+def test_info_yaml_tt_refuses_is_rejected(tmp_path, edit, says):
+    ws = make_ws(tmp_path)
+    tree = staged(ws)
+    edit(tree)
+    problems, _ = ttship.ship_problems(tree, ttship.signoff(ws, pdk_hash=pdk_hash()))
+    rejected = [p for p in problems if p.startswith("tt_info_rejected")]
+    assert rejected and says in rejected[0], problems
+
+
+SPEC_HALF = SPEC_10NS.replace(
+    "clock: {period_ns: 10, domains: [clk]}",
+    "clock: {period_ns: 50, operating_hz: 10000000, domains: [clk]}")
+
+
+def test_clock_hz_is_the_design_clock_not_a_tighter_constraint(tmp_path):
+    # signed off at 50 ns (20 MHz) for slack, run at 10 MHz: info.yaml
+    # says 10 MHz (#645)
+    spec = yaml.safe_load(SPEC_HALF)
+    assert ttlib.info_clock_hz(spec) == 10_000_000
+    assert ttlib.info_clock_hz(yaml.safe_load(SPEC_10NS)) == 100_000_000
+    ws = make_ws(tmp_path)
+    (ws / "spec" / "spec.yaml").write_text(SPEC_HALF)
+    ttlib.write_info_yaml(spec, ws / "harden" / "info.yaml", tiles="1x1")
+    tree = staged(ws)
+    assert yaml.safe_load((tree / "info.yaml").read_text())[
+        "project"]["clock_hz"] == 10_000_000
+    info = tree / "info.yaml"
+    info.write_text(info.read_text().replace("clock_hz: 10000000",
+                                             "clock_hz: 20000000"))
+    problems, _ = ttship.ship_problems(
+        tree, ttship.signoff(ws, pdk_hash=pdk_hash()), spec)
+    assert rules(problems) == ["tt_info_mismatch"]
+    assert "10000000 Hz" in problems[0]
+
+
+@pytest.mark.parametrize("edit, refused", [
+    (lambda t: (t / "docs" / "info.md").unlink(), False),
+    (lambda t: (t / "docs" / "info.md").write_text(" \n"), False),
+    (lambda t: [p.unlink() for p in (t / "test").rglob("*") if p.is_file()], False),
+    # TT's own ProjectInfo refuses the same file (#645)
+    (lambda t: (t / "info.yaml").write_text(
+        (t / "info.yaml").read_text().replace("  clock_hz: 100000000\n", "")), True),
+    (lambda t: (t / "info.yaml").write_text(
+        (t / "info.yaml").read_text().replace("  ui[3]: en\n", "")), True),
+])
+def test_what_tt_reads_missing_is_incomplete(tmp_path, edit, refused):
     ws = info_ws(tmp_path)
     tree = staged(ws)
     edit(tree)
@@ -1047,7 +1139,7 @@ def test_what_tt_reads_missing_is_incomplete(tmp_path, edit):
     problems, _ = ttship.ship_problems(tree, sign, spec)
     # an empty test/ also leaves the gate-level test with nothing to run
     assert set(rules(problems)) - {"tt_gl_test_missing"} \
-        == {"tt_info_incomplete"}
+        == {"tt_info_incomplete"} | ({"tt_info_rejected"} if refused else set())
     assert rules(problems).count("tt_info_incomplete") == 1
 
 
