@@ -242,6 +242,7 @@ FIXER_HINTS: dict[str, str] = {
     "no_driver": "rtl",
     "unmapped_cell": "rtl",
     "cell_not_in_liberty": "rtl",
+    "doc_cell_not_in_netlist": "review",
     "must_keep_removed": "rtl",
     "latch": "rtl",
 
