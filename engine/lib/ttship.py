@@ -653,6 +653,84 @@ def clocked_info(text: str, spec: dict | None) -> str:
     return out
 
 
+_PIN_KEY = re.compile(r"(ui|uo|uio)\[[0-7]\]")
+
+
+def pin_names(spec: dict | None) -> dict[str, str]:
+    """The spec's `pin_names` ({'ui[0]': 'ROLL_SW'}): the signal on each TT
+    pin, for TT's datasheet. A key that is not a ui/uo/uio bit or a name
+    that is not one non-empty line raises (spec_lint refuses them too)."""
+    names = spec.get("pin_names") if isinstance(spec, dict) else None
+    if names is None:
+        return {}
+    if not isinstance(names, dict):
+        raise ShipError("spec's pin_names is not a mapping of TT pin to name")
+    for k, v in names.items():
+        if not (isinstance(k, str) and _PIN_KEY.fullmatch(k)):
+            raise ShipError(f"spec's pin_names key {k!r} is not a TT pin "
+                            "(ui[0]..ui[7], uo[0]..uo[7], uio[0]..uio[7])")
+        if not (isinstance(v, str) and v.strip() and "\n" not in v.strip()):
+            raise ShipError(f"spec's pin_names {k} is {v!r}, not one line "
+                            "naming its signal")
+    return {k: " ".join(v.split()) for k, v in names.items()}
+
+
+
+def named_info(text: str, spec: dict | None) -> str:
+    """info.yaml `text` with each pinout entry the spec's `pin_names` names
+    written as `NAME (what harden wrote)`, or NAME alone for an entry harden
+    left blank, by line so its comments stay. The port stays in the entry,
+    so tt_info_mismatch still finds it; an entry already naming NAME is
+    kept. statelib leaves the signed-off passes fresh when pin_names
+    changes, so only the staged copy carries the names. Run after
+    `completed_info`, which writes a line for every pin."""
+    names = pin_names(spec)
+    if not names:
+        return text
+    try:
+        doc = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise ShipError(f"info.yaml is not valid YAML: {exc}") from exc
+    pin = doc.get("pinout") if isinstance(doc, dict) else None
+    if not isinstance(pin, dict):
+        raise ShipError("info.yaml has no pinout block to name the pins in")
+    want = {}
+    for key, name in names.items():
+        entry = pin.get(key)
+        entry = entry.strip() if isinstance(entry, str) else ""
+        if re.search(rf"(?<!\w){re.escape(name)}(?!\w)", entry):
+            continue
+        want[key] = f"{name} ({entry})" if entry else name
+    if not want:
+        return text
+    lines = text.splitlines(keepends=True)
+    head = next((i for i, l in enumerate(lines)
+                 if re.match(r"pinout:\s*(#.*)?$", l)), None)
+    end = len(lines) if head is None else next(
+        (i for i in range(head + 1, len(lines))
+         if re.match(r"[^\s#]", lines[i])), len(lines))
+    done = set()
+    for i in range(head + 1 if head is not None else 0, end):
+        m = re.match(r"(\s+)(\"?)((?:ui|uo|uio)\[[0-7]\])\2:", lines[i])
+        if head is None or not m or m.group(3) not in want:
+            continue
+        key = m.group(3)
+        lines[i] = (f"{m.group(1)}{m.group(2)}{key}{m.group(2)}: "
+                    f"{json.dumps(want[key], ensure_ascii=False)}\n")
+        done.add(key)
+    out = "".join(lines)
+    try:
+        same = done == set(want) and yaml.safe_load(out) == {
+            **doc, "pinout": {**pin, **want}}
+    except yaml.YAMLError:
+        same = False
+    if not same:
+        raise ShipError("naming info.yaml's pins changed more than their "
+                        "entries; write its pinout block in block style, "
+                        "one pin a line")
+    return out
+
+
 def info_source_files(repo: Path, first: str | None = None) -> list[str]:
     """info.yaml's project.source_files: the HDL files in repo/src, by name,
     `first` (when there) ahead of the rest."""
@@ -671,10 +749,10 @@ def staged_info(ws: Path, text: str, repo: Path, skill: str = "vde") -> str:
     msde = skill == "msde"
     hdl = info_source_files(repo, Path(ANALOG_NETLIST).name if msde else None)
     spec = _load_spec(ws / ("top" if msde else "") / "spec" / "spec.yaml")
-    return completed_info(clocked_info(stamped_info(ws, text), spec), {
+    return named_info(completed_info(clocked_info(stamped_info(ws, text), spec), {
         "description": info_description(spec),
         "language": "Analog" if msde else info_language(hdl),
-        "source_files": hdl})
+        "source_files": hdl}), spec)
 
 
 def stage(ws: Path, dest: Path, sign: dict,

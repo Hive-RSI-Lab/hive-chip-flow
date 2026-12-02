@@ -161,6 +161,22 @@ def test_tt_pins_must_be_a_non_empty_mapping_when_present():
     assert speclib.lint_spec(spec2) == []
 
 
+def test_pin_names_and_description_are_linted():
+    ok = {**GOOD_SPEC, "description": "An 8-bit counter.",
+          "pin_names": {"ui[0]": "ROLL_SW", "uio[7]": "LED3"}}
+    assert speclib.lint_spec(ok) == []
+    for bad, kind in (({"description": " "}, "description_bad"),
+                      ({"description": 3}, "description_bad"),
+                      ({"pin_names": {}}, "pin_names_bad"),
+                      ({"pin_names": {"ui[8]": "X"}}, "pin_names_bad"),
+                      ({"pin_names": {"ui_in[0]": "X"}}, "pin_names_bad"),
+                      ({"pin_names": {"ui[0]": ""}}, "pin_names_bad"),
+                      ({"pin_names": {"ui[0]": "A\nB"}}, "pin_names_bad"),
+                      ({"pin_names": ["ROLL_SW"]}, "pin_names_bad")):
+        kinds = {v["kind"] for v in speclib.lint_spec({**GOOD_SPEC, **bad})}
+        assert kinds == {kind}, (bad, kinds)
+
+
 def test_bad_clock_flagged():
     spec = {**GOOD_SPEC, "clock": {"period_ns": -1, "domains": []}}
     kinds = {v["kind"] for v in speclib.lint_spec(spec)}

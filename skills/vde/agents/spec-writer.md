@@ -48,6 +48,10 @@ clock:
                        sigma: 7, source: spec/jitter/<evidence file>}
 must_keep: [<cell/signal name>]   # optional - the optimiser (M7) may not
                                    # remove these
+description: <one line>           # optional - TT's datasheet line
+pin_names:                        # optional - the signal on each TT pin,
+  'ui[0]': ROLL_SW                # staged into info.yaml's pinout as
+                                   # 'ROLL_SW (ui_in[0])'; quote the keys
 ```
 
 Leave `ports`/`clock`/`tt_pins`/`must_keep` to the architect when this run

@@ -1153,6 +1153,52 @@ def test_clocked_info_keeps_comments_and_leaves_a_spec_without_operating_hz():
                                                 "clock_hz": 10_000_000}
 
 
+def test_named_info_writes_names_beside_the_ports_and_keeps_comments():
+    text = ("# top\nproject:\n  title: t\npinout:\n  ui[0]: d[0]  # mine\n"
+            "  \"ui[2]\": \"\"\n  uio[1]: uio_in[1], uio_out[1], uio_oe[1]\n"
+            "  uo[0]: q\n")
+    spec = {"pin_names": {"ui[0]": "ROLL_SW", "ui[2]": "SPARE",
+                          "uio[1]": "BTN", "uo[0]": "q"}}
+    out = ttship.named_info(text, spec)
+    assert out.startswith("# top\n")
+    doc = yaml.safe_load(out)
+    assert doc["pinout"] == {
+        "ui[0]": "ROLL_SW (d[0])", "ui[2]": "SPARE",
+        "uio[1]": "BTN (uio_in[1], uio_out[1], uio_oe[1])",
+        "uo[0]": "q"}                       # already names it: kept
+    assert ttship.named_info(out, spec) == out
+    assert ttship.named_info(text, {}) == text
+    assert ttship.named_info(text, None) == text
+    with pytest.raises(ttship.ShipError):
+        ttship.named_info("project:\n  title: t\npinout: {ui[0]: d}\n",
+                          {"pin_names": {"ui[0]": "A"}})
+    for bad in ({"uo[9]": "X"}, {"foo": "X"}, {"ui[0]": " "}, ["X"]):
+        with pytest.raises(ttship.ShipError, match="pin_names"):
+            ttship.named_info(text, {"pin_names": bad})
+
+
+def test_pin_names_declared_after_harden_are_staged_and_pass(tmp_path):
+    # harden/info.yaml names ports only; pin_names added later leave harden
+    # fresh, so release stages the names and its own checks still find each
+    # port the spec maps to a pin
+    ws = info_ws(tmp_path)
+    kept = (ws / "harden" / "info.yaml").read_text()
+    text = SPEC_10NS + ('description: "An 8-bit counter."\n'
+                        'pin_names: {"ui[3]": ENABLE, "uo[0]": COUNT, "ui[7]": SPARE}\n')
+    (ws / "spec" / "spec.yaml").write_text(text)
+    tree = staged(ws)
+    doc = yaml.safe_load((tree / "info.yaml").read_text())
+    assert doc["pinout"]["ui[3]"] == "ENABLE (en)"
+    assert doc["pinout"]["uo[0]"] == "COUNT (q)"
+    assert doc["pinout"]["ui[7]"] == "SPARE"
+    assert doc["project"]["description"] == "An 8-bit counter."
+    assert (ws / "harden" / "info.yaml").read_text() == kept
+    problems, _ = ttship.ship_problems(
+        tree, ttship.signoff(ws, pdk_hash=pdk_hash()), yaml.safe_load(text))
+    assert problems == []
+    assert ttship.tt_info_errors(tree) == []
+
+
 @pytest.mark.parametrize("edit, refused", [
     (lambda t: (t / "docs" / "info.md").unlink(), False),
     (lambda t: (t / "docs" / "info.md").write_text(" \n"), False),

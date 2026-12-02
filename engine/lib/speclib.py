@@ -26,6 +26,12 @@ exists, is the only artifact early enough):
                                  cover gate must see hit (#80b)
     ports: {name: {dir, width}} optional, loose
     tt_pins: {name: pin}         optional (M4+); a non-empty mapping when present
+    description: str             optional; one line for TT's datasheet
+                                 (info.yaml's project.description)
+    pin_names: {pin: name}       optional; the signal on each TT pin
+                                 ('ui[0]': ROLL_SW), staged into info.yaml's
+                                 pinout as 'ROLL_SW (ui_in[0])'. Neither
+                                 stales a signed-off gate (statelib _spec_sans)
     clock: {period_ns, domains, primary?, operating_hz?}  optional, loose;
                                  primary must name a domain, and is
                                  required by harden when there is more than
@@ -57,6 +63,7 @@ hand the list straight to checklib.report().
 from __future__ import annotations
 
 import math
+import re
 from pathlib import Path
 
 import yaml
@@ -1255,6 +1262,21 @@ def lint_spec(spec: dict, rel_path: str = "spec/spec.yaml") -> list[dict]:
     tt_pins = spec.get("tt_pins")
     if tt_pins is not None and (not isinstance(tt_pins, dict) or not tt_pins):
         bad("tt_pins_empty", "'tt_pins' is present but not a non-empty mapping")
+
+    # words for TT's datasheet, staged into info.yaml by release alone
+    desc = spec.get("description")
+    if desc is not None and (not isinstance(desc, str) or not desc.strip()):
+        bad("description_bad", "'description' must be a non-empty line of text")
+    names = spec.get("pin_names")
+    if names is not None:
+        good = isinstance(names, dict) and bool(names) and all(
+            isinstance(k, str) and re.fullmatch(r"(ui|uo|uio)\[[0-7]\]", k)
+            and isinstance(v, str) and v.strip() and "\n" not in v.strip()
+            for k, v in names.items())
+        if not good:
+            bad("pin_names_bad",
+                "'pin_names' maps TT pins (ui[0]..ui[7], uo[0]..uo[7], "
+                "uio[0]..uio[7]) to a signal name, one line each")
 
     if spec.get("pad_reset_sync") is not None:
         import ttlib  # engine/lib, beside this module
