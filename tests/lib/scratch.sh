@@ -25,7 +25,7 @@
 # field 22) and its pid namespace. Before making a dir, test_scratch removes
 # this user's dirs that look abandoned, and nothing written in them lately:
 #   - owner in our pid namespace, and that pid gone or now another process
-#     (start time differs): nothing written for 10 minutes. The quiet time
+#     (start time differs): nothing written for 30 minutes. The quiet time
 #     covers a run whose shell alone was killed while its pytest goes on.
 #   - anything else (no owner file, from before this or caught between the
 #     mkdir and the write; an owner in another pid namespace, a sandbox or
@@ -59,7 +59,7 @@ scratch_sweep() {
 		*)
 			if [ -n "$_ns" ] && [ "$_ons" = "$_ns" ]; then
 				[ "$(_scratch_starttime "$_pid")" = "$_start" ] && continue
-				_quiet=10
+				_quiet=30
 			fi ;;
 		esac
 		_scratch_quiet "$_d" "$_quiet" || continue

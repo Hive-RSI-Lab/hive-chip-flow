@@ -87,7 +87,7 @@ def test_sigkilled_runs_scratch_goes_at_the_next_start():
         _scratch_once()
         assert os.path.isdir(scratch), \
             "a dir written to just now was swept (its shell's child may live on)"
-        _age(scratch, 11)
+        _age(scratch, 31)
         _scratch_once()
         assert not os.path.exists(scratch), f"{scratch} left behind after SIGKILL"
     finally:
@@ -120,8 +120,8 @@ def test_reused_pid_does_not_keep_a_dir():
         # our own pid, but a start time it never had: the owner is gone
         Path(d, ".chip-flow-owner").write_text(f"{os.getpid()} 1 {_own_ns()}\n")
         _scratch_once()
-        assert os.path.isdir(d), "swept with no 10 min quiet"
-        _age(d, 11)
+        assert os.path.isdir(d), "swept with no 30 min quiet"
+        _age(d, 31)
         _scratch_once()
         assert not os.path.exists(d)
     finally:
@@ -152,5 +152,24 @@ def test_live_owner_keeps_an_old_quiet_dir():
         _age(d, 5 * 60)
         _scratch_once()
         assert os.path.isdir(d)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def test_a_fresh_write_deep_inside_keeps_an_old_dir():
+    """Quiet means nothing under the dir changed, not just its own mtime."""
+    d = tempfile.mkdtemp(prefix="chip-flow-test.", dir="/dev/shm")
+    try:
+        deep = Path(d, "pytest-of-x", "test_y0")
+        deep.mkdir(parents=True)
+        (deep / "log").write_text("x")
+        _age(d, 5 * 60)
+        (deep / "log").write_text("y")
+        os.utime(deep, (time.time() - 5 * 3600,) * 2)
+        _scratch_once()
+        assert os.path.isdir(d), "a dir with a file written just now was swept"
+        _age(d, 5 * 60)
+        _scratch_once()
+        assert not os.path.exists(d)
     finally:
         shutil.rmtree(d, ignore_errors=True)
