@@ -246,14 +246,17 @@ def test_datasheet_words_leave_hardened_gates_fresh(tmp_path):
                      + extra, encoding="utf-8")
         return (statelib._norm_json_canonical_sans_formal(p),
                 statelib._norm_json_canonical_fpga(p),
+                statelib._norm_json_canonical_sans_doc(p),  # #664
                 statelib._norm_json_canonical(p))
     bare = digest("")
     named = digest("description: A die.\npin_names: {\"ui[0]\": ROLL_SW}\n")
-    assert named[:2] == bare[:2]
-    assert named[2] != bare[2]
+    assert named[:3] == bare[:3]
+    assert named[3] != bare[3]
     titled = digest("title: Hive Pulse\n")  # #662
-    assert titled[:2] == bare[:2]
-    assert titled[2] != bare[2]
+    assert titled[:3] == bare[:3]
+    assert titled[3] != bare[3]
+    # sans_doc keeps formal: (formal, mutate, cover and xprop read it)
+    assert digest("formal: {depth: 9}\n")[2] != bare[2]
     assert digest("tt_pins: {clk: clk}\n")[0] != bare[0]
 
 

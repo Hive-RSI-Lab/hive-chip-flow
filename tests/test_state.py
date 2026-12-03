@@ -322,7 +322,8 @@ def test_formal_gate_hash_covers_a_spec_yaml_depth_edit(tmp_path):
         encoding="utf-8")
     fresh_after, _ = state_mod.run(["freshness", "--workspace", str(ws)])
     assert fresh_after["gates"]["formal"]["hash_valid"] is False
-    assert "spec_yaml" in fresh_after["gates"]["formal"]["changed_inputs"]
+    assert "spec_yaml_sans_doc" in fresh_after["gates"]["formal"][
+        "changed_inputs"]
 
 
 @pytest.mark.parametrize("gate,stale", [
@@ -438,6 +439,42 @@ def test_vde_formal_key_only_edit_stales_only_its_readers(tmp_path):
     state_mod.run(["edit", "--workspace", str(ws),
                    "--class", "spec_formal_edit"])
     assert _not_fresh(ws) == readers
+
+
+@pytest.mark.parametrize("extra", [
+    "title: Hive Pulse\n",
+    "description: A die.\n",
+    "pin_names: {\"ui[0]\": ROLL_SW}\n",
+])
+def test_vde_datasheet_word_edit_stales_only_spec_lint(tmp_path, extra):
+    """#664: title, description and pin_names feed only release's info.yaml.
+    formal, mutate, cover and xprop read `formal:`, so they can't take
+    sans_formal, but they take spec_yaml_sans_doc, which drops these words:
+    adding one to a signed-off block leaves every gate but spec_lint fresh
+    (spec_lint lints them, so it hashes the whole file)."""
+    ws = _vde_ws_with_passes(tmp_path)
+    (ws / "spec" / "spec.yaml").write_text(VDE_SPEC + extra,
+                                           encoding="utf-8")
+    assert _not_fresh(ws) == {"spec_lint"}
+
+
+def test_vde_records_before_sans_doc_stay_fresh(tmp_path):
+    """spec_yaml_sans_doc supersedes spec_yaml: a pass recorded before #664
+    hashed the whole spec under spec_yaml, and stays fresh until the spec
+    changes; then it is stale as before."""
+    ws = _vde_ws_with_passes(tmp_path)
+    sp = ws / "state.json"
+    st = json.loads(sp.read_text(encoding="utf-8"))
+    _rel, whole = statelib.hash_kind(ws, "spec_yaml", statelib.load_map())
+    for g in ("formal", "mutate", "cover", "xprop"):
+        inputs = st["gates"][g]["last"]["inputs"]
+        inputs.pop("spec_yaml_sans_doc")
+        inputs["spec_yaml"] = whole
+    sp.write_text(json.dumps(st), encoding="utf-8")
+    assert _not_fresh(ws) == set()
+    (ws / "spec" / "spec.yaml").write_text(
+        VDE_SPEC.replace("depth: 20", "depth: 40"), encoding="utf-8")
+    assert {"formal", "mutate", "cover", "xprop"} <= _not_fresh(ws)
 
 
 @pytest.mark.parametrize("edit", [

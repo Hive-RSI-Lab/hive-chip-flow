@@ -290,6 +290,16 @@ def _norm_json_canonical_fpga(path: Path) -> bytes:
     return _spec_sans(path, ("formal",))
 
 
+def _norm_json_canonical_sans_doc(path: Path) -> bytes:
+    """The spec as a vde gate that reads `formal:` (formal, mutate, cover,
+    xprop) sees it: the whole file, `formal:` and `fpga:` kept, minus only
+    what _spec_sans drops for every gate - the datasheet words (title,
+    description, pin_names), clock.operating_hz and a requirement's
+    source/note, which none of them reads. A title-only edit leaves their
+    passes fresh (#664); a depth edit still stales them."""
+    return _spec_sans(path, ())
+
+
 def _norm_json_canonical_sans_macro_timing(path: Path) -> bytes:
     """json_canonical of spec.yaml minus its top-level `macro_timing:` (#588):
     the macro's liberty view (pins, arcs, clocks, period_margin), which only
@@ -556,6 +566,7 @@ NORMALIZERS = {
     "json_canonical": _norm_json_canonical,
     "json_canonical_sans_formal": _norm_json_canonical_sans_formal,
     "json_canonical_fpga": _norm_json_canonical_fpga,
+    "json_canonical_sans_doc": _norm_json_canonical_sans_doc,
     "json_canonical_sans_macro_timing": _norm_json_canonical_sans_macro_timing,
     "json_canonical_sans_roots": _norm_json_canonical_sans_roots,
     "harden_signoff": _norm_harden_signoff,

@@ -62,6 +62,11 @@
 #                    `title:`, `description:` and `pin_names:` (info.yaml's
 #                    datasheet words, #662), which only spec_lint and release
 #                    read.
+#   json_canonical_sans_doc
+#                    json_canonical of spec.yaml minus only those words,
+#                    clock.operating_hz and a requirement's source/note,
+#                    `formal:` and `fpga:` kept (kind spec_yaml_sans_doc,
+#                    #664): what formal, mutate, cover and xprop read.
 #   json_canonical_fpga
 #                    json_canonical_sans_formal with `fpga:` kept (kind
 #                    spec_yaml_fpga): what check_fpga.py depends on.
@@ -114,6 +119,11 @@ artifact_kinds:
                           norm: json_canonical_sans_formal}
   # sans_formal with `fpga:` kept: what the fpga gate (#96) reads
   spec_yaml_fpga: {path: "spec/spec.yaml", norm: json_canonical_fpga}
+  # the whole file but its datasheet words (#664): what a vde gate that
+  # reads `formal:` takes, so a title or pin-name edit doesn't stale it. It
+  # supersedes spec_yaml: records made before it stay fresh (header).
+  spec_yaml_sans_doc: {path: "spec/spec.yaml", norm: json_canonical_sans_doc,
+                       supersedes: spec_yaml}
   # the same file minus `macro_timing:` (#588): the macro's liberty view
   # (pins, arcs, clocks, period_margin), which only msde's macro_lib and
   # top gates read (through analog_spec). The ade gates that don't read it
@@ -254,34 +264,37 @@ gate_inputs:
     # dir_text hash already covers it.
     # spec_yaml_sans_formal: none of these reads spec.yaml's `formal:` key,
     # so an edit to only that key (the formal fix loop's depth change) leaves
-    # them fresh; spec_lint and formal keep the whole file.
+    # them fresh; spec_lint keeps the whole file, and formal, mutate, cover
+    # and xprop take spec_yaml_sans_doc: all of it but the datasheet words
+    # (title, description, pin_names) and the rest no gate reads (#664).
     lint:      [rtl, spec_yaml_sans_formal]
     sim:       [rtl, tb, spec_yaml_sans_formal]
     holdout:   [rtl, holdout, spec_yaml_sans_formal]
     # mutate re-runs each mutant the tests let survive against formal/*.sv
     # as a bounded bmc at formal.depth (#82a), so it reads formal/ and the
-    # whole spec.yaml: a depth or assert edit can change its kill rate.
-    mutate:    [rtl, tb, formal, spec_yaml, mutant_rulings]
+    # spec.yaml with formal: kept: a depth or assert edit can change its
+    # kill rate.
+    mutate:    [rtl, tb, formal, spec_yaml_sans_doc, mutant_rulings]
     # spec_yaml (M5, added): check_formal.py also reads `top` and this
     # block's own `formal: {depth}` from spec.yaml - a depth-only edit
     # (the fix loop's own sanctioned way to close a bounded-not-proven or
     # cover_not_reached finding, fix_dispatch.DOMAINS["formal"]) touches no
     # file under formal/ or rtl/ at all, and without this a stale recorded
     # PASS from before the depth changed would still read as fresh.
-    formal:    [rtl, formal, spec_yaml]
+    formal:    [rtl, formal, spec_yaml_sans_doc]
     # cover reads `top` and `cover: {line_min, toggle_min, fsm_min, expr_min}`, synth reads
     # `top`: both used to have no spec input at all, so a threshold or top
-    # edit left their passes fresh. cover takes the whole file, so a
+    # edit left their passes fresh. cover takes spec_yaml_sans_doc, so a
     # `formal:` edit stales it too (spec_formal_edit's own set). It builds
     # cover/*.sv (bound SV cover points, #80b) in with rtl/. It runs the
     # holdout tests too and reports their merged coverage (#80c).
-    cover:     [rtl, tb, holdout, cover_points, spec_yaml]
+    cover:     [rtl, tb, holdout, cover_points, spec_yaml_sans_doc]
     # reset_indep reads `top` and the sim seed from spec.yaml, as sim does
     # (#84); a `formal:` edit leaves it fresh.
     reset_indep: [rtl, tb, spec_yaml_sans_formal]
     # xprop reads ports, sim.reset and sim.x_ok AND formal.reset_cycles,
-    # depth and x_init_ok (#84), so it takes the whole file.
-    xprop:     [rtl, spec_yaml]
+    # depth and x_init_ok (#84), so it takes spec_yaml_sans_doc.
+    xprop:     [rtl, spec_yaml_sans_doc]
     # a spec with tt_pins is synthesized by LibreLane's own flow up to
     # pre-PnR STA (#63), on the config harden builds: the override, the
     # design SDC and the PDK's LibreLane config go in. Not harden_config,
