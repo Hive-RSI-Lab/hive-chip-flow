@@ -1688,6 +1688,15 @@ _PINOUT_KEY = {"ui_in": "ui", "uo_out": "uo", "uio_in": "uio",
                "uio_out": "uio", "uio_oe": "uio"}
 
 
+def info_title(spec: dict) -> str:
+    """info.yaml's project.title, the heading of TT's datasheet: the spec's
+    `title` (#662), else its top."""
+    title = spec.get("title")
+    if isinstance(title, str) and title.strip():
+        return " ".join(title.split())
+    return spec.get("top", "")
+
+
 def info_clock_hz(spec: dict) -> int:
     """info.yaml's project.clock_hz for `spec`: the clock the design runs
     at, clock.operating_hz when the spec gives one (a constraint tighter
@@ -1753,7 +1762,7 @@ def write_info_yaml(spec: dict, dest: Path, tiles: str | None = None) -> None:
     tt_pins uses."""
     import yaml
     ua = ua_pins(spec)
-    project = {"title": spec.get("top", ""), "top_module":
+    project = {"title": info_title(spec), "top_module":
                wrapper_name(spec), "tiles": tiles or spec_tiles(spec),
                "clock_hz": info_clock_hz(spec)}
     if ua:

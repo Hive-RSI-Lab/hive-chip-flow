@@ -165,7 +165,10 @@ def test_pin_names_and_description_are_linted():
     ok = {**GOOD_SPEC, "description": "An 8-bit counter.",
           "pin_names": {"ui[0]": "ROLL_SW", "uio[7]": "LED3"}}
     assert speclib.lint_spec(ok) == []
-    for bad, kind in (({"description": " "}, "description_bad"),
+    assert speclib.lint_spec({**ok, "title": "Hive Pulse"}) == []
+    for bad, kind in (({"title": " "}, "title_bad"),
+                      ({"title": ["Hive"]}, "title_bad"),
+                      ({"description": " "}, "description_bad"),
                       ({"description": 3}, "description_bad"),
                       ({"pin_names": {}}, "pin_names_bad"),
                       ({"pin_names": {"ui[8]": "X"}}, "pin_names_bad"),

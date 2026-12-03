@@ -1294,6 +1294,60 @@ def test_operating_hz_declared_after_harden_is_staged(tmp_path):
     assert "tt_info_mismatch" not in rules(problems)
 
 
+def test_spec_title_is_staged_and_held_and_absent_stages_as_today(tmp_path):
+    # #662: TT's datasheet heading is project.title; a spec's `title`
+    # replaces the top's name, one without the key stages what it did
+    ws = make_ws(tmp_path)
+    today = staged(ws).joinpath("info.yaml").read_text()
+    spec_text = (ws / "spec" / "spec.yaml").read_text()
+    spec = yaml.safe_load(spec_text)
+    assert yaml.safe_load(today)["project"]["title"] == spec["top"]
+    ws2 = make_ws(tmp_path / "titled")
+    (ws2 / "spec" / "spec.yaml").write_text(
+        spec_text + "title: \"Hive  Pulse\"\n")
+    kept = (ws2 / "harden" / "info.yaml").read_text()
+    tree = staged(ws2)
+    info = tree / "info.yaml"
+    titled = yaml.safe_load(info.read_text())
+    assert titled["project"]["title"] == "Hive Pulse"
+    assert {**titled, "project": {**titled["project"], "title": spec["top"]}} \
+        == yaml.safe_load(today)
+    assert (ws2 / "harden" / "info.yaml").read_text() == kept
+    spec2 = yaml.safe_load((ws2 / "spec" / "spec.yaml").read_text())
+    sign = ttship.signoff(ws2, pdk_hash=pdk_hash())
+    problems, _ = ttship.ship_problems(tree, sign, spec2)
+    assert "tt_info_mismatch" not in rules(problems)
+    info.write_text(info.read_text().replace("Hive Pulse", "Other"))
+    problems, _ = ttship.ship_problems(tree, sign, spec2)
+    assert rules(problems) == ["tt_info_mismatch"]
+    assert "'Hive Pulse'" in problems[0]
+    # a spec without title holds nothing on it
+    problems, _ = ttship.ship_problems(tree, sign, spec)
+    assert "tt_info_mismatch" not in rules(problems)
+
+
+def test_write_info_yaml_takes_the_spec_title_else_top(tmp_path):
+    spec = yaml.safe_load(SPEC_10NS)
+    ttlib.write_info_yaml(spec, tmp_path / "a.yaml", tiles="1x1")
+    ttlib.write_info_yaml({**spec, "title": "Hive Pulse"},
+                          tmp_path / "b.yaml", tiles="1x1")
+    a = yaml.safe_load((tmp_path / "a.yaml").read_text())
+    b = yaml.safe_load((tmp_path / "b.yaml").read_text())
+    assert a["project"]["title"] == spec["top"]
+    assert b["project"]["title"] == "Hive Pulse"
+    assert {**b, "project": {**b["project"], "title": spec["top"]}} == a
+
+
+def test_titled_info_keeps_comments_and_quotes_the_title():
+    text = "# top\nproject:\n  title: t  # mine\n  clock_hz: 5\n"
+    out = ttship.titled_info(text, {"title": "A: B #1"})
+    assert out.startswith("# top\n") and "clock_hz: 5" in out
+    assert yaml.safe_load(out)["project"] == {"title": "A: B #1", "clock_hz": 5}
+    assert ttship.titled_info(out, {"title": "A: B #1"}) == out
+    assert ttship.titled_info(text, {"top": "t"}) == text
+    assert ttship.titled_info(text, None) == text
+
+
 def test_clocked_info_keeps_comments_and_leaves_a_spec_without_operating_hz():
     text = "# top\nproject:\n  title: t  # mine\n  clock_hz: 20000000\n"
     half = {"clock": {"period_ns": 50, "operating_hz": 10_000_000}}

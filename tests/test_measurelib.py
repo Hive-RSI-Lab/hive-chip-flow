@@ -251,6 +251,9 @@ def test_datasheet_words_leave_hardened_gates_fresh(tmp_path):
     named = digest("description: A die.\npin_names: {\"ui[0]\": ROLL_SW}\n")
     assert named[:2] == bare[:2]
     assert named[2] != bare[2]
+    titled = digest("title: Hive Pulse\n")  # #662
+    assert titled[:2] == bare[:2]
+    assert titled[2] != bare[2]
     assert digest("tt_pins: {clk: clk}\n")[0] != bare[0]
 
 

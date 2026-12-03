@@ -689,6 +689,51 @@ def completed_info(text: str, project: dict) -> str:
     return out
 
 
+def _project_set(text: str, key: str, value, what: str) -> str:
+    """info.yaml `text` with project.`key` set to `value` by line, so its
+    comments stay; `what` names it in the errors. A file already holding
+    `value` is returned as it is."""
+    try:
+        doc = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise ShipError(f"info.yaml is not valid YAML: {exc}") from exc
+    if not isinstance(doc, dict) or not isinstance(doc.get("project"), dict):
+        raise ShipError(f"info.yaml has no project block to write the {what} in")
+    if doc["project"].get(key) == value:
+        return text
+    lines = text.splitlines(keepends=True)
+    head = next((i for i, l in enumerate(lines)
+                 if re.match(r"project:\s*(#.*)?$", l)), None)
+    if head is None:
+        raise ShipError(f"info.yaml's project block is not in block style, "
+                        f"so the {what} can't be written by line")
+    end = next((i for i in range(head + 1, len(lines))
+                if re.match(r"[^\s#]", lines[i])), len(lines))
+    children = [i for i in range(head + 1, end)
+                if re.match(r"\s+[^\s#]", lines[i])]
+    indent = re.match(r"\s*", lines[children[0]]).group() if children else "  "
+    new = f"{indent}{key}: {json.dumps(value, ensure_ascii=False)}\n"
+    found = [i for i in children if re.match(
+        rf"{re.escape(indent)}([\"']?){re.escape(key)}\1:", lines[i])]
+    if found:
+        lines[found[0]] = new
+    else:
+        at = children[-1] if children else head
+        if not lines[at].endswith("\n"):
+            lines[at] += "\n"
+        lines.insert(at + 1, new)
+    out = "".join(lines)
+    want = {**doc, "project": {**doc["project"], key: value}}
+    try:
+        same = yaml.safe_load(out) == want
+    except yaml.YAMLError:
+        same = False
+    if not same:
+        raise ShipError(f"writing the {what} into info.yaml changed more than "
+                        f"{key}; make its {key} a single line")
+    return out
+
+
 def clocked_info(text: str, spec: dict | None) -> str:
     """info.yaml `text` with project.clock_hz set to the spec's
     clock.operating_hz, by line so its comments stay. statelib leaves the
@@ -701,44 +746,18 @@ def clocked_info(text: str, spec: dict | None) -> str:
     hz = clock.get("operating_hz") if isinstance(clock, dict) else None
     if isinstance(hz, bool) or not isinstance(hz, int) or hz <= 0:
         return text
-    try:
-        doc = yaml.safe_load(text)
-    except yaml.YAMLError as exc:
-        raise ShipError(f"info.yaml is not valid YAML: {exc}") from exc
-    if not isinstance(doc, dict) or not isinstance(doc.get("project"), dict):
-        raise ShipError("info.yaml has no project block to write the clock in")
-    if doc["project"].get("clock_hz") == hz:
+    return _project_set(text, "clock_hz", hz, "clock")
+
+
+def titled_info(text: str, spec: dict | None) -> str:
+    """info.yaml `text` with project.title set to the spec's `title` (#662),
+    the heading of TT's datasheet, by line so its comments stay. statelib
+    leaves the signed-off passes fresh when title changes, so harden/info.yaml
+    may still carry the top's name; only the staged copy needs the title. A
+    spec without one leaves `text` as it is."""
+    if not (isinstance(spec, dict) and spec.get("title") is not None):
         return text
-    lines = text.splitlines(keepends=True)
-    head = next((i for i, l in enumerate(lines)
-                 if re.match(r"project:\s*(#.*)?$", l)), None)
-    if head is None:
-        raise ShipError("info.yaml's project block is not in block style, "
-                        "so the clock can't be written by line")
-    end = next((i for i in range(head + 1, len(lines))
-                if re.match(r"[^\s#]", lines[i])), len(lines))
-    children = [i for i in range(head + 1, end)
-                if re.match(r"\s+[^\s#]", lines[i])]
-    indent = re.match(r"\s*", lines[children[0]]).group() if children else "  "
-    new = f"{indent}clock_hz: {hz}\n"
-    found = [i for i in children if lines[i].startswith(indent + "clock_hz:")]
-    if found:
-        lines[found[0]] = new
-    else:
-        at = children[-1] if children else head
-        if not lines[at].endswith("\n"):
-            lines[at] += "\n"
-        lines.insert(at + 1, new)
-    out = "".join(lines)
-    want = {**doc, "project": {**doc["project"], "clock_hz": hz}}
-    try:
-        same = yaml.safe_load(out) == want
-    except yaml.YAMLError:
-        same = False
-    if not same:
-        raise ShipError("writing the clock into info.yaml changed more than "
-                        "clock_hz; make its clock_hz a single line")
-    return out
+    return _project_set(text, "title", ttlib.info_title(spec), "title")
 
 
 _PIN_KEY = re.compile(r"(ui|uo|uio)\[[0-7]\]")
@@ -837,7 +856,8 @@ def staged_info(ws: Path, text: str, repo: Path, skill: str = "vde") -> str:
     msde = skill == "msde"
     hdl = info_source_files(repo, Path(ANALOG_NETLIST).name if msde else None)
     spec = _load_spec(ws / ("top" if msde else "") / "spec" / "spec.yaml")
-    return named_info(completed_info(clocked_info(stamped_info(ws, text), spec), {
+    return named_info(completed_info(titled_info(clocked_info(
+        stamped_info(ws, text), spec), spec), {
         "description": info_description(spec),
         "language": "Analog" if msde else info_language(hdl),
         "source_files": hdl}), spec)
@@ -1639,6 +1659,12 @@ def _info_problems(repo: Path, spec: dict | None) -> list[str]:
             f"tt_info_mismatch: info.yaml's project.clock_hz is {hz}, the "
             f"spec's clock is {ttlib.info_clock_hz(spec)} Hz "
             "(clock.operating_hz, else round(1e9 / clock.period_ns))")
+    if isinstance(spec, dict) and spec.get("title") is not None \
+            and project.get("title") != ttlib.info_title(spec):
+        problems.append(
+            f"tt_info_mismatch: info.yaml's project.title is "
+            f"{project.get('title')!r}, the spec's title is "
+            f"{ttlib.info_title(spec)!r} - stage it again")
     for key, names in (ttlib.tt_pinout_ports(spec) if spec else {}).items():
         entry = pinout.get(key)
         if not isinstance(entry, str) or not entry.strip():
@@ -1664,7 +1690,7 @@ def _info_problems(repo: Path, spec: dict | None) -> list[str]:
         problems += [f"tt_info_rejected: TT's ProjectInfo refuses info.yaml: "
                      f"{err} - stage it again, which writes yaml_version, "
                      "description, language, source_files and blank pins; "
-                     "what staging doesn't write (title, tiles, top_module) "
+                     "what staging doesn't write (tiles, top_module) "
                      "goes in harden's info.yaml"
                      for err in tt_info_errors(repo)]
     return problems
