@@ -157,14 +157,22 @@ def _marked(text: str) -> str:
     return f"{head}\n# chip-flow-staged sha256={_wf_hash(text)}\n{rest}"
 
 
-def _refresh_generated(wf: Path, current: str | None) -> None:
+def _own(text: str) -> bool:
+    """A workflow release did not stage: no marker and no header."""
+    return WF_MARKER.search(text) is None and WF_HEADER not in text
+
+
+def _refresh_generated(wf: Path, current) -> None:
     """Remove each workflow under `wf` that release staged and nobody edited,
     so staging writes the current template in its place. One a person edited
-    stays when it was staged from the template `current` is; one staged from
+    stays when it was staged from one of the templates in `current` (the
+    texts release stages now; None entries are skipped); one staged from
     an older template (or before the marker, so its edits can't be told
     apart) raises WorkflowEditedError. A workflow without the header is the
     person's own and stays."""
-    want = _wf_hash(current) if current is not None else None
+    if current is None or isinstance(current, str):
+        current = [current]
+    want = {_wf_hash(c) for c in current if c is not None}
     for p in sorted(wf.glob("*.y*ml")):
         text = p.read_text(encoding="utf-8")
         m = WF_MARKER.search(text)
@@ -173,7 +181,7 @@ def _refresh_generated(wf: Path, current: str | None) -> None:
         if m and m.group(1) == _wf_hash(text):
             p.unlink()
             continue
-        if m and m.group(1) == want:
+        if m and m.group(1) in want:
             continue
         rel = Path(*p.parts[-3:]).as_posix()
         why = ("was staged from an older template and then edited" if m else
@@ -183,6 +191,37 @@ def _refresh_generated(wf: Path, current: str | None) -> None:
             f"{rel} {why}: merge your edits into the current template "
             f"(delete {rel} and re-run release to get it), or drop its "
             "chip-flow-staged and 'Staged by' lines to keep it as your own")
+
+
+# What TT's template repo has beside the GDS workflow and release stages
+# too, as the template has them (engine/reference/tt/VENDORED.md): its
+# LICENSE, and the docs workflow (TT's datasheet build) and test workflow
+# (the cocotb test on src/, with no GATES) under .github/workflows.
+TEMPLATE_WORKFLOWS = ("docs.yaml", "test.yaml")
+
+
+def template_workflows(test_makefile: str | None) -> dict[str, str]:
+    """{name: marked text} of TEMPLATE_WORKFLOWS to stage. test.yaml runs a
+    plain `make` in test/, so it is left out when there is no test/Makefile
+    (`test_makefile` None) or it is the old GATES-guarded one, which stops
+    any make without GATES=yes (`tt_gl_make_unguarded`)."""
+    out = {}
+    for name in TEMPLATE_WORKFLOWS:
+        if name == "test.yaml" and (test_makefile is None
+                                    or _GATES_GUARD.search(test_makefile)):
+            continue
+        out[name] = _marked((ttlib.TEMPLATE_DIR / ".github" / "workflows"
+                             / name).read_text(encoding="utf-8"))
+    return out
+
+
+def license_source(ws: Path, *kept: Path) -> tuple[Path, str | None]:
+    """(file, workspace path) for the staged LICENSE: the first of `kept`
+    that exists (the block's own), else the vendored template's (None)."""
+    for p in kept:
+        if p.is_file():
+            return p, p.relative_to(ws).as_posix()
+    return ttlib.TEMPLATE_DIR / "LICENSE", None
 
 
 def _sha256(path: Path) -> str | None:
@@ -807,7 +846,9 @@ def staged_info(ws: Path, text: str, repo: Path, skill: str = "vde") -> str:
 def stage(ws: Path, dest: Path, sign: dict,
           sources: dict | None = None) -> list[str]:
     """Write the TT repo tree for this tile at `dest`; return the paths
-    written (relative to dest). A workflow release staged and nobody edited is
+    written (relative to dest). It carries LICENSE (`license_source`) and,
+    beside gds.yaml, the template's docs and test workflows
+    (`template_workflows`). A workflow release staged and nobody edited is
     rewritten from the current template; any other is kept, except one edited
     after staging from an older template (`_refresh_generated`). `sources`,
     if given, gets tree path -> the workspace file it came from."""
@@ -865,17 +906,28 @@ def stage(ws: Path, dest: Path, sign: dict,
     if (ws / sign["gl"]).is_file():
         put(f"gl/{top}.v", (ws / sign["gl"]).read_bytes(), sign["gl"])
     _stage_gl_test(ws, put, info_source_files(dest))
+    lic, lic_src = license_source(ws, ws / "LICENSE")
+    put("LICENSE", lic.read_bytes(), lic_src)
     wf = dest / ".github" / "workflows"
     current = _marked(default_workflow(
         tools_ref=sign.get("tt_support_tools"),
         verilog_path="gl/${{ steps.top_module.outputs.TOP_MODULE }}.v",
         gl_test_pdk=sign["open_pdks"], pdk=sign["pdk"])) if sign.get("open_pdks") else None
-    _refresh_generated(wf, current)
-    if not any(wf.glob("*.y*ml")):
-        if current is None:
-            raise ShipError("no open_pdks commit for the signed-off run, so "
-                            "there is no PDK to run its gate-level test on")
-        put(".github/workflows/gds.yaml", current.encode("utf-8"))
+    mk = dest / "test" / "Makefile"
+    extra = template_workflows(mk.read_text(encoding="utf-8")
+                               if "test/Makefile" in sources else None)
+    _refresh_generated(wf, [current, *extra.values()])
+    # A workflow of the person's own means they keep the workflows: none
+    # is added beside it. Otherwise each missing one is staged.
+    if not any(_own(p.read_text(encoding="utf-8")) for p in wf.glob("*.y*ml")):
+        if not (wf / "gds.yaml").exists():
+            if current is None:
+                raise ShipError("no open_pdks commit for the signed-off run, so "
+                                "there is no PDK to run its gate-level test on")
+            put(".github/workflows/gds.yaml", current.encode("utf-8"))
+        for name, text in extra.items():
+            if not (wf / name).exists():
+                put(f".github/workflows/{name}", text.encode("utf-8"))
     return written
 
 
@@ -1010,6 +1062,8 @@ def stage_analog(ws: Path, dest: Path, sign: dict,
     info.yaml is tt/info.yaml, else top/harden/info.yaml, with its author
     written (`stamped_info`); docs/info.md is tt/docs/info.md, else
     ttlib.info_md of top/spec/spec.yaml; test/ is tt/test/*, else tb/*;
+    LICENSE is tt/LICENSE, else the block's LICENSE, else the analog
+    template's;
     the workflow is tt/workflows/*, else the custom_gds default; one already
     in the tree is kept or refreshed as stage() does. Also removes what only the digital
     template uses: src/config.json and the fpga workflow, which can't build a
@@ -1081,6 +1135,12 @@ def stage_analog(ws: Path, dest: Path, sign: dict,
         verilog_path = "gl/${{ steps.top_module.outputs.TOP_MODULE }}.v"
     else:
         verilog_path = ANALOG_NETLIST
+    lic, lic_src = license_source(ws, tt / "LICENSE", ws / "LICENSE")
+    if lic_src is None:
+        lic = ttlib.TT_DIR / "ttgf-analog-template" / "LICENSE"
+    shutil.copyfile(lic, dest / "LICENSE")
+    written.append("LICENSE")
+    sources["LICENSE"] = lic_src
     wf = dest / ".github" / "workflows"
     kept_wf = sorted((tt / "workflows").glob("*.y*ml")) if (tt / "workflows").is_dir() else []
     current = _marked(default_workflow(tools_ref=sign.get("tt_support_tools"),

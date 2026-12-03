@@ -286,6 +286,64 @@ def test_staged_workflow_carries_its_own_hash(tmp_path):
     assert staged_wf(ws).startswith("name: gds\n# chip-flow-staged sha256=")
 
 
+def test_stage_writes_the_template_licence_and_docs_and_test_workflows(tmp_path):
+    # TT's template repo has LICENSE and docs/test workflows beside gds.yaml;
+    # the staged tree carries them, the workflows marked as staged.
+    ws = make_ws(tmp_path)
+    problems, rec = ttship.release_check(ws, pdk_hash=pdk_hash())
+    assert problems == [], problems
+    repo = ws / "release" / "tt"
+    tmpl = ttlib.TEMPLATE_DIR
+    assert (repo / "LICENSE").read_bytes() == (tmpl / "LICENSE").read_bytes()
+    assert rec["sources"]["LICENSE"] is None
+    for name in ttship.TEMPLATE_WORKFLOWS:
+        text = (repo / ".github/workflows" / name).read_text()
+        assert ttship.WF_MARKER.sub("", text, count=1) == (
+            tmpl / ".github/workflows" / name).read_text()
+        assert f".github/workflows/{name}" in rec["staged"]
+    assert "TinyTapeout/tt-gds-action/docs@" in (
+        repo / ".github/workflows/docs.yaml").read_text()
+
+
+def test_stage_keeps_the_blocks_own_licence(tmp_path):
+    ws = make_ws(tmp_path)
+    (ws / "LICENSE").write_text("MIT, the block's own\n")
+    _, rec = ttship.release_check(ws, pdk_hash=pdk_hash())
+    assert (ws / "release/tt/LICENSE").read_text() == "MIT, the block's own\n"
+    assert rec["sources"]["LICENSE"] == "LICENSE"
+
+
+def test_template_workflows_refresh_and_keep_edits_like_gds(tmp_path):
+    ws = make_ws(tmp_path)
+    repo = staged(ws)
+    docs = repo / ".github/workflows/docs.yaml"
+    edited = docs.read_text().replace("ubuntu-24.04", "ubuntu-latest", 1)
+    docs.write_text(edited)
+    problems, rec = ttship.release_check(ws, pdk_hash=pdk_hash())
+    assert problems == [], problems
+    assert docs.read_text() == edited          # an edit of the current one stays
+    assert ".github/workflows/test.yaml" in rec["staged"]   # unedited: rewritten
+    (repo / ".github/workflows/test.yaml").unlink()
+    ttship.release_check(ws, pdk_hash=pdk_hash())
+    assert (repo / ".github/workflows/test.yaml").is_file()   # missing: staged
+
+
+def test_no_template_workflow_beside_a_persons_own(tmp_path):
+    ws = make_ws(tmp_path)
+    plant(ws, TEMPLATE_WF)
+    ttship.release_check(ws, pdk_hash=pdk_hash())
+    wf = ws / "release/tt/.github/workflows"
+    assert sorted(p.name for p in wf.iterdir()) == ["gds.yaml"]
+
+
+def test_no_test_workflow_with_a_gates_guarded_makefile():
+    # the old guarded Makefile stops a plain make: test.yaml would die there
+    guarded = "$(error run with GATES=yes)\n"
+    assert set(ttship.template_workflows(guarded)) == {"docs.yaml"}
+    assert set(ttship.template_workflows(None)) == {"docs.yaml"}
+    assert set(ttship.template_workflows("all:\n")) == {"docs.yaml", "test.yaml"}
+
+
 # ---------------------------------------------------------------- re-harden
 
 def test_template_workflow_refused_for_librelane_3_0_14(tmp_path):

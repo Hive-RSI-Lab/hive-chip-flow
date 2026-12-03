@@ -5,11 +5,14 @@ Fetched with git, pinned at these commits (M4, docs/design.md "### M4."):
 - `ttgf-verilog-template/` from
   https://github.com/TinyTapeout/ttgf-verilog-template
   @ `e60b92cd8a1e74a1f0cc5e71e113fe2f263a1084` (2026-09-18) - Apache-2.0
-  (`LICENSE`). Only `src/config.json` (the fixed LibreLane config every TT
-  GF180 project starts from) and `info.yaml` (the pin/tile schema
-  `ttlib.py` reads structurally, never typed by hand) are kept; the rest of
-  the template (the example RTL, the cocotb test scaffold, CI config) is not
-  needed here.
+  (`LICENSE`). Kept: `src/config.json` (the fixed LibreLane config every TT
+  GF180 project starts from), `info.yaml` (the pin/tile schema
+  `ttlib.py` reads structurally, never typed by hand), and
+  `.github/workflows/docs.yaml` and `test.yaml`, which release stages
+  beside its own gds.yaml with `LICENSE` so the staged tree has what a repo
+  made from the template has (`ttship.TEMPLATE_WORKFLOWS`). The rest of the
+  template (the example RTL, the cocotb test scaffold, its gds and fpga
+  workflows) is not needed here.
 
 - `ttgf-analog-template/` from
   https://github.com/TinyTapeout/ttgf-analog-template
