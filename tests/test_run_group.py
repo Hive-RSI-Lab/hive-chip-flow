@@ -126,17 +126,17 @@ def test_stalled_tool_is_ended_on_no_progress_not_the_wall(fast_poll):
 
 def test_working_tool_outlives_its_stall_window(fast_poll):
     # spins on CPU for twice the stall window: never a hang, however slow
-    spin = ("import time; e = time.monotonic() + 2\n"
+    spin = ("import time; e = time.monotonic() + 1.2\n"
             "while time.monotonic() < e: pass\nprint('done')")
     done = checklib.run_group([sys.executable, "-c", spin], timeout=600,
-                              stall=1, capture_output=True, text=True)
+                              stall=0.6, capture_output=True, text=True)
     assert done.returncode == 0 and done.stdout == "done\n"
 
 
 def test_wall_ceiling_still_holds_a_spinning_tool(fast_poll):
     spin = "while True: pass"
     with pytest.raises(subprocess.TimeoutExpired) as info:
-        checklib.run_group([sys.executable, "-c", spin], timeout=2, stall=60)
+        checklib.run_group([sys.executable, "-c", spin], timeout=1, stall=60)
     assert not isinstance(info.value, checklib.ToolStalled)
     assert "wall ceiling" in checklib.timeout_why(info.value)
 
