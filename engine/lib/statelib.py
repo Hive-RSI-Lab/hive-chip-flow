@@ -326,10 +326,12 @@ def _spec_sans(path: Path, drop: tuple[str, ...]) -> bytes:
     # info.yaml clock_hz (#645); only spec_lint (whole spec) and release's
     # staging read it, so declaring it leaves the signed-off passes fresh.
     # period_ns and the rest of clock: still count.
-    # description and pin_names are words for TT's datasheet, staged into
-    # info.yaml by release alone (ttship.info_description, named_info), so a
-    # signed-off block can name its pins without re-hardening.
-    doc = {k: v for k, v in doc.items() if k not in ("description", "pin_names")}
+    # title, description and pin_names are words for TT's datasheet, staged
+    # into info.yaml by release (ttship.titled_info, info_description,
+    # named_info), so a signed-off block can name its pins or take a title
+    # without re-hardening (#662).
+    doc = {k: v for k, v in doc.items()
+           if k not in ("title", "description", "pin_names")}
     clock = doc.get("clock")
     if isinstance(clock, dict) and "operating_hz" in clock:
         doc["clock"] = {k: v for k, v in clock.items() if k != "operating_hz"}

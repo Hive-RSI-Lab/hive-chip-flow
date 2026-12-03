@@ -26,12 +26,14 @@ exists, is the only artifact early enough):
                                  cover gate must see hit (#80b)
     ports: {name: {dir, width}} optional, loose
     tt_pins: {name: pin}         optional (M4+); a non-empty mapping when present
+    title: str                   optional; TT's datasheet heading (info.yaml's
+                                 project.title), else top (#662)
     description: str             optional; one line for TT's datasheet
                                  (info.yaml's project.description)
     pin_names: {pin: name}       optional; the signal on each TT pin
                                  ('ui[0]': ROLL_SW), staged into info.yaml's
-                                 pinout as 'ROLL_SW (ui_in[0])'. Neither
-                                 stales a signed-off gate (statelib _spec_sans)
+                                 pinout as 'ROLL_SW (ui_in[0])'. None of
+                                 these three stales a signed-off gate (statelib _spec_sans)
     clock: {period_ns, domains, primary?, operating_hz?}  optional, loose;
                                  primary must name a domain, and is
                                  required by harden when there is more than
@@ -1267,6 +1269,9 @@ def lint_spec(spec: dict, rel_path: str = "spec/spec.yaml") -> list[dict]:
     desc = spec.get("description")
     if desc is not None and (not isinstance(desc, str) or not desc.strip()):
         bad("description_bad", "'description' must be a non-empty line of text")
+    title = spec.get("title")
+    if title is not None and (not isinstance(title, str) or not title.strip()):
+        bad("title_bad", "'title' must be a non-empty line of text")
     names = spec.get("pin_names")
     if names is not None:
         good = isinstance(names, dict) and bool(names) and all(
