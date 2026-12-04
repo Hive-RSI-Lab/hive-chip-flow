@@ -128,6 +128,7 @@ FIXER_HINTS: dict[str, str] = {
     # sim (check_sim.py)
     "test_failed": "rtl",
     "tb_ignores_pad_latency": "testbench",
+    "bench_clock_faster_than_spec": "testbench",
     "test_skipped": "testbench",
     "requirement_no_test": "testbench",
 

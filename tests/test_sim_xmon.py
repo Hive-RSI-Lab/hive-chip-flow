@@ -208,3 +208,66 @@ def test_unreset_output_fails_holdout_without_naming_the_test(tmp_path,
     xs = [v for v in out["violations"] if v["kind"] == "output_x"]
     assert [v["port"] for v in xs] == ["q"]
     assert "test_counts" not in json.dumps(xs)
+
+
+# ---- the bench clock against spec clock.period_ns (#523) -------------------
+
+def test_clock_plan_needs_a_period_and_a_clock():
+    spec = _spec(PORTS, clock={"domains": ["clk"], "period_ns": 20})
+    p = xmonlib.clock_plan(spec)
+    assert p == {"on": True, "clock": "clk", "period_ns": 20.0}
+    assert "period_ns" in xmonlib.clock_plan(_spec(PORTS))["why"]
+    bad = _spec(PORTS, clock={"domains": ["clk"], "period_ns": True})
+    assert xmonlib.clock_plan(bad)["on"] is False
+    no_clk = {"top": "top", "clock": {"period_ns": 20}, "ports": {
+        "rst": {"dir": "input", "width": 1}}}
+    assert "clock" in xmonlib.clock_plan(no_clk)["why"]
+
+
+def test_clock_monitor_times_rising_edges_against_the_period_less_slack():
+    p = {"on": True, "clock": "clk", "period_ns": 20.0}
+    v = xmonlib.clock_verilog(p, "tt_frame")
+    assert "posedge tt_frame.clk" in v and "d < 19999" in v
+    # two short intervals in a row, so one gap between tests' clocks is not
+    assert "gap < 19999" in v
+
+
+def test_clock_findings_read_the_monitor_line(tmp_path):
+    p = {"on": True, "clock": "clk", "period_ns": 20.0}
+    log = tmp_path / "sim.log"
+    log.write_text("CF_CLKMON period_ps=10000 t_ps=35000\n", encoding="utf-8")
+    [v] = xmonlib.clock_findings(log, "sim", p)
+    assert v["kind"] == "bench_clock_faster_than_spec"
+    assert v["bench_period_ns"] == 10.0 and v["spec_period_ns"] == 20.0
+    log.write_text("nothing\n", encoding="utf-8")
+    assert xmonlib.clock_findings(log, "sim", p) == []
+    assert xmonlib.clock_findings(log, "sim", {"on": False, "why": "x"}) == []
+
+
+CLOCK_SPEC = SPEC.replace("clock: {domains: [clk]}",
+                          "clock: {domains: [clk], period_ns: 20}")
+CLOCK_RTL = RTL_RESET
+
+
+def _clock_tb(ns: int) -> str:
+    return TB.replace(
+        'cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())',
+        f'CLK_NS = {ns}\n    cocotb.start_soon(Clock(dut.clk, CLK_NS, '
+        'unit="ns").start())')
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("ns,code", [(10, 1), (20, 0)])
+def test_bench_clock_faster_than_spec_fails_sim(tmp_path, capsys, ns, code):
+    import check_sim
+    ws = _ws(tmp_path, CLOCK_RTL, CLOCK_SPEC)
+    (ws / "tb" / "test_top.py").write_text(_clock_tb(ns), encoding="utf-8")
+    got, out = _run(check_sim, ws, capsys)
+    assert got == code, out
+    kinds = [v["kind"] for v in out["violations"]]
+    assert kinds == (["bench_clock_faster_than_spec"] if ns == 10 else [])
+    assert out["clock_monitor"] == {"on": True, "clock": "clk",
+                                    "period_ns": 20.0, "slack_ps": 1}
+    if ns == 10:
+        v = out["violations"][0]
+        assert v["bench_period_ns"] == 10.0 and v["spec_period_ns"] == 20.0

@@ -32,7 +32,9 @@ hardened gate-level netlist, functional once and with SDF at three corners:
   passes prove delays, not those limits, which stay the timing gate's; the
   report's `sdf.corners` says so per pass under `timing_checks`. A tb
   must clock at the spec's period_ns for these passes to mean anything: a
-  faster bench clock fails at ss on the bench, not the design.
+  faster bench clock fails at ss on the bench, not the design. Every pass
+  times the bench clock (xmonlib.clock_verilog, #523), and one that runs
+  faster than period_ns is `bench_clock_faster_than_spec`, once per run.
 
 The harness (`ttlib.generate_glsim_harness`) is the tt_pins map read in
 reverse: a module named exactly spec['top'], the original RTL's own port
@@ -79,6 +81,7 @@ import cocotblib  # noqa: E402
 import speclib  # noqa: E402
 import ttlib  # noqa: E402
 import ttship  # noqa: E402
+import xmonlib  # noqa: E402
 from checklib import CheckError  # noqa: E402
 
 SCRIPT = "check_glsim"
@@ -432,12 +435,16 @@ def run_pass(name: str, ws: Path, spec: dict, final_dir: Path,
     if not modules:
         raise CheckError(f"no test_*.py modules under {tb_dir}")
 
-    sources = [harness, nl, *cell_sources]
+    # the bench clock against spec clock.period_ns (#523); last on the
+    # list, since its file sets its own `timescale
+    clkmon, clk_src, clk_args = xmonlib.write_clock_monitor(
+        spec, top, build_dir / f"clkmon_{name}")
+    sources = [harness, nl, *cell_sources, *clk_src]
     defines_file = None
     # -gspecify keeps the cell models' specify blocks, the only thing
     # $sdf_annotate can write delays into; without it Icarus skips the SDF.
     build_args = (["-gspecify", "-ginterconnect", f"-T{delay_selection}"]
-                  if sdf is not None else [])
+                  if sdf is not None else []) + clk_args
     if functional:
         defines_file = build_dir / "functional_define.v"
         defines_file.write_text("`define FUNCTIONAL\n`define USE_POWER_PINS\n",
@@ -472,6 +479,8 @@ def run_pass(name: str, ws: Path, spec: dict, final_dir: Path,
     notes = {"zero_interconnects_dropped": dropped,
              "sdf_unannotated": waived,
              "instances_renamed": renames}
+    notes["clock_findings"] = xmonlib.clock_findings(
+        sim_log, "glsim", clkmon, glsim_pass=name)
     if sdf is not None:
         logs = "".join(f.read_text(encoding="utf-8", errors="replace")
                        for f in (build_log, sim_log) if f.is_file())
@@ -530,6 +539,11 @@ def run(argv=None):
         results, sdf_notes = run_pass(name, ws, spec, final_dir, cell_sources,
                                       build_root, functional, sdf_path,
                                       sel or "typ", seed=seed)
+        clock_found = sdf_notes.pop("clock_findings")
+        if clock_found and not any(
+                v["kind"] == "bench_clock_faster_than_spec"
+                for v in violations):
+            violations += clock_found
         if name == "sdf":
             notes = dict(sdf_notes)
         if sdf_path is not None:
@@ -559,6 +573,8 @@ def run(argv=None):
     payload = checklib.report(SCRIPT, ws / "harden", violations, top=top,
                               results=all_results, seed=seed, replay=replay,
                               sdf={**notes, "corners": corners},
+                              clock_monitor=xmonlib.clock_facts(
+                                  xmonlib.clock_plan(spec)),
                               netlists={"nl_sha256": ttship._sha256(nl),
                                         "pnl_sha256": ttship._sha256(pnl)})
     return payload, args.out

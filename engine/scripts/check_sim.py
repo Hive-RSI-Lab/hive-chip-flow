@@ -20,6 +20,9 @@ bug a real test catches) and, named separately in M2's done criteria, "a
 requirement without a test fails sim". A bench that ignores the pad's reset
 latency fails too, as `tb_ignores_pad_latency` rather than `test_failed`, so
 it reaches the tb-writer and not the rtl fixer (cocotblib.ignore_pad_latency).
+A bench whose clock runs faster than spec clock.period_ns fails too, as
+`bench_clock_faster_than_spec` (xmonlib.clock_verilog times the primary
+clock's rising edges, #523): it tests a rate timing never signed.
 
 Seeds (#83): every run is at one pinned seed (--seed, else spec sim.seed,
 else a digest of the bench). Spec `sim.seeds: K` (or --seeds K) then runs
@@ -164,6 +167,12 @@ def run(argv=None):
         spec, hdl_top, build_dir / "record")
     sources = sources + rec_src
     xmon_args = xmon_args + rec_args
+    # the bench clock against spec clock.period_ns (#523); last on the
+    # list, since its file sets its own `timescale
+    clkmon, clk_src, clk_args = xmonlib.write_clock_monitor(
+        spec, hdl_top, build_dir / "clkmon")
+    sources = sources + clk_src
+    xmon_args = xmon_args + clk_args
     n_out = len(rec.get("outputs") or [])
     xml_path = cocotblib.run_cocotb(build_dir, tb_dir, sources, hdl_top, modules,
                                     results_xml, seed=seed,
@@ -175,6 +184,7 @@ def run(argv=None):
                    if rec_file else [])}
     x_found = xmonlib.findings(build_dir / "sim.log", "sim",
                                name_test=True)
+    x_found += xmonlib.clock_findings(build_dir / "sim.log", "sim", clkmon)
     ignored = set()
     if frame:
         ignored = cocotblib.ignore_pad_latency(
@@ -285,6 +295,7 @@ def run(argv=None):
                               seed=seed, replay=replay,
                               extra_seeds=extra, seed_failures=seed_failures,
                               x_monitor=xmonlib.facts(xmon),
+                              clock_monitor=xmonlib.clock_facts(clkmon),
                               output_record=record)
     return payload, args.out
 

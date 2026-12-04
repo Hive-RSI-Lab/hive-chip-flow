@@ -620,3 +620,27 @@ def test_netlist_for_icarus_collapses_port_aliases(tmp_path):
                    " assign p[3] = n1;\n", encoding="utf-8")
     check_glsim.netlist_for_icarus(src, dest, {})
     assert dest.read_text() == " buf_1 u (.I(x), .Z(p[3]));\n"
+
+
+def test_a_bench_clock_faster_than_spec_fails_glsim_once(
+        tmp_path, monkeypatch, capsys):
+    """#523: every pass builds the clock monitor in; its line in any pass's
+    sim log is one bench_clock_faster_than_spec for the run."""
+    ws = make_ws(tmp_path)
+    spec = ws / "spec" / "spec.yaml"
+    spec.write_text(spec.read_text(encoding="utf-8")
+                    + "clock: {domains: [clk], period_ns: 20}\n",
+                    encoding="utf-8")
+    _patch_pdk(monkeypatch, tmp_path)
+    calls: list = []
+    code, out = _run(ws, monkeypatch, capsys, _runner_writing_logs(
+        sim_log_text="CF_CLKMON period_ps=10000 t_ps=30000\n", calls=calls,
+        every_corner=True))
+    assert code == 1, out
+    [v] = out["violations"]
+    assert v["kind"] == "bench_clock_faster_than_spec"
+    assert v["bench_period_ns"] == 10.0 and v["spec_period_ns"] == 20.0
+    assert all(a[-2:] == ["-s", "cf_clkmon__"] for _log, a in calls)
+    assert out["clock_monitor"]["period_ns"] == 20.0
+    mon = ws / "log" / "glsim_build" / "clkmon_sdf_ss" / "cf_clkmon__.v"
+    assert "posedge counter8.clk" in mon.read_text(encoding="utf-8")
