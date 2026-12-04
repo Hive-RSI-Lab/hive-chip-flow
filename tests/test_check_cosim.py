@@ -455,6 +455,120 @@ def test_cosim_bound_with_a_bad_pad_scope_is_an_error(tmp_path, capsys):
     assert "pad" in json.loads(capsys.readouterr().out)["remediation"]
 
 
+# ------------------------------------------------- bridge reg start value
+BRIDGE_BENCH = '''
+from cocotbext.ams import AnalogBlock, DigitalPin
+block = AnalogBlock(name="a", spice_file="ideal.sp", subcircuit="blk",
+    digital_pins={
+        "d_in": DigitalPin(direction="input", vdd=1.8, vss=0.0),
+        "sync_q": DigitalPin(direction="output", vdd=1.8, vss=0.0),
+    })
+'''
+
+
+def _bridge_ws(tmp_path: Path, top_v: str) -> Path:
+    """A cosim workspace whose bench's bridge writes sync_q into `top`."""
+    ws = tmp_path / "ws"
+    tb = ws / "tb"
+    tb.mkdir(parents=True)
+    (ws / "interface.yaml").write_text("signals: []\n", encoding="utf-8")
+    (tb / "top.v").write_text(top_v, encoding="utf-8")
+    (tb / "test_top.py").write_text(BRIDGE_BENCH, encoding="utf-8")
+    (tb / "ideal.sp").write_text("* stub\n", encoding="utf-8")
+    (tb / "bounds.json").write_text(json.dumps({"m": {"min": 0, "max": 1}}),
+                                    encoding="utf-8")
+    (tb / "cosim_bench.json").write_text(json.dumps({
+        "top": "top", "bounds": "bounds.json",
+        "analog_netlist": "ideal.sp", "analog_kind": "ideal"}),
+        encoding="utf-8")
+    return ws
+
+
+def _uninit(tmp_path: Path, top_v: str) -> list[dict]:
+    ws = _bridge_ws(tmp_path, top_v)
+    return check_cosim.bridge_reg_uninit(
+        ws / "tb", check_cosim.collect_sources(ws / "tb"), "top")
+
+
+def test_bridge_output_pins_reads_the_bench_source(tmp_path):
+    ws = _bridge_ws(tmp_path, "module top; endmodule\n")
+    assert check_cosim.bridge_output_pins(ws / "tb") == ["sync_q"]
+
+
+def test_bridge_reg_with_no_start_value_fails_before_the_sim(
+        tmp_path, monkeypatch, capsys):
+    # #528: sync_q, written by the bridge, has no initialiser, no initial
+    ws = _bridge_ws(tmp_path, "module top(input wire clk);\n"
+                              "  reg sync_q;\n  reg q;\n"
+                              "  always @(posedge clk) q <= sync_q;\n"
+                              "endmodule\n")
+    seen = []
+    monkeypatch.setattr(check_cosim.cocotblib, "run_cocotb",
+                        lambda *a, **k: seen.append(a))
+    code = check_cosim.main(["--workspace", str(ws)])
+    out = json.loads(capsys.readouterr().out)
+    assert code == 1 and not seen, out
+    [bad] = out["violations"]
+    assert bad["kind"] == "cosim_bridge_reg_uninit"
+    assert bad["refs"] == ["sync_q"]
+    assert (bad["file"], bad["line"], bad["module"]) == ("tb/top.v", 2, "top")
+
+
+def test_bridge_reg_with_an_initial_assignment_passes(tmp_path):
+    assert _uninit(tmp_path, "module top;\n  reg sync_q;\n"
+                             "  initial sync_q = 0;\nendmodule\n") == []
+
+
+def test_bridge_reg_with_a_declaration_initialiser_passes(tmp_path):
+    assert _uninit(tmp_path, "module top(output reg [1:0] x, "
+                             "output reg sync_q = 1'b0);\nendmodule\n") == []
+
+
+def test_bridge_reg_set_in_an_initial_block_passes(tmp_path):
+    assert _uninit(tmp_path, "module top;\n  reg a, sync_q, b;\n"
+                             "  initial begin\n    a = 0;\n"
+                             "    if (1) begin b = 0; end\n"
+                             "    sync_q = 1'b0;\n  end\nendmodule\n") == []
+
+
+def test_bridge_ansi_port_reg_with_no_start_value_fails(tmp_path):
+    bad = _uninit(tmp_path, "module top(\n    input wire clk,\n"
+                            "    output reg  sync_q,\n    output reg r\n);\n"
+                            "  initial r = 0;\nendmodule\n")
+    assert [(v["refs"], v["line"]) for v in bad] == [(["sync_q"], 3)]
+
+
+def test_bridge_reg_reset_or_comment_is_not_a_start_value(tmp_path):
+    # a reset is no answer (nothing in the Verilog may drive a bridge reg),
+    # and an initial in a comment or in another module does not count
+    bad = _uninit(tmp_path,
+                  "module other; reg sync_q; initial sync_q = 0; endmodule\n"
+                  "module top(input wire clk, input wire rst_n);\n"
+                  "  reg sync_q; // initial sync_q = 0;\n"
+                  "  /* initial sync_q = 0; */\n"
+                  "  always @(posedge clk or negedge rst_n)\n"
+                  "    if (!rst_n) sync_q <= 1'b0;\nendmodule\n")
+    assert [v["refs"] for v in bad] == [["sync_q"]]
+
+
+def test_a_forced_wire_or_unmatched_pin_is_not_a_bridge_reg(tmp_path):
+    # the stock bridge Forces a wire, and a pin the top never declares as a
+    # reg is not this check's: neither is flagged
+    assert _uninit(tmp_path, "module top(output wire sync_q);\n"
+                             "endmodule\n") == []
+
+
+@pytest.mark.parametrize("rung", ["blocks/r2r_dac", "corpus/msde/ring_osc_div",
+                                  "corpus/msde/sar_adc",
+                                  "corpus/msde/dac_tile"])
+def test_repo_cosim_benches_start_every_bridge_reg(rung):
+    tb = REPO / rung / "tb"
+    meta = json.loads((tb / "cosim_bench.json").read_text(encoding="utf-8"))
+    assert check_cosim.bridge_output_pins(tb)
+    assert check_cosim.bridge_reg_uninit(
+        tb, check_cosim.collect_sources(tb), meta["top"]) == []
+
+
 # --------------------------------------------------------------------- slow
 def make_ws(tmp_path: Path) -> Path:
     ws = tmp_path / "ws"

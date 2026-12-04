@@ -22,6 +22,7 @@ module dac_tile_cosim_top (
 );
   reg vout_meta;
   initial begin
+    vout = 1'b0;  // bridge reg: no X before its first write
     vout_meta = 1'b0;
     vout_sync = 1'b0;
   end
