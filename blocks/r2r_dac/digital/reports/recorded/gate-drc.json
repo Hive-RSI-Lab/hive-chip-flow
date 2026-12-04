@@ -24,6 +24,11 @@
   "magic_count": 0,
   "klayout_count": 0
  },
+ "tools": {
+  "klayout": "0.30.12",
+  "magic": "8.3.684",
+  "netgen": "1.5.323"
+ },
  "inputs_at_start": {
   "harden": "harden_signoff:7998e345be7063299427b93a3fe5ab58d3a4c94bf20d4134eef4b0eb07bf2e86",
   "spec_yaml_sans_formal": "json_canonical_sans_formal:9e9f14b5081707356099aa8748b81b20b2ff8b7da4f932d97d0083f497e6c127",
@@ -32,6 +37,6 @@
   "pdk_klayout": "dir_text:876da90e8aab65b830b36eca12bd720adfe8240a0952872419d9f2b4abda605d"
  },
  "strength_at_start": 0,
- "recorded_ts": "2026-12-01T07:48:18",
- "attempts": 25
+ "recorded_ts": "2026-12-03T19:46:32",
+ "attempts": 26
 }

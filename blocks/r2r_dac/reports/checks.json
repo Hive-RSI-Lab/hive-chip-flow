@@ -1,7 +1,7 @@
 {
  "skill": "msde",
  "block": "r2r_dac",
- "ts": "2026-12-01T08:22:36",
+ "ts": "2026-12-04T02:43:05",
  "pdk": {
   "name": "gf180mcuD",
   "open_pdks": "1689ac3f2dc763876eaf967227c7dfe831b031ae",
@@ -60,8 +60,8 @@
    "tool": "macro_lib",
    "version": 1,
    "status": "pass",
-   "attempts": 23,
-   "ts": "2026-12-01T07:53:13",
+   "attempts": 24,
+   "ts": "2026-12-03T21:29:33",
    "inputs": {
     "interface": "json_canonical:02469e30056c34cd354de06bbb7104b375d3d33b0c7a4c543cc917934852383d",
     "analog_netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
@@ -81,10 +81,10 @@
    "tool": "precheck",
    "version": 1,
    "status": "pass",
-   "attempts": 30,
-   "ts": "2026-12-01T08:15:10",
+   "attempts": 33,
+   "ts": "2026-12-04T02:25:38",
    "inputs": {
-    "top_gds": "dir_text:92b5aca764214787176ddb7c006ef47dbc72d87a7aa6e0a6c0d747246110dd07",
+    "top_gds": "dir_text:c86f0c9adf7dd1e24110d7a7a12afc7310335cd9af6ced0ba7d225856d9ac162",
     "top_lef": "dir_text:5578f9a46208e9c48443e93739938bc4cdb24f1b7e23330dab8f42d59c47bde4",
     "interface": "json_canonical:02469e30056c34cd354de06bbb7104b375d3d33b0c7a4c543cc917934852383d",
     "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
@@ -120,10 +120,10 @@
    "tool": "top_drc",
    "version": 1,
    "status": "pass",
-   "attempts": 31,
-   "ts": "2026-12-01T08:12:46",
+   "attempts": 32,
+   "ts": "2026-12-03T21:39:56",
    "inputs": {
-    "top_gds": "dir_text:92b5aca764214787176ddb7c006ef47dbc72d87a7aa6e0a6c0d747246110dd07",
+    "top_gds": "dir_text:c86f0c9adf7dd1e24110d7a7a12afc7310335cd9af6ced0ba7d225856d9ac162",
     "top_spec": "json_canonical:ff2d62a33d88a82f3f7624df32fffda80a96e3ae13a19e611ccafbc1dafb330b",
     "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
     "pdk_magic": "dir_text:bb3dc892a68f0253f6cd043a405d7983abc93e0f57633146709166d8ea0c3604",
@@ -139,12 +139,12 @@
    "tool": "top_erc",
    "version": 1,
    "status": "pass",
-   "attempts": 9,
-   "ts": "2026-12-01T08:13:11",
+   "attempts": 10,
+   "ts": "2026-12-03T21:45:59",
    "inputs": {
     "top_pnl": "dir_text:d06a160c5445858331b4bb32d96cadd531988e185c82faa8d11d68d00f217426",
     "top_spec": "json_canonical:ff2d62a33d88a82f3f7624df32fffda80a96e3ae13a19e611ccafbc1dafb330b",
-    "top_macros": "dir_text:90c2e627506a6b05417d42363f3757b9a49287934daf85aead969fcfc6d1cdd8",
+    "top_macros": "dir_text:f1bed5ff284fd051c34bd9abb4c3b5a4b54328c76f477e403d7bb3fc8a3abc5f",
     "interface": "json_canonical:02469e30056c34cd354de06bbb7104b375d3d33b0c7a4c543cc917934852383d",
     "analog_spec": "json_canonical:bea97fb251ebda8c3059ca750c9247e051bdd64946a521b40eb21ee20fe77e64",
     "erc_waivers": null,
@@ -160,8 +160,8 @@
    "tool": "top_harden",
    "version": 1,
    "status": "pass",
-   "attempts": 38,
-   "ts": "2026-12-01T08:00:07",
+   "attempts": 39,
+   "ts": "2026-12-03T21:36:36",
    "inputs": {
     "digital_rtl": "dir_text:860c50b565f75723f1b0e83db10b1d3a1344384904f2517c97529b5b50baee13",
     "interface": "json_canonical:02469e30056c34cd354de06bbb7104b375d3d33b0c7a4c543cc917934852383d",
@@ -192,12 +192,12 @@
    "tool": "top_lvs",
    "version": 1,
    "status": "pass",
-   "attempts": 30,
-   "ts": "2026-12-01T08:00:35",
+   "attempts": 31,
+   "ts": "2026-12-03T21:42:24",
    "inputs": {
-    "top_gds": "dir_text:92b5aca764214787176ddb7c006ef47dbc72d87a7aa6e0a6c0d747246110dd07",
+    "top_gds": "dir_text:c86f0c9adf7dd1e24110d7a7a12afc7310335cd9af6ced0ba7d225856d9ac162",
     "top_spec": "json_canonical:ff2d62a33d88a82f3f7624df32fffda80a96e3ae13a19e611ccafbc1dafb330b",
-    "top_macros": "dir_text:90c2e627506a6b05417d42363f3757b9a49287934daf85aead969fcfc6d1cdd8",
+    "top_macros": "dir_text:f1bed5ff284fd051c34bd9abb4c3b5a4b54328c76f477e403d7bb3fc8a3abc5f",
     "top_pnl": "dir_text:d06a160c5445858331b4bb32d96cadd531988e185c82faa8d11d68d00f217426",
     "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
     "pdk_magic": "dir_text:bb3dc892a68f0253f6cd043a405d7983abc93e0f57633146709166d8ea0c3604",
@@ -213,13 +213,13 @@
    "tool": "top_stress",
    "version": 1,
    "status": "pass",
-   "attempts": 9,
-   "ts": "2026-12-01T08:10:22",
+   "attempts": 10,
+   "ts": "2026-12-03T21:57:36",
    "inputs": {
     "top_pnl": "dir_text:d06a160c5445858331b4bb32d96cadd531988e185c82faa8d11d68d00f217426",
-    "top_spef": "dir_text:365eb94a15a25235cf5a52d5a5fa944ab9055c9d52f725d6c470646e62531b46",
+    "top_spef": "dir_text:fd490410ff4f7879d6a515524182203aeea07607e26966e837b6011bd60fe2d4",
     "top_spec": "json_canonical:ff2d62a33d88a82f3f7624df32fffda80a96e3ae13a19e611ccafbc1dafb330b",
-    "top_macros": "dir_text:90c2e627506a6b05417d42363f3757b9a49287934daf85aead969fcfc6d1cdd8",
+    "top_macros": "dir_text:f1bed5ff284fd051c34bd9abb4c3b5a4b54328c76f477e403d7bb3fc8a3abc5f",
     "analog_spec": "json_canonical:bea97fb251ebda8c3059ca750c9247e051bdd64946a521b40eb21ee20fe77e64",
     "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2"
    },
@@ -230,6 +230,7 @@
   "repo": "release/tt",
   "staged": [
    ".github/workflows/gds.yaml",
+   "LICENSE",
    "docs/info.md",
    "gds/tt_um_r2r_dac_digital.gds",
    "info.yaml",
@@ -237,7 +238,10 @@
    "src/project.v",
    "src/r2r_dac_analog.v",
    "src/r2r_dac_digital.v",
+   "test/convlib.py",
    "test/cosim_bench.json",
+   "test/cosimlib.py",
+   "test/padreset.py",
    "test/r2r_dac.bounds.json",
    "test/r2r_dac_cosim_top.v",
    "test/r2r_dac_digital.v",
@@ -250,9 +254,9 @@
    "pdk": "gf180mcuD",
    "open_pdks": "1689ac3f2dc763876eaf967227c7dfe831b031ae",
    "librelane_pdk": "f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7",
-   "tt_support_tools": "01145c35bd99e27b4b7499883aca2d238b9b8077",
+   "tt_support_tools": "53ac72e47ea11d042505263ca35e0a7683d12a86",
    "gds": "top/harden/runs/run/final/gds/tt_um_r2r_dac_digital.gds",
-   "gds_sha256": "a1556bf34a7b9742116874e113cdf1498ba4214a78a6ff51cafbfeccaef94fff",
+   "gds_sha256": "5365af1555dbed39b7c021fb6a2ffd62d6487c7485189b4a910418afc5754e00",
    "lef": "top/harden/runs/run/final/lef/tt_um_r2r_dac_digital.lef",
    "lef_sha256": "017fa9ef7a6fab97d4023100aed0913da1a7f45cf725a1129a3e8b04f6600b4e",
    "gl": "top/harden/runs/run/final/pnl/tt_um_r2r_dac_digital.pnl.v",
@@ -268,7 +272,7 @@
     "top_module": "tt_um_r2r_dac_digital",
     "pdk": "gf180mcuD",
     "gds_path": "gds/tt_um_r2r_dac_digital.gds",
-    "gds_sha256": "a1556bf34a7b9742116874e113cdf1498ba4214a78a6ff51cafbfeccaef94fff",
+    "gds_sha256": "5365af1555dbed39b7c021fb6a2ffd62d6487c7485189b4a910418afc5754e00",
     "lef_path": "lef/tt_um_r2r_dac_digital.lef",
     "lef_sha256": "017fa9ef7a6fab97d4023100aed0913da1a7f45cf725a1129a3e8b04f6600b4e",
     "verilog_path": "src/project.v",
@@ -277,14 +281,71 @@
   ],
   "precheck_drift": {
    "status": "pass",
-   "pin": "01145c35bd99e27b4b7499883aca2d238b9b8077",
+   "pin": "53ac72e47ea11d042505263ca35e0a7683d12a86",
    "upstream_ref": "main",
-   "head": "01145c35bd99e27b4b7499883aca2d238b9b8077",
-   "generated_at": "2026-12-01T13:20:33+00:00",
+   "head": "53ac72e47ea11d042505263ca35e0a7683d12a86",
+   "generated_at": "2026-12-04T06:37:01+00:00",
    "report": "reports/precheck_drift.json"
   },
+  "signoff_tools": {
+   "top_drc": {
+    "klayout": "0.30.12",
+    "magic": "8.3.684",
+    "netgen": "1.5.323"
+   },
+   "top_lvs": {
+    "klayout": "0.30.12",
+    "magic": "8.3.684",
+    "netgen": "1.5.323"
+   },
+   "top_erc": {
+    "klayout": "0.30.12",
+    "magic": "8.3.684",
+    "netgen": "1.5.323"
+   },
+   "digital/drc": {
+    "klayout": "0.30.12",
+    "magic": "8.3.684",
+    "netgen": "1.5.323"
+   },
+   "digital/lvs": {
+    "klayout": "0.30.12",
+    "magic": "8.3.684",
+    "netgen": "1.5.323"
+   },
+   "analog/drc": {
+    "klayout": "0.30.12",
+    "magic": "8.3.684",
+    "netgen": "1.5.323"
+   },
+   "analog/lvs": {
+    "klayout": "0.30.12",
+    "magic": "8.3.684",
+    "netgen": "1.5.323"
+   },
+   "analog/erc": {
+    "klayout": "0.30.12",
+    "magic": "8.3.684",
+    "netgen": "1.5.323"
+   },
+   "analog/layout_match": {
+    "klayout": "0.30.12",
+    "magic": "8.3.684",
+    "netgen": "1.5.323"
+   },
+   "analog/pex_sim": {
+    "klayout": "0.30.12",
+    "magic": "8.3.684",
+    "netgen": "1.5.323"
+   },
+   "analog/em_ir": {
+    "klayout": "0.30.12",
+    "magic": "8.3.684",
+    "netgen": "1.5.323"
+   }
+  },
   "manifest": "release/manifest.json",
-  "manifest_sha256": "5a250429fedb4d412be33d2cb03bc99d26526676f54d36b05966d15e2e144fa5"
+  "manifest_sha256": "b01f6c999fb717539e63f453b6f6b079d52f6207e4ccaa29478553db6546b414"
  },
- "attestation_sha256": "05461bb08736577a1208a7faf0c6245beee0cd1a14f8c55d57151edcdcc7c29d"
+ "attestation_sha256": "761fa8a222e530c838e4d8f68c65d38296c64a019368d8be88fe92cdea591fa5"
 }

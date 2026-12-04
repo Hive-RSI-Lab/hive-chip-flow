@@ -21,9 +21,16 @@
  "violations": [],
  "facts": {
   "attestation": "reports/checks.json",
-  "attestation_sha256": "d2c886fcdfe425be9f4f13a00efb0098d9344b2e78a92f4053f4405c164d4678",
+  "attestation_sha256": "ac37c9ad610ae99a6f744cf76f540706121b79c0d0efbfae532f28a82d07484b",
   "disposition": "gates-green",
-  "waived": []
+  "waived": [],
+  "private_scan": {
+   "tracked_files": 38
+  },
+  "clean_checkout": {
+   "checked": true,
+   "files": 38
+  }
  },
  "inputs_at_start": {
   "netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
@@ -33,6 +40,6 @@
   "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2"
  },
  "strength_at_start": 0,
- "recorded_ts": "2026-11-12T23:30:17",
- "attempts": 21
+ "recorded_ts": "2026-12-04T02:18:21",
+ "attempts": 22
 }

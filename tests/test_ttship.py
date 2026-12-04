@@ -1207,6 +1207,18 @@ def test_completed_info_adds_what_tt_reads_and_keeps_the_rest():
                                        "source_files": ["x.v"]}) == out
 
 
+def test_completed_info_fills_the_analog_pins_once_ua0_is_there():
+    # an msde tile names ua[0] only; TT's ProjectInfo then wants ua[1..5]
+    # too and refused the r2r_dac release with five tt_info_rejected
+    text = "project:\n  title: t\npinout:\n  ua[0]: vout\n  ua[3]: \"bias\"\n"
+    doc = yaml.safe_load(ttship.completed_info(text, {}))
+    assert doc["pinout"]["ua[0]"] == "vout" and doc["pinout"]["ua[3]"] == "bias"
+    assert all(doc["pinout"][f"ua[{i}]"] == "" for i in (1, 2, 4, 5))
+    assert "ua[6]" not in doc["pinout"]
+    digital = ttship.completed_info("project:\n  title: t\n", {})
+    assert not any(k.startswith("ua[") for k in yaml.safe_load(digital)["pinout"])
+
+
 def test_staged_info_yaml_is_one_tt_project_info_loads(tmp_path):
     tree = staged(make_ws(tmp_path))
     doc = yaml.safe_load((tree / "info.yaml").read_text())

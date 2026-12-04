@@ -23,6 +23,11 @@
   "top": "tt_um_r2r_dac_digital",
   "matched": true
  },
+ "tools": {
+  "klayout": "0.30.12",
+  "magic": "8.3.684",
+  "netgen": "1.5.323"
+ },
  "inputs_at_start": {
   "harden": "harden_signoff:7998e345be7063299427b93a3fe5ab58d3a4c94bf20d4134eef4b0eb07bf2e86",
   "spec_yaml_sans_formal": "json_canonical_sans_formal:9e9f14b5081707356099aa8748b81b20b2ff8b7da4f932d97d0083f497e6c127",
@@ -31,6 +36,6 @@
   "pdk_netgen": "dir_text:8164f65bb7d1bef6e27af4c13b1c6ede50973cec7aec482556abb23881aceb04"
  },
  "strength_at_start": 0,
- "recorded_ts": "2026-12-01T07:43:21",
- "attempts": 24
+ "recorded_ts": "2026-12-03T20:09:30",
+ "attempts": 25
 }

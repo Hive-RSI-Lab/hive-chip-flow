@@ -652,6 +652,25 @@ def test_stage_analog_without_overlay_uses_top(tmp_path, capsys):
     assert f"project:\n  top_module: {TOP}" in (tree / "info.yaml").read_text()
 
 
+def test_stage_analog_ships_the_engine_helpers_its_bench_imports(tmp_path, capsys):
+    # TT's runner has only test/ on its path: r2r_dac's cosim bench imports
+    # convlib, cosimlib and padreset, and its release refused with
+    # tt_gl_test_engine_import until staging carried them
+    ws = make_msde_tile(tmp_path, overlay=True)
+    (ws / "tt" / "test" / "test_top.py").write_text(
+        "from convlib import static_ramp\nfrom cosimlib import CosimBridge\n"
+        "from padreset import latency\n")
+    released(ws, capsys)
+    test = ws / "release" / "tt" / "test"
+    assert {p.name for p in test.iterdir()} >= {
+        "test_top.py", "convlib.py", "cosimlib.py", "padreset.py"}
+    assert "from ttlib" not in (test / "padreset.py").read_text()
+    assert (test / "convlib.py").read_text() == (
+        ttship.ENGINE_LIB / "convlib.py").read_text()
+    assert by_path(manifest(ws))["test/cosimlib.py"]["source"] == (
+        "engine/lib/cosimlib.py")
+
+
 def test_stage_analog_refreshes_its_own_stale_workflow(tmp_path, capsys):
     ws = make_msde_tile(tmp_path)
     released(ws, capsys)
