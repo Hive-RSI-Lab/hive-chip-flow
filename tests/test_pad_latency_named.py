@@ -4,7 +4,8 @@ test fails through the frame, passes driving the block directly, and the
 bench never reads the latency (cocotblib.reads_pad_reset_latency). A real RTL
 bug fails both runs and stays a plain failed test. The real-sim cases plant
 a hand-driven reset in corpus/vde/counter8's own benches and run REAL
-cocotb-on-Icarus."""
+cocotb-on-Icarus, so they are `slow` (tests/check-slow.sh), off the
+engine suite's CPU budget (#668)."""
 from __future__ import annotations
 
 import sys
@@ -99,6 +100,7 @@ def kinds(result: dict) -> set:
     return {v.get("kind") for v in result.get("failing") or []}
 
 
+@pytest.mark.slow
 def test_a_tb_that_ignores_the_latency_fails_by_name(tmp_path):
     result = run(hand_reset_workspace(tmp_path), "sim")
     assert result["status"] == "fail"
@@ -108,6 +110,7 @@ def test_a_tb_that_ignores_the_latency_fails_by_name(tmp_path):
     assert all("padreset.pad_reset" in v["msg"] for v in named)
 
 
+@pytest.mark.slow
 def test_a_holdout_that_ignores_the_latency_fails_by_name(tmp_path):
     result = run(hand_reset_workspace(tmp_path), "holdout")
     assert result["status"] == "fail"
@@ -117,6 +120,7 @@ def test_a_holdout_that_ignores_the_latency_fails_by_name(tmp_path):
         assert "test_" not in v["msg"]  # the fixer never sees a test name
 
 
+@pytest.mark.slow
 def test_a_real_rtl_bug_under_such_a_bench_stays_a_failed_test(tmp_path):
     """the count is wrong through the pad and driving the block directly"""
     ws = hand_reset_workspace(tmp_path)
