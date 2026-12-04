@@ -23,7 +23,7 @@
   "top": "ece298a_counter",
   "run_tag": "run",
   "resumed": false,
-  "wall_s": 128.57,
+  "wall_s": 95.87,
   "timeout_s": 3600.0,
   "timeout_source": "CHIP_FLOW_HARDEN_TIMEOUT_S unset, default 3600s; set it or pass --timeout-s to raise",
   "run_dir": "harden/runs/run",
@@ -222,12 +222,12 @@
     }
    },
    "config_sha256": "9369a859d27567caecf8edc34f8654227f1b6c9a930b90bf1129078a03fcf95e",
-   "resolved_sha256": "7c2ec291ccffc8e57bd78fcfd40867caa642c79aefac421e7c8af4106243c0d6",
-   "wall_s": 128.57
+   "resolved_sha256": "dca6e98e8e2dd17b31291fed716978ff2c2dc916fd040cae1147dfde1a9a748a",
+   "wall_s": 95.87
   },
   "qor_diff": {
    "baseline": "recorded",
-   "baseline_ts": "2026-11-30T21:59:53",
+   "baseline_ts": "2026-12-01T07:15:41",
    "summary": "no regressions in 124 compared metric(s)",
    "compared": 124,
    "regressions": [],
@@ -242,7 +242,7 @@
     "count_abs": 0
    },
    "qor_baseline": {
-    "recorded_ts": "2026-11-30T21:59:53",
+    "recorded_ts": "2026-12-01T07:15:41",
     "qor": {
      "metrics": {
       "die_area": 55712,
@@ -402,8 +402,8 @@
       }
      },
      "config_sha256": "9369a859d27567caecf8edc34f8654227f1b6c9a930b90bf1129078a03fcf95e",
-     "resolved_sha256": "46dac59bc2990fed1162c3b2a27eb0c7fd0a47aefd3d992e04d767b8729e6b89",
-     "wall_s": 62.43
+     "resolved_sha256": "7c2ec291ccffc8e57bd78fcfd40867caa642c79aefac421e7c8af4106243c0d6",
+     "wall_s": 128.57
     }
    }
   },
@@ -485,6 +485,6 @@
   "pdk_netgen": "dir_text:8164f65bb7d1bef6e27af4c13b1c6ede50973cec7aec482556abb23881aceb04"
  },
  "strength_at_start": 1,
- "recorded_ts": "2026-12-01T07:15:41",
- "attempts": 22
+ "recorded_ts": "2026-12-03T14:09:32",
+ "attempts": 23
 }

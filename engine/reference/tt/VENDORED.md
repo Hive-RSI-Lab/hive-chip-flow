@@ -24,7 +24,7 @@ Fetched with git, pinned at these commits (M4, docs/design.md "### M4."):
   needed here.
 
 - `tt-support-tools/` from https://github.com/TinyTapeout/tt-support-tools
-  @ `01145c35bd99e27b4b7499883aca2d238b9b8077` (main, 2026-12-01) -
+  @ `53ac72e47ea11d042505263ca35e0a7683d12a86` (main, 2026-12-03) -
   Apache-2.0 (`LICENSE`). Kept: `tech.py` (the per-PDK LibreLane config
   `ttlib.py` imports directly - `tech_map["gf180mcuD"]` - rather than
   copying its numbers by hand), `tech/gf180mcuD/tile_sizes.yaml` (DIE_AREA

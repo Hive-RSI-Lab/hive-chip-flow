@@ -371,7 +371,7 @@
      "net": "net21",
      "slack_ns": 1.0843,
      "rcx_c_ff": 15.4179,
-     "magic_c_ff": 16.8677,
+     "magic_c_ff": 16.8678,
      "c_ratio": 1.094,
      "pins": 5,
      "magic_in_cell_c_ff": 1.9016,
@@ -616,6 +616,6 @@
   "clock_jitter": null
  },
  "strength_at_start": 2,
- "recorded_ts": "2026-12-01T07:35:21",
- "attempts": 21
+ "recorded_ts": "2026-12-03T14:47:48",
+ "attempts": 22
 }

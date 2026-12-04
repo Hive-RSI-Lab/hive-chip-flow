@@ -21,13 +21,16 @@
  "violations": [],
  "facts": {
   "attestation": "reports/checks.json",
-  "attestation_sha256": "7d0b9935824e16fc32d5df0afee0acfe4a7875efa339519ad850c09c2126f3ef",
+  "attestation_sha256": "5302b29970fc1e5b7ae5d80c8e888142966c6e7e75ac66d3f8c114d34e35d62a",
   "disposition": "gates-green",
   "waived": [],
   "tt_submission": {
    "repo": "release/tt",
    "staged": [
+    ".github/workflows/docs.yaml",
     ".github/workflows/gds.yaml",
+    ".github/workflows/test.yaml",
+    "LICENSE",
     "docs/info.md",
     "gds/tt_um_r2r_dac_digital.gds",
     "gl/tt_um_r2r_dac_digital.v",
@@ -40,8 +43,10 @@
     "test/Makefile",
     "test/dac_model.py",
     "test/glsim_harness.v",
+    "test/padreset.py",
     "test/requirements.txt",
-    "test/test_r2r_dac_digital.py"
+    "test/test_r2r_dac_digital.py",
+    "test/tt_frame_r2r_dac_digital.v"
    ],
    "signoff": {
     "top_module": "tt_um_r2r_dac_digital",
@@ -49,9 +54,9 @@
     "pdk": "gf180mcuD",
     "open_pdks": "1689ac3f2dc763876eaf967227c7dfe831b031ae",
     "librelane_pdk": "f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7",
-    "tt_support_tools": "01145c35bd99e27b4b7499883aca2d238b9b8077",
+    "tt_support_tools": "53ac72e47ea11d042505263ca35e0a7683d12a86",
     "gds": "harden/runs/run/final/gds/tt_um_r2r_dac_digital.gds",
-    "gds_sha256": "5ff426b1614e5648f48476d7133942c6c66d3dfee1cb556394a0ae9459fb1d75",
+    "gds_sha256": "f067b2083899331bd05356ac46ffffb4915251d5c5beb8f723cba093bb8a43ce",
     "lef": "harden/runs/run/final/lef/tt_um_r2r_dac_digital.lef",
     "lef_sha256": "56505371c45c847ad16c07e9ceb3008eafdaa7c96452368d110d630865f59024",
     "gl": "harden/runs/run/final/pnl/tt_um_r2r_dac_digital.pnl.v",
@@ -67,7 +72,7 @@
      "top_module": "tt_um_r2r_dac_digital",
      "pdk": "gf180mcuD",
      "gds_path": "gds/tt_um_r2r_dac_digital.gds",
-     "gds_sha256": "5ff426b1614e5648f48476d7133942c6c66d3dfee1cb556394a0ae9459fb1d75",
+     "gds_sha256": "f067b2083899331bd05356ac46ffffb4915251d5c5beb8f723cba093bb8a43ce",
      "lef_path": "lef/tt_um_r2r_dac_digital.lef",
      "lef_sha256": "56505371c45c847ad16c07e9ceb3008eafdaa7c96452368d110d630865f59024",
      "verilog_path": "gl/tt_um_r2r_dac_digital.v",
@@ -77,11 +82,23 @@
    ],
    "precheck_drift": {
     "status": "pass",
-    "pin": "01145c35bd99e27b4b7499883aca2d238b9b8077",
+    "pin": "53ac72e47ea11d042505263ca35e0a7683d12a86",
     "upstream_ref": "main",
-    "head": "01145c35bd99e27b4b7499883aca2d238b9b8077",
-    "generated_at": "2026-12-01T13:18:06+00:00",
+    "head": "53ac72e47ea11d042505263ca35e0a7683d12a86",
+    "generated_at": "2026-12-04T01:45:05+00:00",
     "report": "reports/precheck_drift.json"
+   },
+   "signoff_tools": {
+    "drc": {
+     "klayout": "0.30.12",
+     "magic": "8.3.684",
+     "netgen": "1.5.323"
+    },
+    "lvs": {
+     "klayout": "0.30.12",
+     "magic": "8.3.684",
+     "netgen": "1.5.323"
+    }
    }
   },
   "manifest": "release/manifest.json",
@@ -91,7 +108,7 @@
   },
   "clean_checkout": {
    "checked": true,
-   "files": 68
+   "files": 71
   }
  },
  "inputs_at_start": {
@@ -100,6 +117,6 @@
   "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2"
  },
  "strength_at_start": 0,
- "recorded_ts": "2026-12-01T08:20:30",
- "attempts": 29
+ "recorded_ts": "2026-12-03T21:24:46",
+ "attempts": 30
 }
