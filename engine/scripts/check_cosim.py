@@ -59,6 +59,12 @@ are checked independently, every run, regardless of what cocotb reported:
      `spice_time_behind_last_edge`
   5. every measure `tb/*.bounds.json` names is present and inside its bound -
      `measure_missing` / `measure_out_of_bounds`
+Before any sim, every reg in the bench top that the bridge writes (each
+DigitalPin(direction="output") key in tb/test_*.py's digital_pins) must have
+a start value, a declaration initialiser or an `initial` assignment in that
+module: it is X until the bridge's first write otherwise, and a posedge read
+from it can be a false first edge - `cosim_bridge_reg_uninit`. A reset does
+not count: nothing in the Verilog may drive a bridge reg.
 A cocotb test failure (a bench-side assertion, or the digital side timing
 out waiting for an edge that never came) is ALSO reported (`test_failed`),
 additively - never instead of the above, since a bench can fail its own
@@ -430,6 +436,164 @@ def scan_ic_ignored(log_text: str) -> list[str]:
     for pat in IC_IGNORED_PATTERNS:
         hits.extend(m.group(1).strip() for m in pat.finditer(log_text))
     return hits
+
+
+# A reg the bridge writes (an a2d crossing, cosimlib.CosimBridge) holds X
+# until the bridge's first write at the first sync point, so a posedge read
+# from it can be a false first edge from X (#528). The bench top must give
+# every such reg a start value: a declaration initialiser or an `initial`
+# assignment. A reset is no answer, since nothing in the Verilog may drive
+# the reg (cosimlib's write on change needs it free).
+_VERILOG_COMMENT_RE = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
+_REG_RE = re.compile(r"\breg\b(?:\s+signed\b)?\s*(?:\[[^\]]*\]\s*)?")
+_IDENT_RE = re.compile(r"\s*([A-Za-z_]\w*)\s*(?:\[[^\]]*\]\s*)*")
+_INITIAL_RE = re.compile(r"\binitial\b")
+_BLOCK_TOKEN_RE = re.compile(r"\b(begin|end|fork|join)\b")
+_ASSIGNED_RE = re.compile(r"(?<![\w.$])([A-Za-z_]\w*)\s*(?:\[[^\]]*\]\s*)*"
+                          r"(?:<=|=)(?!=)")
+_VERILOG_KEYWORDS = {"input", "output", "inout", "wire", "reg", "logic",
+                     "signed", "integer", "parameter", "localparam"}
+
+
+def bridge_output_pins(tb_dir: Path) -> list[str]:
+    """The a2d crossing names the bench's bridge writes: every digital_pins
+    key whose value is DigitalPin(direction="output", ...) in tb/test_*.py,
+    read from the source (the bench does not run for this)."""
+    import ast
+    names: set[str] = set()
+    for path in sorted(tb_dir.glob("test_*.py")):
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+        except SyntaxError:
+            continue  # cocotb reports the bench's own syntax error
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Dict):
+                continue
+            for key, value in zip(node.keys, node.values):
+                if not (isinstance(key, ast.Constant)
+                        and isinstance(key.value, str)
+                        and isinstance(value, ast.Call)):
+                    continue
+                func = value.func
+                fname = func.attr if isinstance(func, ast.Attribute) else \
+                    getattr(func, "id", None)
+                if fname != "DigitalPin":
+                    continue
+                if any(kw.arg == "direction"
+                       and isinstance(kw.value, ast.Constant)
+                       and kw.value.value == "output"
+                       for kw in value.keywords):
+                    names.add(key.value)
+    return sorted(names)
+
+
+def _blank_comments(text: str) -> str:
+    """text with every comment blanked, newlines kept (lines stay true)."""
+    return _VERILOG_COMMENT_RE.sub(
+        lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
+
+
+def _skip_expr(text: str, pos: int) -> int:
+    """Index of the first top-level , ; or ) at or after pos."""
+    depth = 0
+    while pos < len(text):
+        ch = text[pos]
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            if depth == 0:
+                return pos
+            depth -= 1
+        elif ch in ",;" and depth == 0:
+            return pos
+        pos += 1
+    return pos
+
+
+def reg_decls(body: str) -> dict[str, tuple[int, bool]]:
+    """Every reg a module text declares (port header or body):
+    name -> (offset, has an initialiser)."""
+    out: dict[str, tuple[int, bool]] = {}
+    for m in _REG_RE.finditer(body):
+        pos = m.end()
+        while True:
+            ident = _IDENT_RE.match(body, pos)
+            if not ident or ident.group(1) in _VERILOG_KEYWORDS:
+                break
+            pos = ident.end()
+            init = pos < len(body) and body[pos] == "=" \
+                and body[pos:pos + 2] != "=="
+            if init:
+                pos = _skip_expr(body, pos + 1)
+            out.setdefault(ident.group(1), (ident.start(1), init))
+            if pos < len(body) and body[pos] == ",":
+                pos += 1
+                continue
+            break
+    return out
+
+
+def initial_assigned(body: str) -> set[str]:
+    """Names an `initial` statement in a module text assigns."""
+    names: set[str] = set()
+    for m in _INITIAL_RE.finditer(body):
+        head = re.match(r"\s*(begin|fork)\b", body[m.end():])
+        if head:
+            depth, end = 0, len(body)
+            for tok in _BLOCK_TOKEN_RE.finditer(body, m.end()):
+                depth += 1 if tok.group(1) in ("begin", "fork") else -1
+                if depth == 0:
+                    end = tok.end()
+                    break
+        else:
+            semi = body.find(";", m.end())
+            end = len(body) if semi < 0 else semi + 1
+        names |= set(_ASSIGNED_RE.findall(body, m.end(), end))
+    return names
+
+
+def top_module(sources: list[Path], top: str) -> tuple[Path, str, int] | None:
+    """(file, comment-blanked file text, offset of `module <top>`) for the
+    source that declares the bench top, None when none does."""
+    rx = re.compile(r"\bmodule\s+" + re.escape(top) + r"\b")
+    for path in sources:
+        text = _blank_comments(path.read_text(encoding="utf-8",
+                                              errors="replace"))
+        m = rx.search(text)
+        if m:
+            return path, text, m.start()
+    return None
+
+
+def bridge_reg_uninit(tb_dir: Path, sources: list[Path],
+                      top: str) -> list[dict]:
+    """cosim_bridge_reg_uninit for each reg in the bench top that the
+    bridge writes and that has neither a declaration initialiser nor an
+    `initial` assignment in that module."""
+    pins = bridge_output_pins(tb_dir)
+    found = top_module(sources, top) if pins else None
+    if found is None:
+        return []
+    path, text, start = found
+    end = text.find("endmodule", start)
+    body = text[start:len(text) if end < 0 else end]
+    decls = reg_decls(body)
+    assigned = initial_assigned(body)
+    out = []
+    for name in pins:
+        if name not in decls or decls[name][1] or name in assigned:
+            continue
+        line = text.count("\n", 0, start + decls[name][0]) + 1
+        out.append(checklib.violation(
+            "cosim", "error", f"tb/{path.name}", top,
+            "cosim_bridge_reg_uninit", [name],
+            f"reg {name} in {top} is written by the cosim bridge (an a2d "
+            "crossing) but has no start value, so it is X until the "
+            "bridge's first write and a posedge read from it can be a "
+            f"false first edge: give it one, `reg {name} = 1'b0;` or "
+            f"`initial {name} = 1'b0;` (not a reset: nothing in the "
+            "Verilog may drive a bridge reg)", "check_cosim", line=line))
+    return out
 
 
 def evaluate_measures(measures: dict | None, bounds: dict,
@@ -1022,6 +1186,14 @@ def run(argv=None):
     modules = cocotblib.test_modules(tb_dir)
     if not modules:
         raise CheckError(f"no test_*.py modules under {tb_dir}")
+    # before any sim: a bridge reg with no start value (#528)
+    uninit = bridge_reg_uninit(tb_dir, sources, meta["top"])
+    if uninit:
+        payload = checklib.report(SCRIPT, interface_path, uninit,
+                                  top=meta["top"],
+                                  analog_netlist=meta["analog_netlist"],
+                                  analog_kind=meta["analog_kind"])
+        return payload, args.out
 
     pads = pad_setup(ws, tb_dir, meta)
     if pads is not None and pads.get("refused"):
