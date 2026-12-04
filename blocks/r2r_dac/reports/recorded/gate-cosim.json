@@ -101,7 +101,7 @@
  },
  "inputs_at_start": {
   "interface": "json_canonical:02469e30056c34cd354de06bbb7104b375d3d33b0c7a4c543cc917934852383d",
-  "tb": "dir_text:1624989f18b962439c4df3b4b7eec874db793a9c9b372e343f0c70732e24513d",
+  "tb": "dir_text:161fa878cdbb82747f9fe8a8058e1a2756dde08873f6dc83567fb601d6c6194f",
   "digital_rtl": "dir_text:860c50b565f75723f1b0e83db10b1d3a1344384904f2517c97529b5b50baee13",
   "digital_spec": "json_canonical:735b21a65d8c17b04ed8d5ffdcdff6568e85a93e4897d269f32f745cff7a2090",
   "analog_spec": "json_canonical:bea97fb251ebda8c3059ca750c9247e051bdd64946a521b40eb21ee20fe77e64",
@@ -111,6 +111,6 @@
   "pdk_models": "dir_text:84e0f27991c27acae27ec5243fd0d1587f7bfb2655e802ed0eb92a811cf5f7f8"
  },
  "strength_at_start": 0,
- "recorded_ts": "2026-11-30T16:29:28",
- "attempts": 27
+ "recorded_ts": "2026-12-04T14:15:08",
+ "attempts": 28
 }
