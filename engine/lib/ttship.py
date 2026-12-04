@@ -48,7 +48,8 @@ is under harden/, an msde top's under top/harden/):
   ProjectInfo (vendored) refuses, or whose source_files are not in src/
   (`tt_info_rejected`, #645). Staging writes what harden doesn't
   (`completed_info`): yaml_version, description, language, source_files
-  and a blank pinout entry for each unused pin.
+  and a blank pinout entry for each unused pin (ua[1..5] once ua[0] is
+  named).
 
 `signoff(ws)` reads the signoff side from the run itself (resolved.json's
 meta.librelane_version, its PDK and PDK_ROOT, the PDK's SOURCES), so it is
@@ -599,6 +600,7 @@ def stamped_info(ws: Path, text: str) -> str:
 # needs beyond what harden writes (#645).
 INFO_YAML_VERSION = 6
 TT_PIN_BUSES = ("ui", "uo", "uio")
+TT_ANALOG_PINS = 6    # ua[0..5]: ProjectInfo._pins(yaml, "ua", 6, optional)
 HDL_SUFFIXES = {".v": "Verilog", ".sv": "SystemVerilog"}
 
 
@@ -623,7 +625,7 @@ def completed_info(text: str, project: dict) -> str:
     """info.yaml `text` with what TT reads and harden does not write added by
     line, so its comments stay (#645): yaml_version, each `project` key it
     lacks (description, language, source_files) and a blank pinout entry for
-    each ui/uo/uio bit it has none for. A key already there is kept as it is
+    each ui/uo/uio bit it has none for, and for ua[1..5] when it has ua[0]. A key already there is kept as it is
     (release's tt_info_rejected judges it)."""
     try:
         doc = yaml.safe_load(text)
@@ -637,6 +639,11 @@ def completed_info(text: str, project: dict) -> str:
     add_project = {k: v for k, v in project.items() if k not in doc["project"]}
     add_pinout = {f"{bus}[{k}]": "" for bus in TT_PIN_BUSES for k in range(8)
                   if f"{bus}[{k}]" not in (pin or {})}
+    if "ua[0]" in (pin or {}):
+        # TT's ProjectInfo: ua is optional, but once ua[0] is there it
+        # wants every one of the TT_ANALOG_PINS
+        add_pinout.update({f"ua[{k}]": "" for k in range(1, TT_ANALOG_PINS)
+                           if f"ua[{k}]" not in pin})
     add_version = "yaml_version" not in doc
     if not (add_project or add_pinout or add_version):
         return text
@@ -998,6 +1005,31 @@ def standalone_padreset() -> str:
     return text
 
 
+def engine_helpers(tests: list[Path]) -> dict[str, str]:
+    """{test/NAME.py: source} for each engine/lib module the Python files
+    `tests` import (and the modules those import) that isn't already among
+    them: TT's runner has only test/ on its path. padreset is
+    standalone_padreset; any other module goes as it is, and one that
+    imports ttlib (or a module this can't make standalone) is left out,
+    so release's tt_gl_test_engine_import still refuses the tree."""
+    have = {Path(t).name for t in tests}
+    out: dict[str, str] = {}
+    todo = sorted(_engine_imports(tests))
+    while todo:
+        name = todo.pop(0)
+        rel = f"{name}.py"
+        if rel in have or f"test/{rel}" in out:
+            continue
+        text = (standalone_padreset() if name == "padreset"
+                else (ENGINE_LIB / rel).read_text())
+        deeper = _engine_imports_text(text)
+        if "ttlib" in deeper:
+            continue
+        out[f"test/{rel}"] = text
+        todo.extend(sorted(deeper))
+    return out
+
+
 def _stage_gl_test(ws: Path, put, src_names: list[str]) -> None:
     """test/: tb/, the glsim harness and a Makefile that runs them on the
     netlist with GATES=yes and on src/ (`src_names`, the staged HDL) without
@@ -1018,10 +1050,8 @@ def _stage_gl_test(ws: Path, put, src_names: list[str]) -> None:
     for p in sorted(tb.iterdir()):
         if p.is_file():
             put(f"test/{p.name}", p.read_bytes(), f"tb/{p.name}")
-    if (not (tb / "padreset.py").exists()
-            and "padreset" in _engine_imports(sorted(tb.glob("*.py")))):
-        put("test/padreset.py", standalone_padreset().encode("utf-8"),
-            "engine/lib/padreset.py")
+    for rel, text in engine_helpers(sorted(tb.glob("*.py"))).items():
+        put(rel, text.encode("utf-8"), f"engine/lib/{rel[len('test/'):]}")
     name = "glsim_harness.v"
     put(f"test/{name}", harness.encode("utf-8"))
     rtl = rtl_test_sources(spec, src_names, put)
@@ -1061,7 +1091,8 @@ def stage_analog(ws: Path, dest: Path, sign: dict,
     block's hand-kept tt/src/*.v instead when it has them, plus digital/rtl.
     info.yaml is tt/info.yaml, else top/harden/info.yaml, with its author
     written (`stamped_info`); docs/info.md is tt/docs/info.md, else
-    ttlib.info_md of top/spec/spec.yaml; test/ is tt/test/*, else tb/*;
+    ttlib.info_md of top/spec/spec.yaml; test/ is tt/test/*, else tb/*,
+    with the engine/lib helpers they import (`engine_helpers`);
     LICENSE is tt/LICENSE, else the block's LICENSE, else the analog
     template's;
     the workflow is tt/workflows/*, else the custom_gds default; one already
@@ -1099,6 +1130,7 @@ def stage_analog(ws: Path, dest: Path, sign: dict,
     for p in sorted(tests.iterdir()) if tests.is_dir() else []:
         if p.is_file():
             want(f"test/{p.name}", p)
+    helpers = engine_helpers(sorted(tests.glob("*.py"))) if tests.is_dir() else {}
     if (tt / "docs" / "info.md").is_file():
         want("docs/info.md", tt / "docs" / "info.md")
     missing = sorted(rel for rel, p in plan.items() if not p.is_file())
@@ -1118,6 +1150,10 @@ def stage_analog(ws: Path, dest: Path, sign: dict,
             shutil.copyfile(p, out)
         written.append(rel)
         sources[rel] = p.relative_to(ws).as_posix()
+    for rel, text in helpers.items():
+        (dest / rel).write_text(text, encoding="utf-8")
+        written.append(rel)
+        sources[rel] = f"engine/lib/{rel[len('test/'):]}"
     if "docs/info.md" not in plan:
         spec = _load_spec(ws / "top" / "spec" / "spec.yaml")
         if spec is not None:
