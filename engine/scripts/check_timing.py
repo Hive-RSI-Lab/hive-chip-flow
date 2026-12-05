@@ -68,6 +68,17 @@ because a design can meet setup and hold everywhere and still fail them:
     read with sta_recovery_removal_checks_enabled off (setup and hold
     only) and these get their own marked sections, one item per violating
     endpoint pin.
+  - an async reset release with no check at all (issue #555,
+    `async_release_untimed`): a flop's async set/reset pin that only an
+    unconstrained path reaches (a reset input with no set_input_delay, or
+    a set_false_path on it) gets no recovery/removal check and, in
+    OpenSTA 3.1.0, no check_setup line either, so it passed silently. The
+    routed netlist (read with yosys, reset synchronisers found by cdclib)
+    names every flop async pin that must be timed - not a synchroniser
+    stage's own (released asynchronously by design), not a latch's, not
+    one tied to a constant - and each corner lists the async pins that
+    have a constrained path; one missing from that list is an error.
+    timing.unconstrained_ok does not cover it.
   - an ideal clock after CTS (issue #145, `ideal_clock`): the SDC is read
     with read_current_sdc's propagation fallback (no set_/
     unset_propagated_clock in it -> every clock propagated, as LibreLane
@@ -160,6 +171,7 @@ import checklib  # noqa: E402
 import clock_budget  # noqa: E402
 import pexlib  # noqa: E402
 import speclib  # noqa: E402
+import cdclib  # noqa: E402
 import ttlib  # noqa: E402
 import yaml  # noqa: E402
 from checklib import CheckError  # noqa: E402
@@ -305,6 +317,42 @@ SIGNOFF_TCL = (
               f"{' -verbose' if name in ASYNC_SECTIONS else ''}\n"
               for name in SIGNOFF_SECTIONS)
     + f'puts "{SIGNOFF_END}"\n')
+# #555: every register async pin that has a constrained (recovery) path at
+# all, slack aside. OpenSTA's check_setup does not list a flop's async
+# set/reset pin as an unconstrained endpoint even when only an unconstrained
+# path reaches it (a reset input with no set_input_delay, or a
+# set_false_path on it), so its release goes untimed with no finding;
+# async_release_violations() compares this list with the netlist's pins.
+# Recovery checks are on here (SIGNOFF_TCL ran with them on).
+ASYNC_TIMED_BEGIN = "chipflow_async_timed_begin"
+ASYNC_TIMED_END = "chipflow_async_timed_end"
+ASYNC_TIMED_MARK = "chipflow_async_timed"
+ASYNC_TIMED_TCL = (
+    f'puts "{ASYNC_TIMED_BEGIN}"\n'
+    "set cf_async [all_registers -async_pins]\n"
+    "if {[llength $cf_async]} {\n"
+    "  foreach cf_pe [find_timing_paths -to $cf_async -path_delay max "
+    "-group_path_count 1000000 -endpoint_path_count 1] {\n"
+    f'    puts "{ASYNC_TIMED_MARK} '
+    '[get_full_name [get_property $cf_pe endpoint]]"\n'
+    "  }\n"
+    "}\n"
+    f'puts "{ASYNC_TIMED_END}"\n')
+
+
+def parse_async_timed(output: str) -> set[str] | None:
+    """The async pins ASYNC_TIMED_TCL found a constrained path to, or None
+    when the section is missing or cut short (async_release_violations()
+    refuses that if the netlist has any pin to judge)."""
+    _, sep, rest = output.partition(ASYNC_TIMED_BEGIN)
+    body, end, _ = rest.partition(ASYNC_TIMED_END)
+    if not sep or not end:
+        return None
+    return {_inst_name(line.split(None, 1)[1].strip())
+            for line in body.splitlines()
+            if line.startswith(ASYNC_TIMED_MARK + " ")}
+
+
 # #145: read_current_sdc's (scripts/openroad/common/io.tcl) propagation
 # fallback, run after read_sdc as LibreLane runs it: an SDC that never says
 # set_propagated_clock/unset_propagated_clock gets every clock propagated
@@ -894,7 +942,7 @@ def run_corner(final_dir: Path, top: str, corner: str, pdk_root: Path,
         + WORST_SLACK_TCL
         + CLOCK_SLACK_TCL
         + "report_check_types -max_slew -max_capacitance -max_fanout -violators\n"
-        + COUNTS_TCL + SIGNOFF_TCL
+        + COUNTS_TCL + SIGNOFF_TCL + ASYNC_TIMED_TCL
         + uncertainty_tcl(work_dir / f".sta_{corner}.applied.sdc")
         + (pexlib.critical_paths_tcl() if critical else "")
         + si_bound_tcl(spef)
@@ -926,6 +974,7 @@ def run_corner(final_dir: Path, top: str, corner: str, pdk_root: Path,
         ideal = parse_ideal_clocks(output)
         uncertainty, pin_uncertainty, via_inter = parse_clock_uncertainty(output)
         si = parse_si_bound(output)
+        async_timed = parse_async_timed(output)
         crit = pexlib.parse_critical_paths(output) if critical else None
     except pexlib.PexError as exc:
         raise CheckError(f"corner {corner!r}: {exc} (exit {proc.returncode}): "
@@ -943,6 +992,7 @@ def run_corner(final_dir: Path, top: str, corner: str, pdk_root: Path,
     return {"corner": corner, "setup_ws": slacks["max"], "hold_ws": slacks["min"],
            "clocks": clocks,
            "violators": violators, "check_setup": setup_findings,
+           "async_timed": async_timed,
            "signoff": signoff, "ideal_clocks": ideal,
            "clock_uncertainty": uncertainty,
            "pin_uncertainty": pin_uncertainty,
@@ -992,6 +1042,103 @@ def unconstrained_waivers(spec: dict) -> list[str]:
     return waived
 
 
+def _waiver_of(endpoint: str, waived: list[str]) -> str | None:
+    return next((w for w in waived if fnmatch.fnmatchcase(endpoint, w)),
+                None)
+
+
+def _inst_name(name: str) -> str:
+    """OpenSTA and yosys spell an escaped instance name differently
+    (`a\\[0\\]` against `a[0]`); compare them without the escapes."""
+    return name.replace("\\", "")
+
+
+LIB_TIE = re.compile(r"__tie[hl]$")
+
+
+def async_release_pins(final_dir: Path, top: str, liberty: Path,
+                       work_dir: Path) -> set[str]:
+    """#555: "inst/PIN" for every async set/reset pin (cdclib.RESET_PINS)
+    of a flop in the routed netlist that must have its release timed: not a
+    latch, not a reset synchroniser stage (cdclib's chains - a stage's own
+    reset is released asynchronously by design), and not tied to a
+    constant or a tie cell."""
+    netlist = final_dir / "nl" / f"{top}.nl.v"
+    work_dir.mkdir(parents=True, exist_ok=True)
+    out_json = work_dir / ".async_release.json"
+    script = work_dir / ".async_release.ys"
+    script.write_text(f"read_liberty -lib {liberty}\n"
+                      f"read_verilog {netlist}\n"
+                      f"hierarchy -top {top}\n"
+                      f"write_json {out_json}\n", encoding="utf-8")
+    why = f"reading {netlist.name} for its flops' async reset pins"
+    try:
+        proc = checklib.run_tool(
+            [str(EDA_BIN), "yosys", "-q", "-s", str(script)],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True,
+            encoding="utf-8", errors="replace", wall=TIMEOUT_S)
+    except subprocess.TimeoutExpired as exc:
+        raise CheckError(f"{why}: yosys {checklib.timeout_why(exc)}") \
+            from exc
+    if proc.returncode != 0 or not out_json.is_file():
+        raise CheckError(
+            f"{why}: yosys exited {proc.returncode}: "
+            f"{((proc.stdout or '') + (proc.stderr or ''))[-2000:]}")
+    module = (json.loads(out_json.read_text(encoding="utf-8"))
+              .get("modules", {}).get(top))
+    if module is None:
+        raise CheckError(f"{why}: no module {top} in it")
+    an = cdclib.Analysis(module)
+    stages = {f.name for chain in an.sync_stages_of.values() for f in chain}
+    nl = an.nl
+    out = set()
+    for ff in nl.flops.values():
+        if ff.latch or ff.name in stages:
+            continue
+        conn = (module["cells"].get(ff.name)
+                or module["cells"].get("\\" + ff.name) or {}) \
+            .get("connections") or {}
+        for pin in cdclib.RESET_PINS:
+            bits = conn.get(pin)
+            if not bits or bits[0] in cdclib.CONST:
+                continue
+            base, _ = nl.canon(bits[0])
+            if base in cdclib.CONST or LIB_TIE.search(
+                    nl.cells.get(base, ("", ""))[1]):
+                continue
+            out.add(f"{_inst_name(ff.name)}/{pin}")
+    return out
+
+
+def async_release_violations(r: dict, top: str, pins: set[str],
+                             waived: list[str]) -> list[dict]:
+    """#555: the pins async_release_pins() found that this corner's STA
+    gave no constrained path - their release is never checked for recovery
+    or removal. unconstrained_ok does not cover them."""
+    if not pins:
+        return []
+    timed = r.get("async_timed")
+    if timed is None:
+        raise CheckError(f"corner {r['corner']}: eda sta printed no "
+                         f"{ASYNC_TIMED_BEGIN} ... {ASYNC_TIMED_END} section "
+                         "- the flops' async reset release was never checked")
+    untimed = sorted(p for p in pins if p not in timed)
+    if not untimed:
+        return []
+    shown = [p + (f" (unconstrained_ok {w!r} does not cover it)"
+                  if (w := _waiver_of(p, waived)) else "")
+             for p in untimed]
+    return [checklib.violation(
+        "timing", "error", None, top, "async_release_untimed", untimed[:50],
+        f"corner {r['corner']}: {len(untimed)} async set/reset pin(s) of "
+        "flops that are not reset synchroniser stages have no constrained "
+        "path, so their reset release has no recovery/removal check: "
+        + _shown(shown)
+        + " - drive the reset from a reset synchroniser, or give the reset "
+        "input a set_input_delay (and no set_false_path) so its release "
+        "is timed", "opensta", corner=r["corner"])]
+
+
 def signoff_violations(r: dict, top: str, waived: list[str]) -> list[dict]:
     """The check_setup and min pulse width/min period/clock gating/
     recovery/removal findings for one corner's run_corner() result."""
@@ -1000,8 +1147,7 @@ def signoff_violations(r: dict, top: str, waived: list[str]) -> list[dict]:
         if kind == "multiple_clock":
             continue
         if kind == "unconstrained_endpoint":
-            items = [i for i in items
-                     if not any(fnmatch.fnmatchcase(i, w) for w in waived)]
+            items = [i for i in items if not _waiver_of(i, waived)]
             if not items:
                 continue
         why = SETUP_WHY.get(kind, f"check_setup: {kind}")
@@ -1348,6 +1494,10 @@ def run(argv=None):
                     final_dir, top, resolved_config(ws, final_dir.parent),
                     pdk_root, work_dir)
 
+    async_pins = async_release_pins(
+        final_dir, top, ttlib.stdcell_liberty_path(corners[0], pdk_root),
+        work_dir)
+
     violations = []
     corners_out = {}
     for r in results:
@@ -1379,6 +1529,8 @@ def run(argv=None):
                 [], f"corner {r['corner']}: {line}", "opensta",
                 corner=r["corner"]))
         violations.extend(signoff_violations(r, top, waived))
+        violations.extend(async_release_violations(r, top, async_pins,
+                                                   waived))
         violations.extend(si_bound_violations(r, top, si_severity,
                                               si_waived))
         violations.extend(clock_slack_violations(r, floors, top))

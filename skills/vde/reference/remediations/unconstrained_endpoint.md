@@ -10,3 +10,6 @@ first - its D pins disappear from this list. An output port needs a
 unconstrained (TT's `ena`, a static configuration pin) goes in spec.yaml
 `timing.unconstrained_ok: [name, ...]` (globs allowed), with a reason in
 the spec.
+
+A flop's async reset/set pin is not listed here even when nothing times it;
+that is `async_release_untimed`, which `timing.unconstrained_ok` cannot waive.

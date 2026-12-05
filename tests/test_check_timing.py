@@ -96,6 +96,9 @@ def _no_xcheck(r, *args):
             "skipped": "not under test"}
 
 
+_REAL_ASYNC_RELEASE_PINS = check_timing.async_release_pins
+
+
 def _patch_common(monkeypatch, tmp_path, xcheck=False):
     if not xcheck:
         monkeypatch.setattr(check_timing, "pex_xcheck", _no_xcheck)
@@ -112,6 +115,10 @@ def _patch_common(monkeypatch, tmp_path, xcheck=False):
     scripts.mkdir(exist_ok=True)
     (scripts / "base.sdc").write_text("x", encoding="utf-8")
     monkeypatch.setattr(check_timing, "_scripts_dir", lambda pdk_root: scripts)
+    # no real netlist here: no async reset pins to judge (#555)
+    if check_timing.async_release_pins is _REAL_ASYNC_RELEASE_PINS:
+        monkeypatch.setattr(check_timing, "async_release_pins",
+                            lambda *a: set())
 
 
 def test_no_harden_output_refuses(tmp_path, capsys):
@@ -1817,3 +1824,140 @@ def test_real_opensta_reports_each_clocks_own_slack(tmp_path):
         vals = [c[side] for c in r["clocks"].values()]
         assert all(math.isfinite(v) for v in vals), r["clocks"]
         assert min(vals) == pytest.approx(r[side], abs=0.006), (side, r)
+
+
+# --- #555: an unconstrained_ok waiver may not hide an untimed reset release
+
+SYNC_NETLIST = """module tt_um_sync(input clk, input rst_n, input a, output y, output w);
+ wire s0q, rst_sync;
+ gf180mcu_fd_sc_mcu7t5v0__dffrnq_1 s0(.D(1'b1), .RN(rst_n), .CLK(clk), .Q(s0q));
+ gf180mcu_fd_sc_mcu7t5v0__dffrnq_1 s1(.D(s0q), .RN(rst_n), .CLK(clk), .Q(rst_sync));
+ gf180mcu_fd_sc_mcu7t5v0__dffrnq_1 f_ok(.D(a), .RN(rst_sync), .CLK(clk), .Q(w));
+ gf180mcu_fd_sc_mcu7t5v0__dffrnq_1 f_bad(.D(a), .RN(rst_n), .CLK(clk), .Q(y));
+endmodule
+"""
+SYNC_SDC = """create_clock -name clk -period 20 [get_ports clk]
+set_input_delay 1 -clock clk [get_ports a]
+set_output_delay 0 -clock clk [get_ports {y w}]
+"""
+
+
+def _sync_corner(tmp_path, netlist, sdc=SYNC_SDC):
+    top, corner = "tt_um_sync", "nom_tt_025C_3v30"
+    final = tmp_path / "final"
+    for sub in ("nl", "sdc", "spef/nom"):
+        (final / sub).mkdir(parents=True, exist_ok=True)
+    (final / "nl" / f"{top}.nl.v").write_text(netlist, encoding="utf-8")
+    (final / "sdc" / "t.sdc").write_text(sdc, encoding="utf-8")
+    (final / "spef" / "nom" / f"{top}.nom.spef").write_text(
+        TINY_SPEF.split("*D_NET")[0].replace("tt_um_tiny", top)
+        + "*D_NET y 0.001\n*CONN\n*I f_bad:Q O\n*P y O\n*END\n",
+        encoding="utf-8")
+    pdk = check_timing._pdk_root()
+    r = check_timing.run_corner(final, top, corner, pdk, tmp_path,
+                                final / "sdc" / "t.sdc", "")
+    pins = check_timing.async_release_pins(
+        final, top, check_timing.ttlib.stdcell_liberty_path(corner, pdk),
+        tmp_path / "work")
+    return r, pins
+
+
+@pytest.mark.slow
+def test_real_untimed_reset_release_fails_past_a_waiver(tmp_path):
+    """#555. rst_n has no input delay, so only an unconstrained path reaches
+    the pins it drives - and OpenSTA's check_setup lists none of them as an
+    unconstrained endpoint, so nothing used to fail. The synchroniser
+    stages' RN is released asynchronously by design and f_ok's RN comes
+    from the synchroniser (a timed recovery path); f_bad's is raw and
+    untimed, and a waiver of "*" does not cover it."""
+    r, pins = _sync_corner(tmp_path, SYNC_NETLIST)
+    assert "unconstrained_endpoint" not in r["check_setup"], r
+    assert pins == {"f_ok/RN", "f_bad/RN"}, pins
+    assert r["async_timed"] == {"f_ok/RN"}, r["async_timed"]
+    assert check_timing.signoff_violations(r, "tt_um_sync", ["*"]) == []
+    vs = check_timing.async_release_violations(r, "tt_um_sync", pins, ["*"])
+    assert [(v["kind"], v["refs"]) for v in vs] == [
+        ("async_release_untimed", ["f_bad/RN"])], vs
+    assert "f_bad/RN (unconstrained_ok '*' does not cover it)" \
+        in vs[0]["msg"], vs[0]["msg"]
+    assert "s0/RN" not in vs[0]["msg"] and "s1/RN" not in vs[0]["msg"]
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("netlist,sdc", [
+    # f_bad on the synchroniser too
+    (SYNC_NETLIST.replace(".D(a), .RN(rst_n)", ".D(a), .RN(rst_sync)"),
+     SYNC_SDC),
+    # or the raw reset timed as a synchronous input
+    (SYNC_NETLIST, SYNC_SDC + "set_input_delay 1 -clock clk "
+     "[get_ports rst_n]\n"),
+])
+def test_real_timed_reset_release_passes(tmp_path, netlist, sdc):
+    r, pins = _sync_corner(tmp_path, netlist, sdc)
+    assert check_timing.async_release_violations(r, "tt_um_sync", pins,
+                                                 []) == []
+
+
+@pytest.mark.slow
+def test_real_false_path_on_the_reset_leaves_it_untimed(tmp_path):
+    r, pins = _sync_corner(
+        tmp_path, SYNC_NETLIST,
+        SYNC_SDC + "set_input_delay 1 -clock clk [get_ports rst_n]\n"
+        "set_false_path -from [get_ports rst_n]\n")
+    vs = check_timing.async_release_violations(r, "tt_um_sync", pins, [])
+    assert [(v["kind"], v["refs"]) for v in vs] == [
+        ("async_release_untimed", ["f_bad/RN"])], vs
+
+
+@pytest.mark.slow
+def test_real_tied_reset_pins_are_not_judged(tmp_path):
+    netlist = SYNC_NETLIST.replace(
+        " wire s0q, rst_sync;\n",
+        " wire s0q, rst_sync, one;\n"
+        " gf180mcu_fd_sc_mcu7t5v0__tieh t0(.Z(one));\n").replace(
+        ".D(a), .RN(rst_n)", ".D(a), .RN(one)").replace(
+        ".D(a), .RN(rst_sync)", ".D(a), .RN(1'b1)")
+    r, pins = _sync_corner(tmp_path, netlist)
+    assert pins == set(), pins
+
+
+def test_async_release_violations_names_untimed_pins_only():
+    r = {"corner": "c", "async_timed": {"f_ok/RN"}}
+    vs = check_timing.async_release_violations(
+        r, "t", {"f_ok/RN", "f_bad/RN", "g/SETN"}, ["g/*"])
+    assert [(v["kind"], v["refs"]) for v in vs] == [
+        ("async_release_untimed", ["f_bad/RN", "g/SETN"])], vs
+    assert "g/SETN (unconstrained_ok 'g/*' does not cover it)" \
+        in vs[0]["msg"]
+    assert check_timing.async_release_violations(r, "t", set(), []) == []
+
+
+def test_a_missing_async_section_refuses_only_with_pins_to_judge():
+    r = {"corner": "c", "async_timed": None}
+    assert check_timing.async_release_violations(r, "t", set(), []) == []
+    with pytest.raises(check_timing.CheckError, match="async_timed_begin"):
+        check_timing.async_release_violations(r, "t", {"f/RN"}, [])
+
+
+def test_parse_async_timed_reads_escaped_names():
+    out = ("x\nchipflow_async_timed_begin\n"
+           "chipflow_async_timed u\\.f\\[3\\]/RN\n"
+           "chipflow_async_timed g/SETN\n"
+           "chipflow_async_timed_end\n")
+    assert check_timing.parse_async_timed(out) == {"u.f[3]/RN", "g/SETN"}
+    assert check_timing.parse_async_timed(
+        "chipflow_async_timed_begin\nchipflow_async_timed g/RN\n") is None
+
+
+def test_the_gate_fails_on_an_untimed_reset_release(tmp_path, monkeypatch,
+                                                     capsys):
+    monkeypatch.setattr(check_timing, "async_release_pins",
+                        lambda *a: {"f_bad/RN"})
+    sta = (_good_slack(_fixture("check_setup_unclocked.txt")
+                       .replace("Warning: There is 1 unclocked "
+                                "register/latch pin.\n  f2/CLK\n", ""))
+           + "chipflow_async_timed_begin\nchipflow_async_timed_end\n")
+    code, out = _gate(tmp_path, monkeypatch, capsys, sta,
+                      "timing: {unconstrained_ok: ['*']}\n")
+    assert code == 1, out
+    assert {v["kind"] for v in out["violations"]} == {"async_release_untimed"}
