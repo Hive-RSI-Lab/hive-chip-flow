@@ -28,6 +28,8 @@ change in `tb/`:
   original's in every test. Drive inputs that carry the change to an output.
 - `not_detected`: an output differs (the finding names the port and the
   first time it differs), yet every test passes. Add a check on that port.
+  This one fails the gate whatever the mutant's class
+  (`survivor_not_detected`; a must-kill class keeps its own kind).
 - `unknown`: a probe sim failed or timed out; the finding says why.
 
 `causes_skipped` is set when the coverage run itself failed (every

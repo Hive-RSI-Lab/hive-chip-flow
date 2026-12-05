@@ -1012,8 +1012,9 @@ def write_mutant_verilog(design_il: Path, mutation: str, work: Path) -> Path:
 #                    the change out
 #   not_detected   - an output differs, yet every test passes: a checker
 #                    is missing on that output
-# "unknown" when a probe sim fails or times out; the gate never fails on
-# a cause, it only routes the survivor's finding.
+# "unknown" when a probe sim fails or times out. A cause routes the
+# survivor's finding; not_detected also fails the gate whatever the
+# mutant's class (#526): the bench saw the change and checked nothing.
 CAUSES_SUBDIR = "causes"
 PROBE = SCRIPTS / "mutate_probe.py"
 PROBE_TIMEOUT_S = 900.0
@@ -1388,7 +1389,9 @@ def score(mutants: list[dict], equivalent: set[int],
     ({id: ruling} - the owner accepted it as equivalent), leaves the
     denominator (no test could ever kill it) and is reported at "info",
     whatever its class. A survivor with an entry in `causes`
-    (survivor_causes()) carries its `cause` and the fix it routes to. A
+    (survivor_causes()) carries its `cause` and the fix it routes to; a
+    not_detected cause is an error whatever the class (kind
+    survivor_not_detected unless the class is must-kill). A
     mutant whose sim ran past the per-mutant limit (`timeout`, #82d) stays
     in the denominator, never as a kill, and gets a `timeout_<class>`
     finding at its class's severity."""
@@ -1415,13 +1418,24 @@ def score(mutants: list[dict], equivalent: set[int],
 
     violations = []
     for cls, ms in sorted(survivors_by_class.items()):
-        sev = "error" if cls in MUST_KILL_CLASSES else "info"
         for m in ms:
             c = causes.get(m["id"])
             extra = {"cause": c["cause"]} if c else {}
+            undetected = bool(c) and c["cause"] == "not_detected"
+            if undetected:
+                extra.update(port=c.get("port"), t_ns=c.get("t_ns"))
+            # a must-kill class keeps its own kind; any other class whose
+            # change reached an output unchecked fails as not_detected
+            if cls in MUST_KILL_CLASSES:
+                sev, kind = "error", f"survivor_{cls}"
+            elif undetected:
+                sev, kind = "error", "survivor_not_detected"
+                extra["class"] = cls
+            else:
+                sev, kind = "info", f"survivor_{cls}"
             why = f"; {cause_route(c)}" if c else ""
             violations.append(checklib.violation(
-                "mutate", sev, m["src"], None, f"survivor_{cls}", [],
+                "mutate", sev, m["src"], None, kind, [],
                 f"mutant {m['id']} ({cls}) survived{why}: {m['mutation']}",
                 "mcy", **extra))
     limit = f" {limit_s:.0f} s" if limit_s else ""

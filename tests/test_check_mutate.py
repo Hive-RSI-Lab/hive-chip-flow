@@ -1250,6 +1250,119 @@ def test_score_routes_each_survivor_by_its_cause():
     assert all(v["severity"] == "error" for v in by.values())
 
 
+# --- #526: a not_detected survivor fails the gate, whatever its class -----
+def test_a_not_detected_survivor_of_any_class_is_an_error():
+    ms = _nine_killed_plus(_mutant(11, "other", False),
+                           _mutant(12, "stuck_other", False),
+                           _mutant(13, "conditional_stuck", False),
+                           _mutant(14, "condition_inverted", False))
+    causes = {11: {"cause": "not_detected", "port": "y", "t_ns": 42.0},
+              12: {"cause": "not_activated", "file": "a.v", "line": 3},
+              13: {"cause": "not_propagated"},
+              14: {"cause": "not_detected", "port": "z", "t_ns": 7.0}}
+    _, vs = check_mutate.score(ms, set(), None, causes)
+    by = {v["msg"].split()[1]: v for v in vs if v["kind"].startswith(
+        "survivor_")}
+    nd = by["11"]
+    assert (nd["kind"], nd["severity"]) == ("survivor_not_detected", "error")
+    assert (nd["cause"], nd["class"], nd["port"], nd["t_ns"]) == (
+        "not_detected", "other", "y", 42.0)
+    assert "add a check on y" in nd["msg"]
+    # other causes keep their class's severity
+    assert (by["12"]["kind"], by["12"]["severity"]) == (
+        "survivor_stuck_other", "info")
+    assert (by["13"]["kind"], by["13"]["severity"]) == (
+        "survivor_conditional_stuck", "info")
+    # a must-kill class keeps its own kind and gains the port and time
+    mk = by["14"]
+    assert (mk["kind"], mk["severity"]) == ("survivor_condition_inverted",
+                                            "error")
+    assert (mk["port"], mk["t_ns"]) == ("z", 7.0)
+
+
+def _gate_with_causes(tmp_path, monkeypatch, capsys, mutant, causes):
+    ws, _ = make_stubbed_run(tmp_path, monkeypatch,
+                             _nine_killed_plus(mutant), None)
+    monkeypatch.setattr(check_mutate, "survivor_causes",
+                        lambda *a, **k: (causes, None))
+    check_mutate.main(["--workspace", str(ws)])
+    out = json.loads(capsys.readouterr().out)
+    # the verdict gate.py gives this report (an error finding fails it)
+    import gate
+    verdict = gate.evaluate("mutate", {}, out)["status"]
+    return verdict, out, {v["kind"]: v["severity"] for v in out["violations"]}
+
+
+def test_the_gate_fails_on_an_unchecked_port_and_passes_once_it_is_killed(
+        tmp_path, monkeypatch, capsys):
+    """9/10 clears the kill-rate threshold, so only the cause decides."""
+    nd = {11: {"cause": "not_detected", "port": "count", "t_ns": 2570.0}}
+    code, out, sev = _gate_with_causes(tmp_path / "a", monkeypatch, capsys,
+                                       _mutant(11, "other", False), nd)
+    assert out["kill_rate"] >= check_mutate.KILL_RATE_MIN, out
+    assert sev == {"survivor_not_detected": "error"}, out
+    assert code == "fail", out
+    # the same mutant, killed by a checker on that port: nothing to report
+    code, out, sev = _gate_with_causes(tmp_path / "b", monkeypatch, capsys,
+                                       _mutant(11, "other", True), {})
+    assert sev == {} and code == "pass", out
+    # a cause other than not_detected keeps the survivor at info
+    np = {11: {"cause": "not_propagated"}}
+    code, out, sev = _gate_with_causes(tmp_path / "c", monkeypatch, capsys,
+                                       _mutant(11, "other", False), np)
+    assert sev == {"survivor_other": "info"} and code == "pass", out
+
+
+# checks every bit of count, so a change on count[7] fails it
+CAUSE_TB_CHECKED = CAUSE_TB.replace(
+    "prev = int(dut.count.value) & 1", "prev = int(dut.count.value)").replace(
+    "cur = int(dut.count.value) & 1", "cur = int(dut.count.value)").replace(
+    'assert cur == prev ^ 1, f"count[0] stuck at {cur}"',
+    'assert cur == (prev + 1) % 256, f"count {cur} after {prev}"')
+
+
+@pytest.mark.slow
+def test_a_real_unchecked_port_fails_and_a_checker_kills_the_mutant(tmp_path):
+    """The #526 case on real sims: count[7] held at 0 is a class the gate
+    otherwise reports at info. The bench that checks only count[0] lets it
+    live with the change visible on count, so it fails the gate as
+    survivor_not_detected; a bench that checks all of count kills it."""
+    rtl, il, pts = make_cause_ws(tmp_path)
+    bit7 = next(p for p in pts if "-mode const0" in p and "$add" in p
+                and "-port Y -portbit 7 " in p)
+    cls = check_mutate.classify(bit7, {"count"})
+    assert cls not in check_mutate.MUST_KILL_CLASSES, cls
+    causes, _ = check_mutate.survivor_causes(
+        [rtl], "cause8", tmp_path / "tb", 1, il,
+        [{"id": 1, "mutation": bit7}], ["count"], tmp_path / "causes", 2)
+    assert causes[1]["cause"] == "not_detected", causes
+    assert causes[1]["port"] == "count"
+    killed = [_mutant(i, "stuck_other", True) for i in range(2, 11)]
+    m = {"id": 1, "mutation": bit7, "class": cls, "killed": False,
+         "survived": True, "src": "cause8.v"}
+    _, vs = check_mutate.score([m, *killed], set(), None, causes)
+    assert [(v["kind"], v["severity"]) for v in vs] == [
+        ("survivor_not_detected", "error")]
+    # with a checker on count, the mutant's own sim fails a test: killed
+    (tmp_path / "tb" / "test_cause8.py").write_text(CAUSE_TB_CHECKED,
+                                                    encoding="utf-8")
+    net = check_mutate.write_mutant_verilog(il, bit7, tmp_path / "chk")
+    common = ["--tb", str((tmp_path / "tb").resolve()), "--top", "cause8",
+              "--seed", "1", "--watch", "count", "--outputs", "count"]
+    r = check_mutate.run_probe(["trace", *common, "--work",
+                                str(tmp_path / "chk" / "trace"),
+                                "--netlist", str(net)])
+    assert r["ok"] and r["passed"] is False, r
+    base = check_mutate.write_mutant_verilog(il, "", tmp_path / "base")
+    r = check_mutate.run_probe(["trace", *common, "--work",
+                                str(tmp_path / "base" / "trace"),
+                                "--netlist", str(base)])
+    assert r["ok"] and r["passed"] is True, r
+    m.update(killed=True, survived=False)
+    _, vs = check_mutate.score([m, *killed], set(), None, {})
+    assert vs == []
+
+
 # --- #82d: a mutant whose sim never ends is a timeout, not a kill ---------
 # The tb waits for count to reach 9 with no bound of its own; a mutant that
 # breaks the count never gets there, and the Clock keeps the sim running

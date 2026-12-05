@@ -154,6 +154,8 @@ FIXER_HINTS: dict[str, str] = {
     "survivor_stuck_other": "testbench",
     "survivor_conditional_stuck": "testbench",
     "survivor_other": "testbench",
+    # any class whose change reached an output no test checks (#526)
+    "survivor_not_detected": "testbench",
     # a mutant whose sim ran past the per-mutant limit (#82d): a test waits
     # unbounded, so the fix is a timeout in tb/
     "timeout_reset_removed": "testbench",
