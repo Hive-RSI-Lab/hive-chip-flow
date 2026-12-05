@@ -293,6 +293,10 @@ FIXER_HINTS: dict[str, str] = {
     # as cdc's rdc_unsynced_release), not a harden setting - "rtl".
     "recovery_violation": "rtl",
     "removal_violation": "rtl",
+    # an async reset pin with no constrained path at all (#555): no
+    # synchroniser re-times it - the same RTL fix; the other cure, an
+    # input delay on a reset already synchronous at the pin, is the rare one.
+    "async_release_untimed": "rtl",
     # clock uncertainty against spec.yaml's clock.jitter (#73): the SDC's
     # uncertainty is harden's (CLOCK_UNCERTAINTY_CONSTRAINT in its
     # override); a budget on a clock no SDC makes, or citing evidence that
