@@ -158,9 +158,14 @@ def synth_tcl(ws: Path, top: str, files: list[Path], liberty: Path,
     else:
         read = f"plugin -i {slang_so}\nread_slang --top {top} {' '.join(rel)}"
     macros = "\n".join(f"read_verilog -lib {m}" for m in macro_models)
+    # LibreLane keeps every macro instance (its blackbox models carry
+    # keep_hierarchy and the netlist keeps them), so a macro whose outputs
+    # nothing reads must survive here too, or the SDC's pins on it vanish.
+    keep = "setattr -mod -set keep 1 =*" if macro_models else ""
     return f"""\
-read_liberty -lib {liberty}
 {macros}
+{keep}
+read_liberty -lib {liberty}
 {read}
 hierarchy -top {top}
 synth -flatten -top {top}

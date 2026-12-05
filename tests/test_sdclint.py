@@ -98,6 +98,24 @@ def test_a_read_sta_never_finished_is_not_complete():
 
 # --- check_harden, faked tools -------------------------------------------
 
+def test_the_lint_synthesis_keeps_macro_instances(tmp_path):
+    """LibreLane keeps a macro whose outputs nothing reads; the lint's
+    yosys run must too, or an SDC naming the macro's pin reads as a
+    missing pin. `=*` reaches the blackbox modules `*` skips."""
+    ws = tmp_path
+    (ws / "rtl").mkdir()
+    rtl = ws / "rtl" / "top.v"
+    rtl.write_text("module top; endmodule\n")
+    tcl = sdclint.synth_tcl(ws, "top", [rtl], Path("cells.lib"),
+                            [Path("macro.v")], tmp_path / "top.v", None)
+    lines = tcl.splitlines()
+    keep = lines.index("setattr -mod -set keep 1 =*")
+    assert lines.index("read_verilog -lib macro.v") < keep
+    assert keep < lines.index("hierarchy -top top")
+    assert "setattr" not in sdclint.synth_tcl(
+        ws, "top", [rtl], Path("cells.lib"), [], tmp_path / "top.v", None)
+
+
 def test_a_lint_finding_is_refused_before_librelane(tmp_path, monkeypatch,
                                                     capsys):
     ws = make_ws(tmp_path)
