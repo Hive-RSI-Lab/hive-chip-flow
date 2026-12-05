@@ -257,6 +257,7 @@ FIXER_HINTS: dict[str, str] = {
     "harden_missing_artifact": "harden",
     "net_undriven": "harden",
     "net_unloaded": "harden",
+    "sdc_lint": "harden",
 
     # qor (qor.py, #65)
     "qor_regression": "harden",

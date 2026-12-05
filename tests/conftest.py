@@ -208,6 +208,18 @@ def _stub_layers_rc(request, monkeypatch):
     monkeypatch.setattr(ttlib, "layers_rc", lambda pdk_dir: {"*": {}})
 
 
+@pytest.fixture(autouse=True)
+def _stub_sdc_lint(request, monkeypatch):
+    """check_harden reads a design SDC with yosys and OpenSTA before
+    LibreLane (#554); the unit tests fake every tool, so that read passes
+    for them. Real-tool `slow` tests run it, and tests/test_sdclint.py's
+    unit tests call its parts directly."""
+    if request.node.get_closest_marker("slow"):
+        return
+    import check_harden
+    monkeypatch.setattr(check_harden, "SDC_LINT", lambda *a, **k: [])
+
+
 def pytest_runtest_teardown(item, nextitem):
     """gdsfactory keeps every cell a test builds in one global layout, and
     each later build pays for the pile (#649: the PLL generate tests took
