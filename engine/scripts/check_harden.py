@@ -232,6 +232,70 @@ def floating_metric_not_final(run_dir: Path, connectivity: dict,
         step=step, driven_in_final=driven, missing_from_metric=unseen)]
 
 
+# a Verilog name: an escaped one runs to the next whitespace
+_NL_NAME = r"(\\\S+|[A-Za-z_][A-Za-z0-9_$]*)"
+_NL_DECL_RE = re.compile(r"^\s*(?:wire|input|output|inout)\b[^;]*?"
+                         + _NL_NAME + r"\s*;", re.M)
+_NL_INST_RE = re.compile(r"^\s*[A-Za-z_][A-Za-z0-9_$]*\s+" + _NL_NAME
+                         + r"\s*\(", re.M)
+_NL_KEYWORDS = {"module", "wire", "input", "output", "inout", "assign",
+                "endmodule", "reg", "supply0", "supply1"}
+
+
+def netlist_names(text: str) -> set[str]:
+    """The instance and net names a gate-level Verilog netlist declares,
+    Verilog escapes removed and a bus index dropped."""
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    text = re.sub(r"//[^\n]*", "", text)
+    have = set()
+    for m in _NL_DECL_RE.finditer(text):
+        have.add(m.group(1))
+    for m in _NL_INST_RE.finditer(text):
+        if m.group(0).split()[0] not in _NL_KEYWORDS:
+            have.add(m.group(1))
+    out = set()
+    for h in have:
+        h = h.lstrip("\\")
+        out.add(h)
+        out.add(re.sub(r"\[\d+\]$", "", h))
+    return out
+
+
+def must_keep_lost(have: set[str], names: list[str]) -> list[str]:
+    """check_synth.must_keep_missing's rule on the final netlist: a name is
+    kept when an instance or net is that name, ends in `.<name>` or
+    `/<name>` (under the wrapper's instance), or sits under `<name>.`."""
+    return [n for n in names if not any(
+        h == n or h.endswith("." + n) or h.endswith("/" + n)
+        or h.startswith(n + ".") for h in have)]
+
+
+def must_keep_after_harden(run_dir: Path, spec: dict, top: str) -> list[dict]:
+    """#499: LibreLane re-synthesises and resizes and buffers in place and
+    route, so a must_keep name check_synth saw can still be gone from the
+    netlist that ships. Each spec.yaml must_keep name missing from
+    final/nl/<wrapper>.nl.v is an error."""
+    keep = spec.get("must_keep") or []
+    if not keep:
+        return []
+    nl = run_dir / "final" / "nl" / f"{ttlib.wrapper_name(spec)}.nl.v"
+    rel = f"final/nl/{nl.name}"
+    if not nl.is_file():
+        return [checklib.violation(
+            "harden", "error", None, top, "harden_missing_artifact", [rel],
+            f"the flow finished but there is no {rel}, so spec.yaml "
+            "must_keep was not checked on the final netlist", "check_harden")]
+    have = netlist_names(nl.read_text(encoding="utf-8", errors="replace"))
+    return [checklib.violation(
+        "harden", "error", None, top, "must_keep_removed_after_harden",
+        [name],
+        f"spec.yaml must_keep names {name}, but no instance or net of the "
+        f"final netlist ({rel}) carries it: place and route renamed or "
+        "removed it - keep it through the flow (a dont_touch on the "
+        "instance) rather than dropping it from must_keep", "check_harden",
+        netlist=rel) for name in must_keep_lost(have, keep)]
+
+
 def antenna_net_names(run_dir: Path) -> tuple[list[str], str | None]:
     """(nets, report path) from the latest check-antennas step's report."""
     for step in reversed(_step_dirs(run_dir, "[0-9]*-openroad-checkantennas*")):
@@ -864,6 +928,7 @@ def run(argv=None):
             violations += net_violations
             violations += floating_metric_not_final(run_dir, connectivity,
                                                     top)
+            violations += must_keep_after_harden(run_dir, spec, top)
         else:
             violations.append(checklib.violation(
                 "harden", "error", None, top, "harden_missing_artifact", [],
