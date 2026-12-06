@@ -192,7 +192,9 @@ FIXER_HINTS: dict[str, str] = {
     "fsm_state_not_covered": "testbench",
     "fsm_arc_not_covered": "testbench",
     "expr_not_covered": "testbench",
-    "fsm_arcs_not_seen": "testbench",
+    # #524: past half blind it is an error only an RTL rewrite (or a
+    # reasoned exclusion) clears
+    "fsm_arcs_not_seen": "rtl",
     # #80b: a requirement's SV cover point never hit, or not written at all
     "requirement_cover_not_hit": "testbench",
     "requirement_cover_label_missing": "testbench",

@@ -247,6 +247,96 @@ def test_fsm_skipped_transition_fails_naming_it(tmp_path, capsys):
     assert out["fsm_pct"] == 100.0
 
 
+# #524: one 4-state machine, every transition two-way. Written as an
+# else-if chain per state Verilator extracts no arc at all; as one ?: per
+# state it extracts every one.
+_FSM_HEAD = """\
+module top (input wire clk, input wire rst, input wire go, input wire stop,
+            output reg [1:0] state);
+  localparam IDLE = 2'd0, RUN = 2'd1, DONE = 2'd2, HOLD = 2'd3;
+  always @(posedge clk) begin
+    if (rst) state <= IDLE;
+    else case (state)
+"""
+_FSM_TAIL = """\
+    endcase
+  end
+endmodule
+"""
+RTL_FSM_ELSE_IF = _FSM_HEAD + """\
+      IDLE: if (go) state <= RUN; else if (stop) state <= IDLE; else state <= IDLE;
+      RUN: if (stop) state <= IDLE; else if (go) state <= DONE; else state <= DONE;
+      DONE: if (stop) state <= HOLD; else if (go) state <= HOLD; else state <= HOLD;
+      HOLD: if (stop) state <= IDLE; else if (go) state <= IDLE; else state <= IDLE;
+""" + _FSM_TAIL
+RTL_FSM_CASE = _FSM_HEAD + """\
+      IDLE: state <= go ? RUN : IDLE;
+      RUN: state <= stop ? IDLE : DONE;
+      DONE: state <= HOLD;
+      HOLD: state <= IDLE;
+""" + _FSM_TAIL
+
+TB_FSM_ALL_ARCS = """\
+import cocotb
+from cocotb.clock import Clock
+from cocotb.triggers import FallingEdge
+
+@cocotb.test()
+async def test_takes_every_transition(dut):
+    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
+    dut.go.value, dut.stop.value, dut.rst.value = 0, 0, 1
+    await FallingEdge(dut.clk)
+    dut.rst.value = 0
+    # (go, stop, state after the edge): every state, every transition
+    for go, stop, want in [(0, 0, 0), (1, 0, 1), (0, 1, 0), (1, 0, 1),
+                           (0, 0, 2), (0, 0, 3), (0, 0, 0)]:
+        dut.go.value, dut.stop.value = go, stop
+        await FallingEdge(dut.clk)
+        assert int(dut.state.value) == want
+"""
+
+
+@pytest.mark.slow
+def test_else_if_fsm_fails_naming_its_blind_states(tmp_path, capsys):
+    ws = make_ws(tmp_path, RTL_FSM_ELSE_IF)
+    (ws / "tb" / "test_top.py").write_text(TB_FSM_ALL_ARCS, encoding="utf-8")
+    code = check_cover.main(["--workspace", str(ws)])
+    out = json.loads(capsys.readouterr().out)
+    assert code == 1, out
+    assert out["line_pct"] == 100.0 and out["toggle_pct"] == 100.0
+    errors, _ = _errors_and_infos(out)
+    assert set(errors) == {"fsm_arcs_not_seen",
+                           "fsm_coverage_below_threshold"}, errors
+    assert errors["fsm_arcs_not_seen"]["states"] == [
+        "DONE", "HOLD", "IDLE", "RUN"]
+    assert out["fsm_pct"] < 100.0
+    assert gate.evaluate("cover", _cover_gate_row(), out)["status"] == "fail"
+
+    # three states excluded with reasons: one blind state of four is info
+    line = errors["fsm_arcs_not_seen"]["line"]
+    (ws / "rtl" / "cover_exclude.yaml").write_text("".join(
+        f"- file: top.v\n  line: {line}\n  label: {s}\n"
+        "  reason: arcs checked by assertions in tb\n"
+        for s in ("DONE", "HOLD", "IDLE")), encoding="utf-8")
+    code = check_cover.main(["--workspace", str(ws)])
+    out = json.loads(capsys.readouterr().out)
+    errors, infos = _errors_and_infos(out)
+    assert errors == {}, errors
+    assert [(v["kind"], v["states"]) for v in infos] == [
+        ("fsm_arcs_not_seen", ["RUN"])]
+    assert gate.evaluate("cover", _cover_gate_row(), out)["status"] == "pass"
+
+
+@pytest.mark.slow
+def test_same_fsm_as_one_choice_per_state_passes(tmp_path, capsys):
+    ws = make_ws(tmp_path, RTL_FSM_CASE)
+    (ws / "tb" / "test_top.py").write_text(TB_FSM_ALL_ARCS, encoding="utf-8")
+    code = check_cover.main(["--workspace", str(ws)])
+    out = json.loads(capsys.readouterr().out)
+    assert code == 0, out
+    assert out["fsm_pct"] == 100.0 and out["fsm_total"] == 11
+
+
 @pytest.mark.slow
 def test_expr_term_never_deciding_fails_naming_it(tmp_path, capsys):
     ws = make_ws(tmp_path, RTL_EXPR_TERM)
@@ -348,14 +438,67 @@ def test_state_with_no_extracted_transition_is_named():
         ("fsm_arcs_not_seen", "info", ["B"])]
 
 
+def _blind_fsm(n_blind):
+    # 4 states, all entered; only the first 4 - n_blind have an arc out
+    names = ["A", "B", "C", "D"]
+    pts = [_pt("fsm_state", f"top.s::{x}", 1, var="top.s", to=x, line=6)
+           for x in names]
+    pts.append(_pt("fsm_arc", "top.s::ANY->A[reset]", 1, var="top.s",
+                   frm="ANY", to="A", reset=True))
+    for i, x in enumerate(names[:4 - n_blind]):
+        nxt = names[(i + 1) % 4]
+        pts.append(_pt("fsm_arc", f"top.s::{x}->{nxt}", 1, var="top.s",
+                       frm=x, to=nxt))
+    return pts
+
+
+def test_mostly_blind_fsm_is_an_error_counting_each_blind_state():
+    # #524: 3 of 4 states blind - past half, so an error, and each blind
+    # state is one transition never counted
+    v, c = check_cover.count_fsm_expr(_blind_fsm(3), {"top.v"}, NO_EXCLUDES,
+                                      100.0, 90.0)
+    blind = next(x for x in v if x["kind"] == "fsm_arcs_not_seen")
+    assert (blind["severity"], blind["states"]) == ("error", ["B", "C", "D"])
+    # 4 states + the reset arc + A->B covered, 3 blind states not
+    assert (c["fsm_covered"], c["fsm_total"]) == (6, 9)
+    below = next(x for x in v if x["kind"] == "fsm_coverage_below_threshold")
+    assert "top.s::B->?" in below["msg"]
+
+    # exactly half stays info and adds nothing to the tally
+    v, c = check_cover.count_fsm_expr(_blind_fsm(2), {"top.v"}, NO_EXCLUDES,
+                                      100.0, 90.0)
+    assert [(x["kind"], x["severity"], x["states"]) for x in v] == [
+        ("fsm_arcs_not_seen", "info", ["C", "D"])]
+    assert c["fsm_pct"] == 100.0
+
+    # a reasoned exclusion (line of the state, label the bare state) takes
+    # a state out of the blind count: 1 of 4 left is info
+    ex = {"line": {}, "toggle": {("top.v", 6, "C"): "why",
+                                 ("top.v", 6, "D"): "why"}}
+    v, c = check_cover.count_fsm_expr(_blind_fsm(3), {"top.v"}, ex,
+                                      100.0, 90.0)
+    assert [(x["kind"], x["severity"], x["states"]) for x in v] == [
+        ("fsm_arcs_not_seen", "info", ["B"])]
+    assert c["fsm_pct"] == 100.0
+
+    # every blind state excluded: nothing to say
+    ex["toggle"][("top.v", 6, "B")] = "why"
+    v, _ = check_cover.count_fsm_expr(_blind_fsm(3), {"top.v"}, ex,
+                                      100.0, 90.0)
+    assert v == []
+
+
 def test_new_cover_kinds_route_to_testbench_with_a_remediation():
     import cluster_violations
     rem = REPO / "skills" / "vde" / "reference" / "remediations"
     for kind in ("fsm_coverage_below_threshold", "expr_coverage_below_threshold",
                  "fsm_arc_not_covered", "fsm_state_not_covered",
-                 "expr_not_covered", "fsm_arcs_not_seen"):
+                 "expr_not_covered"):
         assert cluster_violations.FIXER_HINTS[kind] == "testbench", kind
         assert (rem / f"{kind}.md").is_file(), kind
+    # #524: an error only a rewrite of the state's next-state logic clears
+    assert cluster_violations.FIXER_HINTS["fsm_arcs_not_seen"] == "rtl"
+    assert (rem / "fsm_arcs_not_seen.md").is_file()
 
     for kind in ("requirement_cover_not_hit", "requirement_cover_label_missing",
                  "cover_point_not_hit"):

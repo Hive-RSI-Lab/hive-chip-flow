@@ -56,11 +56,16 @@ them:
     Verilator counts a term, not every combination: `(b==0) => 0` is
     covered by a=0,b=0 too. Each missed one is `expr_not_covered`.
 Verilator 5.052 extracts a transition only from a plain if/else or ?: per
-state: an else-if chain's transitions are not counted. A state with no
-transition out of it other than reset is named in a `fsm_arcs_not_seen`
-info finding, so a missing count is never mistaken for coverage; line and
-branch coverage still see that code. The same `rtl/cover_exclude.yaml`
-entry (`file`, `line`, `label`, `reason`) excludes one of these points.
+state: an else-if chain's, a nested case's or a nested ?:'s transitions
+are not counted. A state with no transition out of it other than reset is
+named in a `fsm_arcs_not_seen` finding, so a missing count is never
+mistaken for coverage; line and branch coverage still see that code. It is
+info while at most half of the machine's states are blind; past half
+(#524) it is an error and each blind state counts as one uncovered
+transition in the fsm tally. The same `rtl/cover_exclude.yaml` entry
+(`file`, `line`, `label`, `reason`) excludes one of these points; a blind
+state is excluded with its own state line and `label` the bare state name
+(`RUN`).
 
 Requirement cover points (#80b): the build also takes `--coverage-user`,
 so every SV `cover property` and immediate `cover` is counted - in rtl/
@@ -691,16 +696,33 @@ def count_fsm_expr(points: list[dict], rtl_names: set[str],
             line=p["line"], label=p["label"]))
 
     for (name, var), found in sorted(states.items()):
-        blind = sorted(s for s in found
-                       if s != "ANY" and s not in arcs_out.get((name, var), ()))
-        if blind:
-            violations.append(checklib.violation(
-                "cover", "info", name, None, "fsm_arcs_not_seen", [],
-                f"{name}: Verilator extracted no transition out of state(s) "
-                f"{', '.join(blind)} of {var} (an else-if chain or nested ?:, say), so "
-                "fsm coverage does not count them; line coverage still "
-                "does", "verilator", line=found[blind[0]], fsm=var,
-                states=blind))
+        real = [s for s in found if s != "ANY"]
+        blind = sorted(s for s in real
+                       if s not in arcs_out.get((name, var), ())
+                       and not excludes["toggle"].get((name, found[s], s)))
+        if not blind:
+            continue
+        # #524: when most of the machine is blind, a 100% fsm count says
+        # nothing about its transitions - each blind state counts as one
+        # transition never seen, and the finding is an error
+        mostly_blind = 2 * len(blind) > len(real)
+        if mostly_blind:
+            tally["fsm"][1] += len(blind)
+            missed["fsm"] += [f"{name}:{found[s]} {var}::{s}->?"
+                              for s in blind]
+        violations.append(checklib.violation(
+            "cover", "error" if mostly_blind else "info", name, None,
+            "fsm_arcs_not_seen", [],
+            f"{name}: Verilator extracted no transition out of state(s) "
+            f"{', '.join(blind)} of {var} (an else-if chain, a nested case "
+            "or a nested ?:, say), so fsm coverage does not count them; "
+            "line coverage still does"
+            + (f". That is {len(blind)} of its {len(real)} states, so each "
+               "counts as one uncovered transition: write each state's "
+               "next-state as one if/else or ?:, or exclude the state in "
+               f"{EXCLUDE_REL} (file, line {found[blind[0]]}, label = the "
+               "state, reason)" if mostly_blind else ""),
+            "verilator", line=found[blind[0]], fsm=var, states=blind))
 
     out = {}
     for group, floor in (("fsm", fsm_min), ("expr", expr_min)):
