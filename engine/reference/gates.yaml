@@ -195,6 +195,10 @@ gates:
         synchronised bits of one source reconverging, or waived with a reason
         in spec/cdc.yaml. A handshake or mux-enable crossing is recognised.
         No sequential cell or no clock info is not applicable, never clean.
+        A tile behind the generated wrapper's pad reset synchroniser that
+        is analysed alone (more than one domain, waivers, macros, or ports
+        the wrapper's pins can't carry) is a cdc_wrapper_unchecked warning
+        naming each reason.
     fpga:
       phase: P5
       tool: fpga

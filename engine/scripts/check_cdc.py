@@ -402,6 +402,35 @@ def wrapper_port_domains(spec: dict, cfg_ports: dict,
     return pins, blocked
 
 
+def wrapper_blockers(spec: dict, cfg: dict, declared: list) -> list[str]:
+    """Why the wrapper scope can't carry this tile (empty when it can):
+    one clock domain, no waivers, no macros, ports the wrapper's pins take."""
+    blocked = [why for bad, why in (
+        (len(declared) != 1, "more than one clock domain"),
+        (bool(cfg["waivers"]), f"{CDC_REL} has waivers"),
+        (bool(spec.get("macros")), "the tile has macros")) if bad]
+    return blocked + wrapper_port_domains(spec, cfg["ports"], declared)[1]
+
+
+def wrapper_unchecked(spec: dict, cfg: dict, declared: list,
+                      wrapped: bool) -> str | None:
+    """#538: the message of a cdc_wrapper_unchecked warning when a tile
+    ships through the generated wrapper's pad reset synchroniser but is
+    analysed alone, else None. analysis_scope has already refused a bad
+    pad_reset_sync, so ttlib raises nothing here."""
+    if wrapped or ttlib.pad_reset_opt_out(spec) is not None:
+        return None
+    latency = ttlib.pad_reset_latency(spec)
+    blocked = wrapper_blockers(spec, cfg, declared) if latency else []
+    if not blocked:
+        return None
+    return (f"the generated wrapper {ttlib.wrapper_name(spec)} and its "
+            f"{latency}-flop pad reset synchroniser were not analysed: "
+            "this tile ships through them, but rst_n was checked raw "
+            "(async) at the block, because the wrapper scope can't carry "
+            f"it here ({', '.join(blocked)})")
+
+
 def analysis_scope(spec: dict, cfg: dict, declared: list) -> tuple:
     """(wrapper, why): wrapper True when the tile is analysed through the
     generated TT wrapper with its pad reset synchroniser (see the module
@@ -419,11 +448,7 @@ def analysis_scope(spec: dict, cfg: dict, declared: list) -> tuple:
         return False, ("no pad reset synchroniser in a generated wrapper (no "
                        "input on rst_n, or no clk to sample it): the block "
                        "alone")
-    blocked = [why for bad, why in (
-        (len(declared) != 1, "more than one clock domain"),
-        (bool(cfg["waivers"]), f"{CDC_REL} has waivers"),
-        (bool(spec.get("macros")), "the tile has macros")) if bad]
-    blocked += wrapper_port_domains(spec, cfg["ports"], declared)[1]
+    blocked = wrapper_blockers(spec, cfg, declared)
     if blocked:
         return False, ("the block alone, rst_n async (the wrapper scope takes "
                        "one domain and block-free names; here: "
@@ -477,6 +502,7 @@ def run(argv=None):
     declared = [d for d in (clock or {}).get("domains") or []
                 if isinstance(d, str)]
     wrapped, scope_why = analysis_scope(spec, cfg, declared)
+    declared_spec = list(declared)
     liberty = check_synth.liberty_path(check_synth.toolchain_root(),
                                        check_synth.choose_std_cell(spec))
     if not liberty.is_file():
@@ -611,6 +637,12 @@ def run(argv=None):
             f"has one: out of reset {r['to']} loads whatever {r['from']} "
             "powered up holding - reset it too, or gate the load with an "
             "enable an async-reset flop drives", "cdclib", path=r))
+    unchecked = wrapper_unchecked(spec, cfg, declared_spec, wrapped)
+    if unchecked:
+        # a warning: what the block-alone run found still stands (#538)
+        violations.append(checklib.violation(
+            "cdc", "warning", None, top, "cdc_wrapper_unchecked", [],
+            unchecked, "cdclib"))
     for w in unused:
         violations.append(checklib.violation(
             "cdc", "error", CDC_REL, top, "cdc_waiver_unused", [],

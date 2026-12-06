@@ -238,6 +238,7 @@ FIXER_HINTS: dict[str, str] = {
     "cdc_port_no_domain": "rtl",
     "cdc_waiver_unused": "rtl",
     "cdc_crosscheck_mismatch": "review",
+    "cdc_wrapper_unchecked": "review",
     "rdc_unsynced_release": "rtl",
     "rdc_comb_reset": "rtl",
     "rdc_nonreset_drives_reset": "rtl",
