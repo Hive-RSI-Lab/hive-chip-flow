@@ -134,6 +134,7 @@ ENGINE = SCRIPTS.parent
 REPO = ENGINE.parent
 sys.path.insert(0, str(ENGINE / "lib"))
 import checklib  # noqa: E402
+import macrolib  # noqa: E402
 import qorlib  # noqa: E402
 import speclib  # noqa: E402
 import statelib  # noqa: E402
@@ -548,6 +549,28 @@ def sdc_lint(ws: Path, spec: dict, rtl_files: list[Path], harden_dir: Path,
     return found
 
 
+def macro_lib_gaps(spec: dict) -> list[dict]:
+    """The spec's macros that harden would place untimed (#550): a macro
+    with at least one pin wired to a digital net (its `pins` map; its `ua`
+    pad pins and power pins are not digital) owes a liberty view, a
+    `lib_<corner>` in its `files`, for every macrolib.STA_CORNERS corner.
+    ttlib.macro_config passes LibreLane only the libs it finds, so a corner
+    with none sees the macro's pins as ideal ports. A macro whose only
+    signal pins are ua pads owes none, as check_macro_lib's not-applicable
+    rule says. [{cell, instance, missing: [corner, ...]}], in spec order."""
+    gaps = []
+    for m in spec.get("macros") or []:
+        if not isinstance(m, dict) or not m.get("pins"):
+            continue
+        files = m.get("files") if isinstance(m.get("files"), dict) else {}
+        missing = [c for c in macrolib.STA_CORNERS
+                   if not files.get(f"lib_{c}")]
+        if missing:
+            gaps.append({"cell": m.get("cell"),
+                         "instance": m.get("instance"), "missing": missing})
+    return gaps
+
+
 # check_harden calls the lint through this name, so the unit tests (which
 # fake every tool) can stub it (tests/test_check_harden.py)
 SDC_LINT = sdc_lint
@@ -612,6 +635,20 @@ def run(argv=None):
                          "({net: reason}), drv_pins_waived ({pin: reason}) "
                          "and qor_regressions (warning|error)"
                          " - run spec_lint and fix it")
+
+    # A macro wired to digital logic is never hardened untimed (#550):
+    # refused before the config is written or the toolchain is asked for.
+    gaps = macro_lib_gaps(spec)
+    if gaps:
+        return checklib.report(SCRIPT, ws / "rtl", [checklib.violation(
+            "harden", "error", "spec/spec.yaml", g["cell"],
+            "macro_lib_missing", g["missing"],
+            f"macro {g['cell']} ({g['instance']}) has pins wired to digital "
+            f"nets and its files give no liberty view for "
+            f"{', '.join(g['missing'])}: add lib_<corner> for every STA "
+            f"corner ({', '.join(macrolib.STA_CORNERS)}), or harden would "
+            "sign it off untimed there", SCRIPT) for g in gaps],
+            top=top, macro_lib_gaps=gaps), args.out
 
     rtl_dir = ws / "rtl"
     rtl_files = sorted(rtl_dir.glob("*.v")) + sorted(rtl_dir.glob("*.sv"))

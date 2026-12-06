@@ -921,3 +921,87 @@ def test_a_baseline_with_no_shared_metric_is_not_clean():
     assert d["compared"] == 0 and d["regressions"] == []
     assert d["summary"].startswith("nothing compared")
     assert "no regressions" not in d["summary"]
+
+
+# ---------------------------------------------------------------------------
+# #550: a macro wired to digital logic is never hardened untimed
+# ---------------------------------------------------------------------------
+ALL_LIBS = {f"lib_{c}": f"macros/sram__{c}.lib"
+            for c in check_harden.macrolib.STA_CORNERS}
+
+
+def _macro_ws(tmp_path, pins, libs, ua=None):
+    ws = make_ws(tmp_path)
+    files = {"gds": "macros/sram.gds", "lef": "macros/sram.lef",
+             "vh": "macros/sram.v", "spice": "macros/sram.spice", **libs}
+    macro = {"cell": "sram", "instance": "u_sram", "orientation": "N",
+             "power": {"vdd": "vdd", "vss": "vss"}, "pins": pins,
+             **({"ua": ua} if ua else {}), "files": files,
+             "location": [60.0, 80.0]}
+    spec = ws / "spec" / "spec.yaml"
+    import yaml
+    data = yaml.safe_load(spec.read_text(encoding="utf-8"))
+    data["macros"] = [macro]
+    spec.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    return ws
+
+
+def _refused(ws, monkeypatch, capsys):
+    def behavior(cwd):
+        raise AssertionError("librelane must not run")
+    monkeypatch.setattr(check_harden.subprocess, "run",
+                        _fake_run_factory(behavior))
+    code = check_harden.main(["--workspace", str(ws)])
+    out = json.loads(capsys.readouterr().out)
+    assert code == 1, out
+    assert [v["kind"] for v in out["violations"]] == ["macro_lib_missing"]
+    assert not (ws / "harden" / "config.json").exists()
+    return out["violations"][0]
+
+
+def test_a_digital_macro_with_no_lib_is_refused_before_the_config(
+        tmp_path, monkeypatch, capsys):
+    v = _refused(_macro_ws(tmp_path, {"d": "count"}, {}), monkeypatch, capsys)
+    assert v["module"] == "sram"
+    assert v["refs"] == sorted(check_harden.macrolib.STA_CORNERS)
+    for corner in check_harden.macrolib.STA_CORNERS:
+        assert corner in v["msg"]
+
+
+def test_a_digital_macro_missing_one_corner_names_that_corner(
+        tmp_path, monkeypatch, capsys):
+    libs = {k: p for k, p in ALL_LIBS.items() if "ss_125C" not in k}
+    v = _refused(_macro_ws(tmp_path, {"d": "count"}, libs), monkeypatch, capsys)
+    assert v["refs"] == ["ss_125C_3v00"]
+    assert "ss_125C_3v00" in v["msg"]
+    gap = v["msg"].split("liberty view for ")[1].split(":")[0]
+    assert gap == "ss_125C_3v00"
+
+
+@pytest.mark.parametrize("pins,libs,ua", [
+    ({"d": "count"}, ALL_LIBS, None),     # every corner has its lib
+    ({}, {}, {"vout": 0}),                # only ua pad pins: exempt
+])
+def test_macro_lib_gaps_passes_a_timed_or_pad_only_macro(
+        tmp_path, pins, libs, ua):
+    import yaml
+    ws = _macro_ws(tmp_path, pins, libs, ua)
+    spec = yaml.safe_load((ws / "spec" / "spec.yaml").read_text())
+    assert check_harden.macro_lib_gaps(spec) == []
+
+
+def test_a_pad_only_macro_reaches_librelane(tmp_path, monkeypatch, capsys):
+    """An msde top whose analog macro has only ua pins hardens: the refusal
+    is not what stops it."""
+    ws = _macro_ws(tmp_path, {}, {}, {"vout": 0})
+    ran = []
+
+    def behavior(cwd):
+        ran.append(cwd)
+        return _failing_flow(cwd)
+    monkeypatch.setattr(check_harden.subprocess, "run",
+                        _fake_run_factory(behavior))
+    check_harden.main(["--workspace", str(ws)])
+    out = json.loads(capsys.readouterr().out)
+    assert "macro_lib_missing" not in json.dumps(out)
+    assert ran, out

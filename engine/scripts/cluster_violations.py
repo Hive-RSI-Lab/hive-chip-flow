@@ -258,6 +258,8 @@ FIXER_HINTS: dict[str, str] = {
     "net_undriven": "harden",
     "net_unloaded": "harden",
     "sdc_lint": "harden",
+    # a macro with no liberty view for some corner (#550): its spec entry
+    "macro_lib_missing": "review",
 
     # qor (qor.py, #65)
     "qor_regression": "harden",
