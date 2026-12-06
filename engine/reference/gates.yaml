@@ -226,7 +226,10 @@ gates:
         floating_nets_waived (net_undriven, net_unloaded). The floating-net
         metric's names come from an earlier step's log; a signal net they
         name that the final ODB drives, or a final undriven net they miss,
-        is a floating_metric_not_final warning naming that step.
+        is a floating_metric_not_final warning naming that step. A
+        spec.yaml must_keep name that no instance, net or port of the
+        final netlist carries (an exact name, or a hierarchical one ending
+        in it) is must_keep_removed_after_harden.
     timing:
       phase: P6
       tool: timing
