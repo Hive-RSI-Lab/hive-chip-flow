@@ -500,22 +500,23 @@ def test_harden_job_killed_halfway_reports_dead_then_restart_finishes_and_signof
     one passes on the untouched design - gates.yaml's own criteria, checked
     against the real toolchain, not a fake subprocess."""
     import jobs as jobs_mod
-    import check_drc
-    import check_glsim
-    import check_lec
-    import check_lvs
-    import check_precheck
-    import check_timing
-
     import check_release
+    import state as state_mod
+    from test_ttship import plant_drift_verdict
+
+    # the pipeline from gates.yaml itself (#676): a hand list here fell
+    # behind when fpga, reset_indep and xprop joined, and release refused.
+    order = [g for _, g in state_mod.applicable_gate_order("vde")]
+    assert order[-1] == "release", order
+    before_harden = order[:order.index("harden")]
+    after_harden = order[order.index("harden") + 1:-1]
 
     ws = make_real_counter8_ws(tmp_path)
     out_dir = tmp_path / "gate-results"
     out_dir.mkdir()
     # every digital gate before harden, in pipeline order, recorded - so the
     # release check at the end sees the whole pipeline fresh, not just M4.
-    for name in ("spec_lint", "lint", "sim", "holdout", "mutate", "formal",
-                 "cover", "synth", "cdc"):
+    for name in before_harden:
         _gate_passes(ws, name, out_dir)
 
     rec = jobs_mod.start("harden", ws, "vde", None, None)
@@ -555,13 +556,10 @@ def test_harden_job_killed_halfway_reports_dead_then_restart_finishes_and_signof
     # writing inside harden/ again, without needing a full release run.
     import statelib
     imap = statelib.load_map()
-    for mod, name in ((check_timing, "timing"), (check_drc, "drc"),
-                     (check_lvs, "lvs"), (check_glsim, "glsim"),
-                     (check_lec, "lec"), (check_precheck, "precheck")):
+    for name in after_harden:
         _, before = statelib.hash_kind(ws, "harden", imap)
-        # through gate.py (it imports and runs `mod` and records the pass)
-        # so release below sees each one recorded.
-        assert mod.SCRIPT == f"check_{name}"
+        # through gate.py (it runs check_<name> and records the pass) so
+        # release below sees each one recorded.
         _gate_passes(ws, name, out_dir)
         _, after = statelib.hash_kind(ws, "harden", imap)
         assert after == before, (
@@ -574,11 +572,15 @@ def test_harden_job_killed_halfway_reports_dead_then_restart_finishes_and_signof
     # every digital gate fresh. check_release reads state.json's recorded
     # results through attest.build, so this fails if any gate above did not
     # record, or if a later gate staled an earlier one's inputs.
-    import state as state_mod
     fresh, _ = state_mod.run(["freshness", "--workspace", str(ws)])
     stale = {g: v for g, v in fresh["gates"].items()
              if g != "release" and not v.get("fresh")}
     assert not stale, stale
+    # release also wants today's upstream-precheck drift verdict (#512).
+    # precheck_drift.py asks GitHub, so a fresh pass for VENDORED.md's pin
+    # is written as precheck_drift.py --out writes one; release judges it
+    # exactly as a real one, and test_release_manifest covers the refusals.
+    plant_drift_verdict(ws)
     release_out = out_dir / "release.json"
     code = check_release.main(["--workspace", str(ws), "--out", str(release_out)])
     release = _json.loads(release_out.read_text(encoding="utf-8"))
