@@ -10,8 +10,11 @@ that its spec doesn't declare not applicable, recorded or owed, any other gate
 it records, and every gate its reports/waivers.json waives: an msde block's analog/ (ade) and digital/ (vde) sides first, then its top. Gates
 run in pipeline order and record into the scratch copy's state.json, so a
 later gate (timing after harden, release after all) reads what this run
-made, not what was committed. A waived gate that fails prints as waived:
-release judges that waiver against this run's result. Then it runs every
+made, not what was committed. A waived gate that fails is waived only when
+a waiver naming it is valid against this run's record, as release judges it
+(attest.waiver_problems: still bound to the gate's current inputs, approved
+under this checker version, not expired); otherwise the step fails and each
+problem prints (#540). Then it runs every
 probe in tests/workarounds/ against docs/workarounds.md (score.probes).
 
 Each step's outcome (pass, fail, or waived: failed under a waiver) and its
@@ -114,6 +117,35 @@ def qor_line(logs: Path, tag: str, gate: str) -> str | None:
     return f"qor vs recorded{ts}: {d.get('summary') or '?'}"
 
 
+def waiver_problems(ws: Path, gate: str) -> list[str]:
+    """Why no waiver in the workspace's reports/waivers.json covers `gate`'s
+    failed run, by release's own rule (attest.waiver_problems against the
+    record and freshness verdict the run left in ws/state.json); [] when one
+    does. A waiver that can't be judged covers nothing: doubt is a fail."""
+    engine = HERE.parent / "engine"
+    for sub in ("lib", "scripts"):
+        if str(engine / sub) not in sys.path:
+            sys.path.insert(0, str(engine / sub))
+    try:
+        import attest
+        import statelib
+        data = json.loads((ws / "state.json").read_text(encoding="utf-8"))
+        fresh = statelib.freshness_report(data, ws, statelib.load_map())
+        entry = (data.get("gates") or {}).get(gate) or {}
+        verdict = (fresh.get("gates") or {}).get(gate) or {}
+        named = [w for w in attest.load_waivers(ws)
+                 if isinstance(w, dict) and w.get("gate") == gate]
+        problems: list[str] = []
+        for w in named:
+            p = attest.waiver_problems(w, gate, entry, verdict)
+            if not p:
+                return []
+            problems += p
+    except Exception as exc:  # noqa: BLE001  (any doubt fails the step)
+        return [f"waiver [{gate}]: could not be judged: {type(exc).__name__}: {exc}"]
+    return problems or [f"waiver [{gate}]: no waiver in reports/waivers.json names it"]
+
+
 def _child_cpu() -> float:
     """CPU seconds the gates' processes have used so far (user + system)."""
     r = resource.getrusage(resource.RUSAGE_CHILDREN)
@@ -202,6 +234,10 @@ def main() -> int:
                 break
             dt = time.monotonic() - t0
             times[step] = (round(dt, 1), round(_child_cpu() - c0, 1))
+            bad = waiver_problems(ws, g) if waived and not ok else []
+            if bad:
+                waived = False
+                why += "".join(f"\n      - {m}" for m in bad)
             outcomes[step] = "pass" if ok else "waived" if waived else "fail"
             score.cache_put(b.name, step, sources[step], outcomes[step], dt, tree,
                             cpu=times[step][1])
