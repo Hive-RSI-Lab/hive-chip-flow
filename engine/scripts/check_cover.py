@@ -55,12 +55,19 @@ them:
     value (`(b==0) => 0` for `a && b`), `cover.expr_min` (default 90%).
     Verilator counts a term, not every combination: `(b==0) => 0` is
     covered by a=0,b=0 too. Each missed one is `expr_not_covered`.
-Verilator 5.052 extracts a transition only from a plain if/else or ?: per
-state: an else-if chain's transitions are not counted. A state with no
-transition out of it other than reset is named in a `fsm_arcs_not_seen`
-info finding, so a missing count is never mistaken for coverage; line and
-branch coverage still see that code. The same `rtl/cover_exclude.yaml`
-entry (`file`, `line`, `label`, `reason`) excludes one of these points.
+Verilator 5.052 extracts a transition only where a case item's whole body
+is one state assignment: a plain if/else of them, one ?:, or a lone
+`state <= X;`. An else-if chain, an if with no else, a nested case, or a
+begin block that also assigns another register hides that state's
+transitions, so the usual one-block FSM (state and datapath together) is
+blind. A state with no transition out of it other than reset is named in
+an info `fsm_arcs_not_seen` finding, so a missing count is never mistaken
+for coverage; line and branch coverage still see that code. It stays info
+(#524 found that making it an error would fail the riscv reference, whose
+control FSM is that ordinary style). The same `rtl/cover_exclude.yaml`
+entry (`file`, `line`, `label`, `reason`) excludes one of these points; a
+blind state is excluded with its own state line and `label` the bare state
+name (`RUN`).
 
 Requirement cover points (#80b): the build also takes `--coverage-user`,
 so every SV `cover property` and immediate `cover` is counted - in rtl/
@@ -692,15 +699,18 @@ def count_fsm_expr(points: list[dict], rtl_names: set[str],
 
     for (name, var), found in sorted(states.items()):
         blind = sorted(s for s in found
-                       if s != "ANY" and s not in arcs_out.get((name, var), ()))
-        if blind:
-            violations.append(checklib.violation(
-                "cover", "info", name, None, "fsm_arcs_not_seen", [],
-                f"{name}: Verilator extracted no transition out of state(s) "
-                f"{', '.join(blind)} of {var} (an else-if chain or nested ?:, say), so "
-                "fsm coverage does not count them; line coverage still "
-                "does", "verilator", line=found[blind[0]], fsm=var,
-                states=blind))
+                       if s != "ANY" and s not in arcs_out.get((name, var), ())
+                       and not excludes["toggle"].get((name, found[s], s)))
+        if not blind:
+            continue
+        violations.append(checklib.violation(
+            "cover", "info", name, None, "fsm_arcs_not_seen", [],
+            f"{name}: Verilator extracted no transition out of state(s) "
+            f"{', '.join(blind)} of {var} (an else-if chain, an if with no "
+            "else, a nested case, or a begin block that also assigns "
+            "another register), so fsm coverage does not count them; line "
+            "and branch coverage still do",
+            "verilator", line=found[blind[0]], fsm=var, states=blind))
 
     out = {}
     for group, floor in (("fsm", fsm_min), ("expr", expr_min)):
