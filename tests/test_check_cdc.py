@@ -1250,6 +1250,56 @@ def test_its_twin_with_no_enable_is_unsynchronized(tmp_path):
     assert p["violations"][0]["crossing"]["from"] == "data"
 
 
+# the same req/data side, but `data` reloads every clk2 cycle: nothing on
+# the source side waits for the ack (#539)
+NO_ACK_HOLD = HANDSHAKE.replace(
+    "if (go && req == k2) begin data <= d; req <= ~req; end",
+    "data <= d; if (go && req == k2) req <= ~req;")
+
+
+@pytest.mark.slow
+def test_the_held_handshake_names_its_ack(tmp_path):
+    p = run(make_ws(tmp_path, HANDSHAKE.format(
+        load="if (r2 != r3) dout <= data;"), cdc=HANDSHAKE_CDC))
+    row = next(c for c in p["crossings"] if c["status"] == "qualified")
+    assert (row["handshake"], row["acks"], row["unheld"],
+            row["source_flops"]) == ("held", ["k2"], [], ["data"]), row
+
+
+@pytest.mark.slow
+def test_data_reloading_with_no_ack_is_handshake_unsafe(tmp_path):
+    p = run(make_ws(tmp_path, NO_ACK_HOLD.format(
+        load="if (r2 != r3) dout <= data;"), cdc=HANDSHAKE_CDC))
+    assert kinds(p) == ["cdc_handshake_unsafe"], p["violations"]
+    v = p["violations"][0]
+    assert (v["crossing"]["from"], v["crossing"]["to"],
+            v["crossing"]["qualifiers"], v["crossing"]["unheld"]) == (
+        "data", "dout", ["r2"], ["data"]), v
+    assert "r2" in v["msg"] and "data" in v["msg"], v
+
+
+@pytest.mark.slow
+def test_its_waiver_passes_with_the_finding_waived(tmp_path):
+    cdc = {**HANDSHAKE_CDC, "waivers": [
+        {"from": "data", "to": "dout", "reason": "test"}]}
+    p = run(make_ws(tmp_path, NO_ACK_HOLD.format(
+        load="if (r2 != r3) dout <= data;"), cdc=cdc))
+    assert p["status"] == "pass", p["violations"]
+    assert [w["kind"] for w in p["waived"]] == ["cdc_handshake_unsafe"]
+
+
+@pytest.mark.slow
+def test_a_port_sourced_qualified_bus_is_not_judged(tmp_path):
+    # `d` straight from a clk2 port: no source flop to hold, so not_checked
+    p = run(make_ws(tmp_path, HANDSHAKE.format(
+        load="if (r2 != r3) dout <= d;"), cdc=HANDSHAKE_CDC))
+    assert p["status"] == "pass", p["violations"]
+    row = next(c for c in p["crossings"]
+               if c["status"] == "qualified" and c["from"] == "d")
+    assert "handshake" not in row, row
+    assert any("input port" in n for n in p["not_checked"])
+
+
 # ---- cdclib.prove_gray on hand-built netlists (fast) ---------------------
 
 import cdclib  # noqa: E402

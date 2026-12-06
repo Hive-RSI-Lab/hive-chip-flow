@@ -583,33 +583,37 @@ class Analysis:
         self._chains = out
         return out
 
-    def _select_ok(self, sel_bits, dst_dom, group) -> bool:
+    def _select_ok(self, sel_bits, dst_dom, group, hits=None) -> bool:
         """A select (or enable) that only the destination domain drives and
         that reads a synchroniser of the data's own group: a req/ack or
-        mux-enable that says when the data is stable."""
+        mux-enable that says when the data is stable. The last stages it
+        reads go into `hits`."""
         nl = self.nl
         chains = self.sync_chains()
-        hit = False
+        found = []
         for s in sel_bits:
             leaves, _ = nl.cone(s)
             for leaf in leaves:
                 ch = chains.get(leaf)
                 if ch and ch["group"] == group and ch["dst_dom"] == dst_dom:
-                    hit = True
+                    found.append(leaf)
                     continue
                 dom = self.source_domain(leaf)
                 if dom is None or (dom and dom != dst_dom):
                     return False
-        return hit
+        if found and hits is not None:
+            hits.update(found)
+        return bool(found)
 
-    def _qualified(self, leaf, ff: Flop, pin, src_dom) -> bool:
+    def _qualified(self, leaf, ff: Flop, pin, src_dom, hits=None) -> bool:
         """The crossing bit `leaf` reaches `pin` only through a mux whose
-        select, or a flop enable that, _select_ok qualifies."""
+        select, or a flop enable that, _select_ok qualifies. The qualifying
+        synchronisers' last stages go into `hits`."""
         nl = self.nl
         dst = self.domains[ff.q]
         group = self._group_key(leaf, src_dom)
         if ff.enable is not None and ff.data and pin == ff.data[0] and \
-                self._select_ok([ff.enable], dst, group):
+                self._select_ok([ff.enable], dst, group, hits):
             return True
         stack, seen = [pin], set()
         while stack:
@@ -623,10 +627,46 @@ class Analysis:
             if c is None:
                 continue
             if c.kind == "mux" and c.select and \
-                    self._select_ok(c.select, dst, group):
+                    self._select_ok(c.select, dst, group, hits):
                 continue
             stack.extend(c.inputs + c.select)
         return True
+
+    def _load_bits(self, ff: Flop) -> list:
+        """What decides when a flop loads: its enable pin and the select of
+        every mux on its D path (proc writes `if (en) q <= d` as a mux)."""
+        nl = self.nl
+        out = [ff.enable] if ff.enable is not None else []
+        stack, seen = list(ff.data[:1]), set()
+        while stack:
+            b = stack.pop()
+            if b in CONST or b is None or b in seen:
+                continue
+            seen.add(b)
+            c = nl.combs.get(b)
+            if c is None:
+                continue
+            if c.kind == "mux":
+                out.extend(c.select)
+            stack.extend(c.inputs + c.select)
+        return out
+
+    def _ack_syncs(self, src: Flop, src_dom, dst_dom) -> set:
+        """The synchronisers (last stage Q bits) a qualified bus's source
+        flop waits on before it loads (#539): clocked in the source domain,
+        their source a flop in the destination domain (the ack). Empty when
+        its load reads none: it can reload while the destination samples."""
+        nl = self.nl
+        chains = self.sync_chains()
+        out = set()
+        for b in self._load_bits(src):
+            leaves, _ = nl.cone(b)
+            for leaf in leaves:
+                ch = chains.get(leaf)
+                if ch and ch["dst_dom"] == src_dom and \
+                        ch["src_dom"] == dst_dom and ch["leaf"] in nl.flops:
+                    out.add(leaf)
+        return out
 
     def bus_findings(self) -> tuple[list, list, list]:
         """(multibit, reconvergence, bus reports).
@@ -777,6 +817,7 @@ class Analysis:
             g["to_aliases"].update(base_name(a) for a in nl.aliases(ff.q))
             g["bits"] += 1
             g["stages"] = max(g["stages"], stages)
+            return g
 
         for ff in nl.flops.values():
             dst_dom = self.domains[ff.q]
@@ -796,9 +837,12 @@ class Analysis:
                 status = ("synchronized" if stages and direct else
                           "comb_before_sync" if stages else "unsynchronized")
                 for leaf, dom in crossing:
+                    hits = set()
                     if status != "synchronized" and \
-                            self._qualified(leaf, ff, pin_bit, dom):
-                        add("qualified", leaf, ff, dst_dom, dom, stages + 1)
+                            self._qualified(leaf, ff, pin_bit, dom, hits):
+                        g = add("qualified", leaf, ff, dst_dom, dom,
+                                stages + 1)
+                        self._note_handshake(g, leaf, hits, dom, dst_dom)
                     else:
                         add(status, leaf, ff, dst_dom, dom, stages + 1)
             for pin_bit in ff.resets:
@@ -811,11 +855,36 @@ class Analysis:
                             self.domains[leaf])
         out = []
         for g in grouped.values():
-            g["from_aliases"] = sorted(g["from_aliases"])
-            g["to_aliases"] = sorted(g["to_aliases"])
+            for k in ("from_aliases", "to_aliases", "qualifiers",
+                      "source_flops", "acks", "unheld"):
+                if k in g:
+                    g[k] = sorted(g[k])
+            if "handshake" in g:
+                g["handshake"] = "held" if not g["unheld"] else "unsafe"
             out.append(g)
         out.sort(key=lambda g: (g["from"], g["to"], g["status"]))
         return out, sorted(no_domain)
+
+    def _note_handshake(self, g: dict, leaf, hits, src_dom, dst_dom) -> None:
+        """On a qualified crossing row: the synchronisers that qualify it,
+        and, for a flop source, the acks its load waits on (#539). A source
+        flop with none is in `unheld`: cdc_handshake_unsafe. An input-port
+        source is not judged (not_checked): nothing here says when it moves."""
+        nl = self.nl
+        g.setdefault("qualifiers", set()).update(
+            base_name(nl.label(b)) for b in hits)
+        if leaf not in nl.flops:
+            return
+        g["handshake"] = True
+        name = base_name(nl.label(leaf))
+        g.setdefault("source_flops", set()).add(name)
+        g.setdefault("unheld", set())
+        g.setdefault("acks", set())
+        acks = self._ack_syncs(nl.flops[leaf], src_dom, dst_dom)
+        if acks:
+            g["acks"].update(base_name(nl.label(b)) for b in acks)
+        else:
+            g["unheld"].add(name)
 
     # ---- reset release ---------------------------------------------------
 
