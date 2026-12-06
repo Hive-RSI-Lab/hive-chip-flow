@@ -171,3 +171,52 @@ def test_a_read_that_says_nothing_is_a_refusal(tmp_path, monkeypatch, capsys,
     assert code == 2, out
     assert out["status"] == "error"
     assert "connectivity" in json.dumps(out)
+
+
+# #542: the floating-net metric's names come from an earlier step's log, not
+# the final design; a disagreement with the final ODB is a warning
+def placement_log(n1_floating):
+    nets = ["VPWR", "VGND"] + (["n1"] if n1_floating else [])
+
+    def flow(cwd):
+        done = flow_with_odb(cwd)
+        step = cwd / "runs" / "run" / "28-openroad-globalplacement"
+        step.mkdir(parents=True)
+        (step / "openroad-globalplacement.log").write_text(
+            f"[WARNING] found {len(nets)} floating nets.\n"
+            + "".join(f"  {n}\n" for n in nets), "utf-8")
+        return done
+    return flow
+
+
+@pytest.mark.parametrize("n1_floating, warned", [(True, ["n1"]), (False, [])])
+def test_a_metric_net_the_final_odb_drives_is_warned(
+        tmp_path, monkeypatch, capsys, n1_floating, warned):
+    code, out = harden(tmp_path, monkeypatch, capsys,
+                       placement_log(n1_floating), CLEAN_CONNECTIVITY)
+    found = [v for v in out["violations"]
+             if v["kind"] == "floating_metric_not_final"]
+    assert [v["refs"] for v in found] == ([warned] if warned else [])
+    for v in found:
+        assert v["severity"] == "warning"
+        assert "28-openroad-globalplacement" in v["msg"]
+        assert v["driven_in_final"] == ["n1"]
+        assert v["missing_from_metric"] == []
+
+
+def test_a_final_undriven_net_the_metric_misses_is_warned(tmp_path):
+    flow_with_odb(tmp_path)
+    step = tmp_path / "runs" / "run" / "28-openroad-globalplacement"
+    step.mkdir(parents=True)
+    (step / "x.log").write_text("found 2 floating nets.\n  VPWR\n  VGND\n",
+                                "utf-8")
+    found = check_harden.floating_metric_not_final(
+        tmp_path / "runs" / "run", {"undriven": ["cut"]}, TOP)
+    assert [(v["refs"], v["missing_from_metric"]) for v in found] == \
+        [(["cut"], ["cut"])]
+
+
+def test_no_log_naming_the_nets_compares_nothing(tmp_path):
+    flow_with_odb(tmp_path)
+    assert check_harden.floating_metric_not_final(
+        tmp_path / "runs" / "run", {"undriven": ["cut"]}, TOP) == []

@@ -175,6 +175,12 @@ def floating_net_names(run_dir: Path) -> list[str] | None:
     """The nets the latest step to count floating nets named in its log
     (`found N floating nets.` then one indented name per line), or None when
     no log names all N."""
+    return floating_net_source(run_dir)[0]
+
+
+def floating_net_source(run_dir: Path) -> tuple[list[str] | None, str | None]:
+    """(floating_net_names' answer, the step dir, relative to the run, whose
+    log it came from; None when no log counts floating nets)."""
     for step in reversed(_step_dirs(run_dir, "[0-9]*-*")):
         for log in sorted(step.glob("*.log")):
             lines = log.read_text(encoding="utf-8",
@@ -185,12 +191,45 @@ def floating_net_names(run_dir: Path) -> list[str] | None:
                     continue
                 count = int(m.group(1))
                 names = [ln.strip() for ln in lines[i + 1:i + 1 + count]]
+                where = step.name
                 if len(names) == count and all(
                         n and ln.startswith(" ") and len(n.split()) == 1
                         for n, ln in zip(names, lines[i + 1:i + 1 + count])):
-                    return names
-                return None
-    return None
+                    return names, where
+                return None, where
+    return None, None
+
+
+def floating_metric_not_final(run_dir: Path, connectivity: dict,
+                              top: str) -> list[dict]:
+    """#542: the floating-net metric's names come from the latest step log
+    that counts them (global placement), not the final design. Its nets
+    (minus POWER_NETS; the metric counts nets with a load and no driver)
+    against the final ODB's undriven list: a warning, naming the step, for
+    a metric net the final ODB drives or a final undriven net the metric
+    misses. Counts are not compared. Nothing to compare when no log names
+    the nets."""
+    names, step = floating_net_source(run_dir)
+    if names is None:
+        return []
+    metric = set(names) - POWER_NETS
+    final = set(connectivity.get("undriven") or [])
+    driven, unseen = sorted(metric - final), sorted(final - metric)
+    if not (driven or unseen):
+        return []
+    parts = []
+    if driven:
+        parts.append(f"it names {', '.join(driven)}, which the final ODB "
+                     "drives")
+    if unseen:
+        parts.append(f"it misses {', '.join(unseen)}, which the final ODB "
+                     "leaves undriven")
+    return [checklib.violation(
+        "harden", "warning", None, top, "floating_metric_not_final",
+        driven + unseen,
+        f"the timing__drv__floating__nets names come from step {step}, not "
+        f"the final design: {'; '.join(parts)}", "check_harden",
+        step=step, driven_in_final=driven, missing_from_metric=unseen)]
 
 
 def antenna_net_names(run_dir: Path) -> tuple[list[str], str | None]:
@@ -823,6 +862,8 @@ def run(argv=None):
             connectivity, net_violations = judge_connectivity(
                 *read_connectivity(odb, harden_dir), signoff, top)
             violations += net_violations
+            violations += floating_metric_not_final(run_dir, connectivity,
+                                                    top)
         else:
             violations.append(checklib.violation(
                 "harden", "error", None, top, "harden_missing_artifact", [],

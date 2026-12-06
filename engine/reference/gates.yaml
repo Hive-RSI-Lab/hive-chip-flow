@@ -223,7 +223,10 @@ gates:
         netlist, SDF, metrics; the signoff metrics are present and inside
         harden_metrics' limits; in the final ODB no net lacks a driver, and
         none lacks a load unless it is a TT wrapper input or waived in
-        floating_nets_waived (net_undriven, net_unloaded).
+        floating_nets_waived (net_undriven, net_unloaded). The floating-net
+        metric's names come from an earlier step's log; a signal net they
+        name that the final ODB drives, or a final undriven net they miss,
+        is a floating_metric_not_final warning naming that step.
     timing:
       phase: P6
       tool: timing
