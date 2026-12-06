@@ -159,6 +159,8 @@ def test_share_counts_passed_and_waived_steps_with_no_workaround(tmp_path, monke
     _now(monkeypatch)
     steps = {"top/lint": "pass", "top/sim": "waived", "top/synth": "fail", "top/harden": "pass"}
     b = _block(tmp_path, {g.split("/")[1]: {"status": "pass"} for g in steps}, steps)
+    (b.path / "reports").mkdir()
+    (b.path / "reports" / "waivers.json").write_text(json.dumps([{"gate": "sim"}]))
     rec = json.loads((b.path / score.RECORD).read_text())
     (b.path / score.RECORD).write_text(json.dumps({**rec, "sources": "now"}))
     share, line = score.block_share(b, {})
@@ -166,6 +168,28 @@ def test_share_counts_passed_and_waived_steps_with_no_workaround(tmp_path, monke
     shim = score.Workaround("w", "shim", ["b"], ["top/harden"])
     share, line = score.block_share(b, {"w": shim})
     assert share == 0.5 and "top/harden (w)" in line
+
+
+def test_a_cached_waived_step_counts_only_until_its_waiver_expires(tmp_path, monkeypatch):
+    """#540: score counts a cached "waived" as clean only while a waiver
+    naming the gate has no expires or one still ahead."""
+    _now(monkeypatch)
+    b = _block(tmp_path, {"lint": {"status": "pass"}, "sim": {"status": "fail"}}, None)
+    (b.path / "reports").mkdir()
+    wf = b.path / "reports" / "waivers.json"
+    score.cache_put("b", "top/lint", "h-top/lint", "pass", 1, "tree")
+    score.cache_put("b", "top/sim", "h-top/sim", "waived", 1, "tree")
+    for waivers, clean in (([{"gate": "sim", "expires": "2999-01-01"}], True),
+                           ([{"gate": "sim"}], True),
+                           ([{"gate": "sim", "expires": "2020-01-01T00:00:00Z"}], False),
+                           ([{"gate": "sim", "expires": "never"}], False),
+                           ([{"gate": "sim", "expires": "2020-01-01"},
+                             {"gate": "sim", "expires": "2999-01-01"}], True),
+                           ([{"gate": "lint"}], False)):
+        wf.write_text(json.dumps(waivers))
+        share, line = score.block_share(b, {})
+        assert share == (1 if clean else 0.5), (waivers, line)
+        assert clean or "top/sim (waived, but its waiver has expired)" in line
 
 
 def test_failed_step_stays_a_step(tmp_path):
@@ -315,6 +339,64 @@ def test_a_step_cut_off_by_the_budget_is_not_clean(tmp_path, monkeypatch):
     share, line = score.block_share(b, {})
     assert share == 0.5 and "top/sim (not run on these inputs)" in line
     assert not (b.path / score.RECORD).exists()   # a cut-off run is no seed
+
+
+def _waiver_repo(tmp_path, monkeypatch, **waiver):
+    """_repo with a waiver on `sim`, and the engine's freshness verdict for
+    the scratch copy stubbed to fixed current inputs."""
+    sys.path.insert(0, str(ROOT / "engine" / "lib"))
+    sys.path.insert(0, str(ROOT / "engine" / "scripts"))
+    import attest
+    import checklib
+    import statelib
+    root = _repo(tmp_path, monkeypatch)
+    current = {"rtl": "abc"}
+    monkeypatch.setattr(statelib, "freshness_report", lambda data, ws, imap: {
+        "gates": {"sim": {"fresh": True, "hash_valid": True, "current_inputs": current}}})
+    w = {"gate": "sim", "reason": "known", "approved_by": "review",
+         "inputs_sha256": attest.waiver_inputs_sha256(current),
+         "checker_version": checklib.CHECKER_VERSION, **waiver}
+    (root / "blocks/b/reports").mkdir(parents=True)
+    (root / "blocks/b/reports/waivers.json").write_text(json.dumps([w]))
+    return root
+
+
+def _sim_fails(ws, skill, g, logs, tag, timeout=None):
+    return (False, "fail: 1 failing") if g == "sim" else (True, "pass")
+
+
+@pytest.mark.parametrize("waiver, problem", [
+    ({}, None),
+    ({"expires": "2999-01-01T00:00:00Z"}, None),
+    ({"inputs_sha256": "0" * 64}, "approved against different inputs"),
+    ({"expires": "2020-01-01T00:00:00Z"}, "expired 2020-01-01T00:00:00Z"),
+])
+def test_check_all_waives_a_failing_gate_only_under_a_valid_waiver(
+        tmp_path, monkeypatch, capsys, waiver, problem):
+    """#540: a failing waived gate is recorded "waived" only when its waiver
+    passes release's own check (attest.waiver_problems); otherwise "fail",
+    with each problem printed."""
+    root = _waiver_repo(tmp_path, monkeypatch, **waiver)
+    rc = _check_all(root, monkeypatch, _sim_fails, "--record")
+    out = capsys.readouterr().out
+    rec = json.loads((root / "blocks/b" / score.RECORD).read_text())
+    if problem is None:
+        assert rc == 0 and rec["steps"]["top/sim"] == "waived"
+        assert "waived top/sim" in out
+    else:
+        assert rc == 1 and rec["steps"]["top/sim"] == "fail"
+        assert "FAIL top/sim" in out and f"waiver [sim]: {problem}" in out
+
+
+def test_check_all_fails_a_waived_gate_whose_waiver_it_cant_judge(tmp_path, monkeypatch, capsys):
+    import statelib
+    root = _waiver_repo(tmp_path, monkeypatch)
+
+    def broken(data, ws, imap):
+        raise ValueError("no map")
+    monkeypatch.setattr(statelib, "freshness_report", broken)
+    assert _check_all(root, monkeypatch, _sim_fails, "--record") == 1
+    assert "waiver [sim]: could not be judged: ValueError: no map" in capsys.readouterr().out
 
 
 def test_speed_term_falls_with_cpu_and_needs_times():

@@ -18,9 +18,9 @@ waives, in pipeline order. A registered gate with no record is owed: a step
 like any other, not clean until a run covers it, so a gate added after a block
 was imported can't go unrun unseen. A step is clean when:
 
-- a run of it on what it reads now passed it, or failed it under the
-  block's waiver (release then judged that waiver, and is a step of its
-  own). What a step reads is hashed (`step_sources`: the block's files,
+- a run of it on what it reads now passed it, or failed it under a
+  waiver check-all found valid (release judges it again, and is a step of
+  its own) whose expires, if it has one, is still ahead (#540). What a step reads is hashed (`step_sources`: the block's files,
   bin/eda and the engine files the gate's run reads, as git tracks them),
   and a step's outcome is looked up by that hash: in the step cache
   (`cache_dir`, outside git), which `chip-flow check-all` fills with every
@@ -67,6 +67,7 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from fnmatch import fnmatch
 from pathlib import Path
 
@@ -327,6 +328,30 @@ def waivers(ws: Path) -> list[str]:
         if isinstance(data, list) else []
 
 
+def waiver_expired(ws: Path, gate: str, now: datetime | None = None) -> bool:
+    """Whether every waiver in the workspace's reports/waivers.json that
+    names `gate` has an expires that has passed (or can't be read, which
+    release refuses too): a cached "waived" then no longer counts as clean.
+    A waiver with no expires never expires here."""
+    try:
+        data = json.loads((ws / "reports" / "waivers.json").read_text())
+    except (OSError, ValueError):
+        return True
+    named = [w for w in data if isinstance(w, dict) and w.get("gate") == gate] \
+        if isinstance(data, list) else []
+    now = now or datetime.now(timezone.utc)
+    for w in named:
+        if not w.get("expires"):
+            return False
+        try:
+            exp = datetime.fromisoformat(str(w["expires"]))
+        except (TypeError, ValueError):
+            continue
+        if (exp if exp.tzinfo else exp.replace(tzinfo=timezone.utc)) >= now:
+            return False
+    return True
+
+
 def not_applicable(ws: Path, skill: str, gate: str) -> bool:
     """Whether the block's own spec declares the gate not applicable, by the
     engine's own rule (attest.not_applicable_reason, which release reads).
@@ -485,7 +510,11 @@ def block_share(b: Block, table: dict[str, Workaround]) -> tuple[float, str]:
     bad = []
     due = owed(b)
     unrun = [s for s, o in got.items() if o is None]
+    where = {f"{w.tag}/{g}": b.path / w.rel for w, g, _ in plan(b)} \
+        if "waived" in got.values() else {}
     for s, outcome in got.items():
+        if outcome == "waived" and waiver_expired(where.get(s, b.path), s.split("/", 1)[1]):
+            outcome = "waived, but its waiver has expired"
         why = [] if outcome in ("pass", "waived") else \
             ["owed: no record" if s in due else "not run on these inputs"] \
             if outcome is None else [outcome]
