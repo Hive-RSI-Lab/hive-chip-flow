@@ -17,7 +17,7 @@ needed here the way check_lint.py needs one for verilator).
 
 Faults this gate must catch (gates.yaml): "counter wraps one early" (an RTL
 bug a real test catches) and, named separately in M2's done criteria, "a
-requirement without a test fails sim". A bench that ignores the pad's reset
+requirement without a test fails sim". A test that ignores the pad's reset
 latency fails too, as `tb_ignores_pad_latency` rather than `test_failed`, so
 it reaches the tb-writer and not the rtl fixer (cocotblib.ignore_pad_latency).
 A bench whose clock runs faster than spec clock.period_ns fails too, as
@@ -205,7 +205,7 @@ def run(argv=None):
             violations.append(checklib.violation(
                 "sim", "error", None, name, "tb_ignores_pad_latency", refs,
                 f"{name} fails through the tile's pad and passes driving the "
-                "block directly, and the bench never reads the pad's reset "
+                "block directly, and the test never reads the pad's reset "
                 f"latency ({ttlib.pad_reset_latency(spec)} clocks after "
                 "release): reset through padreset.pad_reset (engine/lib/"
                 f"padreset.py). Failure: {res['message'] or 'see the sim log'}",

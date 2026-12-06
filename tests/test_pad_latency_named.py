@@ -75,6 +75,97 @@ def test_a_helper_import_cycle_ends(tmp_path):
     assert not cocotblib.reads_pad_reset_latency(["test_x"], dirs)
 
 
+HAND = """
+async def by_hand(dut):
+    dut.rst.value = 1
+"""
+
+
+@pytest.mark.parametrize("text", [
+    # straight from the test
+    "from padreset import pad_reset\nasync def test_t(dut):\n"
+    "    await pad_reset(dut, dut.rst, 3)\n",
+    "import padreset as pr\nasync def test_t(dut):\n"
+    "    await pr.pad_reset(dut, dut.rst, 3)\n",
+    "async def test_t(dut):\n    n = dut.tt_pad_reset_latency.value\n",
+    "async def test_t(dut):\n    n = getattr(dut, 'tt_pad_reset_latency')\n",
+    "from ttlib import PAD_RESET_LATENCY_NET as N\n"
+    "async def test_t(dut):\n    n = getattr(dut, N)\n",
+    # through a helper, a class, a global set from the net
+    "from padreset import pad_reset\nasync def _r(dut):\n"
+    "    await pad_reset(dut, dut.rst, 3)\nasync def _go(dut):\n"
+    "    await _r(dut)\nasync def test_t(dut):\n    await _go(dut)\n",
+    "from padreset import pad_reset\nclass Env:\n"
+    "    async def reset(self, dut):\n        await pad_reset(dut, dut.rst, 3)\n"
+    "async def test_t(dut):\n    await Env().reset(dut)\n",
+    "NET = 'tt_pad_reset_latency'\nasync def test_t(dut):\n"
+    "    n = getattr(dut, NET)\n",
+    # passed, not called
+    "import cocotb\nfrom padreset import pad_reset\nasync def test_t(dut):\n"
+    "    cocotb.start_soon(pad_reset(dut, dut.rst, 3))\n",
+])
+def test_a_test_that_reads_the_latency_is_seen(tmp_path, text):
+    dirs = write(tmp_path, test_x=text)
+    assert cocotblib.tests_reading_pad_reset_latency(
+        {"test_t"}, ["test_x"], dirs) == {"test_t"}
+
+
+@pytest.mark.parametrize("helper", [
+    "from padreset import pad_reset as reset\n",
+    "import padreset\nasync def reset(dut):\n"
+    "    await padreset.pad_reset(dut, dut.rst, 3)\n",
+    "from deeper import reset\n",
+])
+def test_a_helper_module_the_test_uses_counts(tmp_path, helper):
+    dirs = write(tmp_path, test_x="import common\nfrom common import reset\n"
+                 "async def test_t(dut):\n    await reset(dut)\n"
+                 "async def test_u(dut):\n    await common.reset(dut)\n"
+                 "async def test_v(dut):\n    pass\n",
+                 common=helper,
+                 deeper="from padreset import pad_reset as reset\n")
+    assert cocotblib.tests_reading_pad_reset_latency(
+        {"test_t", "test_u", "test_v"}, ["test_x"], dirs) == {"test_t",
+                                                               "test_u"}
+
+
+def test_a_hand_reset_test_beside_a_pad_reset_one_is_judged_alone(tmp_path):
+    """#521: importing padreset no longer vouches for every test"""
+    dirs = write(tmp_path, test_x="from padreset import pad_reset\n" + HAND
+                 + "async def test_pad(dut):\n"
+                   "    await pad_reset(dut, dut.rst, 3)\n"
+                   "async def test_hand(dut):\n    await by_hand(dut)\n")
+    assert cocotblib.tests_reading_pad_reset_latency(
+        {"test_pad", "test_hand"}, ["test_x"], dirs) == {"test_pad"}
+    # the old whole-bench reading still vouches for both
+    assert cocotblib.reads_pad_reset_latency(["test_x"], dirs)
+
+
+def test_a_test_found_in_no_module_is_judged_by_its_bench(tmp_path):
+    reading = write(tmp_path, test_x="from padreset import pad_reset\n")
+    assert cocotblib.tests_reading_pad_reset_latency(
+        {"made_by_a_factory"}, ["test_x"], reading) == {"made_by_a_factory"}
+    other = tmp_path / "other"
+    other.mkdir()
+    blind = write(other, test_x="import cocotb\n")
+    assert not cocotblib.tests_reading_pad_reset_latency(
+        {"made_by_a_factory"}, ["test_x"], blind)
+
+
+def test_a_helper_cycle_ends(tmp_path):
+    dirs = write(tmp_path, test_x="async def a(dut):\n    await b(dut)\n"
+                 "async def b(dut):\n    await a(dut)\n"
+                 "async def test_t(dut):\n    await a(dut)\n",
+                 )
+    assert not cocotblib.tests_reading_pad_reset_latency(
+        {"test_t"}, ["test_x"], dirs)
+    dirs = write(tmp_path, test_x="import a\nasync def test_t(dut):\n"
+                 "    await a.go(dut)\n",
+                 a="import b\nasync def go(dut):\n    await b.go(dut)\n",
+                 b="import a\nasync def go(dut):\n    await a.go(dut)\n")
+    assert not cocotblib.tests_reading_pad_reset_latency(
+        {"test_t"}, ["test_x"], dirs)
+
+
 def test_both_kinds_route_to_the_writer_of_that_bench():
     assert cluster_violations.fixer_for("tb_ignores_pad_latency") == "testbench"
     assert cluster_violations.fixer_for(
@@ -118,6 +209,36 @@ def test_a_holdout_that_ignores_the_latency_fails_by_name(tmp_path):
     for v in result["failing"]:
         assert v["msg"].startswith("a held-out test for requirement(s) REQ-")
         assert "test_" not in v["msg"]  # the fixer never sees a test name
+
+
+def one_hand_reset_workspace(tmp_path: Path) -> Path:
+    """counter8's tb still imports padreset and resets through it in one
+    test; the other test resets by hand"""
+    ws = faults.make_scratch_workspace(tmp_path, RUNG, "vde", "counter8")
+    bench = ws / "tb" / "test_counter8.py"
+    text = bench.read_text(encoding="utf-8")
+    hand = BY_HAND.replace("async def pad_reset", "async def _by_hand")
+    old = "    await _reset(dut, cycles=4)\n"
+    assert IMPORT in text and old in text
+    text = text.replace(IMPORT, IMPORT + hand).replace(
+        old, "    await FallingEdge(dut.clk)\n"
+             "    await _by_hand(dut, dut.rst, 4)\n")
+    bench.write_text(text, encoding="utf-8")
+    return ws
+
+
+@pytest.mark.slow
+def test_only_the_test_that_resets_by_hand_is_named(tmp_path):
+    """#521: a bench importing padreset used to vouch for every test in it,
+    so a hand-reset test beside it failed as a plain failed test"""
+    result = run(one_hand_reset_workspace(tmp_path), "sim")
+    assert result["status"] == "fail"
+    named = [v for v in result["failing"]
+             if v["kind"] == "tb_ignores_pad_latency"]
+    assert kinds(result) == {"tb_ignores_pad_latency"}, result["failing"]
+    assert len(named) == 1, named
+    assert "test_reset_held_at_start_clears_count" in str(named[0])
+    assert "test_wraps_from_255_to_0" not in str(result["failing"])
 
 
 @pytest.mark.slow

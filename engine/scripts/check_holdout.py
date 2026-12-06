@@ -175,7 +175,7 @@ def run(argv=None):
                 "holdout", "error", None, None, "holdout_ignores_pad_latency",
                 refs, f"a held-out test for requirement(s) {', '.join(refs)} "
                 "fails through the tile's pad and passes driving the block "
-                "directly, and the held-out bench never reads the pad's reset "
+                "directly, and that test never reads the pad's reset "
                 f"latency ({ttlib.pad_reset_latency(spec)} clocks after "
                 "release): reset through padreset.pad_reset (engine/lib/"
                 "padreset.py)", "cocotb"))
