@@ -247,9 +247,9 @@ def test_fsm_skipped_transition_fails_naming_it(tmp_path, capsys):
     assert out["fsm_pct"] == 100.0
 
 
-# #524: one 4-state machine, every transition two-way. Written as an
-# else-if chain per state Verilator extracts no arc at all; as one ?: per
-# state it extracts every one.
+# #524: one 4-state machine. Written as an else-if chain per state
+# Verilator extracts no arc at all; as one ?: per state it extracts every
+# one.
 _FSM_HEAD = """\
 module top (input wire clk, input wire rst, input wire go, input wire stop,
             output reg [1:0] state);
@@ -297,28 +297,25 @@ async def test_takes_every_transition(dut):
 
 
 @pytest.mark.slow
-def test_else_if_fsm_fails_naming_its_blind_states(tmp_path, capsys):
+def test_else_if_fsm_names_its_blind_states(tmp_path, capsys):
     ws = make_ws(tmp_path, RTL_FSM_ELSE_IF)
     (ws / "tb" / "test_top.py").write_text(TB_FSM_ALL_ARCS, encoding="utf-8")
-    code = check_cover.main(["--workspace", str(ws)])
+    check_cover.main(["--workspace", str(ws)])
     out = json.loads(capsys.readouterr().out)
-    assert code == 1, out
-    assert out["line_pct"] == 100.0 and out["toggle_pct"] == 100.0
-    errors, _ = _errors_and_infos(out)
-    assert set(errors) == {"fsm_arcs_not_seen",
-                           "fsm_coverage_below_threshold"}, errors
-    assert errors["fsm_arcs_not_seen"]["states"] == [
-        "DONE", "HOLD", "IDLE", "RUN"]
-    assert out["fsm_pct"] < 100.0
-    assert gate.evaluate("cover", _cover_gate_row(), out)["status"] == "fail"
+    errors, infos = _errors_and_infos(out)
+    assert errors == {}, errors
+    assert out["fsm_pct"] == 100.0
+    assert gate.evaluate("cover", _cover_gate_row(), out)["status"] == "pass"
+    blind = [v for v in infos if v["kind"] == "fsm_arcs_not_seen"]
+    assert [v["states"] for v in blind] == [["DONE", "HOLD", "IDLE", "RUN"]]
 
-    # three states excluded with reasons: one blind state of four is info
-    line = errors["fsm_arcs_not_seen"]["line"]
+    # three states excluded with reasons: only RUN is still named
+    line = blind[0]["line"]
     (ws / "rtl" / "cover_exclude.yaml").write_text("".join(
         f"- file: top.v\n  line: {line}\n  label: {s}\n"
         "  reason: arcs checked by assertions in tb\n"
         for s in ("DONE", "HOLD", "IDLE")), encoding="utf-8")
-    code = check_cover.main(["--workspace", str(ws)])
+    check_cover.main(["--workspace", str(ws)])
     out = json.loads(capsys.readouterr().out)
     errors, infos = _errors_and_infos(out)
     assert errors == {}, errors
@@ -452,27 +449,17 @@ def _blind_fsm(n_blind):
     return pts
 
 
-def test_mostly_blind_fsm_is_an_error_counting_each_blind_state():
-    # #524: 3 of 4 states blind - past half, so an error, and each blind
-    # state is one transition never counted
-    v, c = check_cover.count_fsm_expr(_blind_fsm(3), {"top.v"}, NO_EXCLUDES,
-                                      100.0, 90.0)
-    blind = next(x for x in v if x["kind"] == "fsm_arcs_not_seen")
-    assert (blind["severity"], blind["states"]) == ("error", ["B", "C", "D"])
-    # 4 states + the reset arc + A->B covered, 3 blind states not
-    assert (c["fsm_covered"], c["fsm_total"]) == (6, 9)
-    below = next(x for x in v if x["kind"] == "fsm_coverage_below_threshold")
-    assert "top.s::B->?" in below["msg"]
-
-    # exactly half stays info and adds nothing to the tally
-    v, c = check_cover.count_fsm_expr(_blind_fsm(2), {"top.v"}, NO_EXCLUDES,
+def test_blind_fsm_stays_info_and_excludes_by_state():
+    # #524: even a wholly blind machine stays info (the riscv reference's
+    # control FSM is), and adds nothing to the fsm tally
+    v, c = check_cover.count_fsm_expr(_blind_fsm(4), {"top.v"}, NO_EXCLUDES,
                                       100.0, 90.0)
     assert [(x["kind"], x["severity"], x["states"]) for x in v] == [
-        ("fsm_arcs_not_seen", "info", ["C", "D"])]
+        ("fsm_arcs_not_seen", "info", ["A", "B", "C", "D"])]
     assert c["fsm_pct"] == 100.0
 
     # a reasoned exclusion (line of the state, label the bare state) takes
-    # a state out of the blind count: 1 of 4 left is info
+    # a state out of the finding
     ex = {"line": {}, "toggle": {("top.v", 6, "C"): "why",
                                  ("top.v", 6, "D"): "why"}}
     v, c = check_cover.count_fsm_expr(_blind_fsm(3), {"top.v"}, ex,
@@ -493,12 +480,9 @@ def test_new_cover_kinds_route_to_testbench_with_a_remediation():
     rem = REPO / "skills" / "vde" / "reference" / "remediations"
     for kind in ("fsm_coverage_below_threshold", "expr_coverage_below_threshold",
                  "fsm_arc_not_covered", "fsm_state_not_covered",
-                 "expr_not_covered"):
+                 "expr_not_covered", "fsm_arcs_not_seen"):
         assert cluster_violations.FIXER_HINTS[kind] == "testbench", kind
         assert (rem / f"{kind}.md").is_file(), kind
-    # #524: an error only a rewrite of the state's next-state logic clears
-    assert cluster_violations.FIXER_HINTS["fsm_arcs_not_seen"] == "rtl"
-    assert (rem / "fsm_arcs_not_seen.md").is_file()
 
     for kind in ("requirement_cover_not_hit", "requirement_cover_label_missing",
                  "cover_point_not_hit"):

@@ -1,28 +1,31 @@
-# fsm_arcs_not_seen (cover)
+# fsm_arcs_not_seen (cover, info)
 
 Verilator found the state machine, but it extracted no transition out of
-the named states. Verilator 5.052 reads a transition only from a plain
-`if/else` or a single `?:` inside each case item. An else-if chain, a nested
-`case` or a nested `?:` is not counted, so fsm coverage says nothing about
-those states' transitions. Line coverage still sees that code.
+the named states, so fsm coverage says nothing about those states'
+transitions. Line and branch coverage still see that code. It is info and
+never fails the gate.
 
-Severity depends on how much of the machine is blind:
+Verilator 5.052 reads a state's transitions only when its case item's
+whole body is one state assignment:
 
-- At most half of its states (not counting `ANY`): info, never a failure.
-- More than half: an error, and each blind state counts as one uncovered
-  transition (`top.state::RUN->?`), so fsm coverage falls below `fsm_min`
-  too. A machine whose transitions are mostly invisible would otherwise
-  read 100%.
+- a plain `if (c) state <= A; else state <= B;`
+- one `state <= c ? A : B;`
+- a lone `state <= A;`
 
-To fix it, write each named state's next-state logic as one `if/else` or
-one `?:` inside its case item. The tb then has to take each transition
-Verilator now counts. This is an RTL change, so do it as the block's own
-style, not just to please the counter.
+It reads nothing from an else-if chain, an `if` with no `else`, a nested
+`case`, or a `begin ... end` that also assigns another register. So the
+common style that updates `state` and the datapath in one always block is
+blind; a machine written as a bare else-if chain with no `case` is not
+seen as a state machine at all.
 
-If a state really can't be written that way, exclude it in
-`rtl/cover_exclude.yaml` with the line the finding names, `label` set to
-the bare state name and a reason saying how its transitions are checked
-instead (assertions, a directed test):
+If you want fsm coverage to count the transitions, give `state` its own
+always block with one choice per state as above, then make the tb take
+each transition. Don't restyle a block only for the counter: the tb's
+assertions on each transition check the same thing.
+
+To silence the finding for a state whose transitions are checked another
+way, exclude it in `rtl/cover_exclude.yaml` with the line the finding
+names, `label` set to the bare state name, and a reason that says how:
 
 ```yaml
 - file: top.v
@@ -30,6 +33,3 @@ instead (assertions, a directed test):
   label: RUN
   reason: three-way exit; each arc has its own assertion in tb/test_run.py
 ```
-
-An excluded state no longer counts as blind. Excluding states only to get
-under half is a waiver in all but name: it needs a reason that holds.
