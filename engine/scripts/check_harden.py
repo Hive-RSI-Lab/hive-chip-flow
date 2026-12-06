@@ -36,6 +36,14 @@ CheckError, exit 2, when several domains are named without `clock.primary`
 or without that file, or when the file redefines the primary clock or
 leaves a domain without a clock (ttlib.prepare_harden_sdc). The file is the
 `harden_sdc` input, so editing it stales harden onward (harden_config_edit).
+Before LibreLane runs, that flow.sdc is read as harden will read it
+(engine/lib/sdclint.py, #554): OpenSTA on the TT wrapper synthesised by
+yosys, under the ::env LibreLane resolves from config.json. Any read_sdc
+Warning or Error (a port, pin or net that matches nothing), a timing
+exception that matches no timing path, or a set_cmd_units/set_units -time
+other than ns is an `sdc_lint` finding (exit 1) and LibreLane never starts;
+a tool that could not read it is a CheckError. The scratch files are under
+log/sdc_lint/, never harden/.
 
 Restart: the run tag is fixed ("run") and every invocation passes
 `--overwrite`. LibreLane's own implicit resume (omit `--overwrite`, let it
@@ -491,6 +499,60 @@ def run_librelane(cmd, cwd, timeout_s: float) -> subprocess.CompletedProcess:
 LIBRELANE_RUN = run_librelane
 
 
+def sdc_lint(ws: Path, spec: dict, rtl_files: list[Path], harden_dir: Path,
+             config_path: Path, flow_sdc: Path, pdk_root: Path
+             ) -> list[dict]:
+    """sdclint's findings on harden/flow.sdc (#554): units first (no tool
+    needed), then OpenSTA's read of flow.sdc on the synthesised TT wrapper
+    under the ::env LibreLane resolves from config.json. [] is a pass; a
+    tool that could not run raises CheckError."""
+    import check_synth
+    import check_timing
+    import sdclint
+    sdc = ws / "harden" / ttlib.HARDEN_SDC_NAME
+    found = sdclint.units_findings(sdc.read_text(encoding="utf-8"))
+    if found:
+        return found
+    work = ws / "log" / "sdc_lint"
+    work.mkdir(parents=True, exist_ok=True)
+    config = sdclint.resolve_config(config_path, harden_dir, pdk_root, work,
+                                    EDA_BIN)
+    corner = ttlib.gf180_tech().librelane_config["DEFAULT_CORNER"]
+    _, _, pvt = corner.partition("_")
+    liberty = ttlib.stdcell_liberty_path(corner, pdk_root)
+    models, libs = [], [liberty]
+    for name, m in sorted((config.get("MACROS") or {}).items()):
+        models += [Path(v) for v in m.get("vh") or []]
+        libs += [Path(v) for v in (m.get("lib") or {}).get(f"*_{pvt}", [])]
+    wrapper = harden_dir / f"{ttlib.wrapper_name(spec)}.v"
+    files = checklib.order_sources(list(rtl_files)) + [wrapper]
+    _, slang_so = check_synth.pick_frontend(files)
+    wtop = ttlib.wrapper_name(spec)
+    netlist = sdclint.synthesize(ws, wtop, files, liberty, models, work,
+                                 EDA_BIN, slang_so)
+
+    def env_line(k, v):
+        if v is None or not check_timing._ENV_KEY.match(k):
+            return ""
+        return (f"set ::env({k}) "
+                f"{check_timing.tcl_escape(check_timing.value_to_tcl(v))}")
+    tcl = sdclint.sta_tcl(netlist, wtop, libs, config, flow_sdc, corner,
+                          check_timing._scripts_dir(pdk_root), env_line,
+                          check_timing.tcl_escape,
+                          compat=check_timing.COMPAT_TCL)
+    found, complete = sdclint.parse_sta(sdclint.run_sta(tcl, work, EDA_BIN))
+    if not complete:
+        raise CheckError(f"sdc_lint: OpenSTA never finished reading "
+                         f"{ttlib.FLOW_SDC_NAME} - see "
+                         f"{work / 'lint.log'}")
+    return found
+
+
+# check_harden calls the lint through this name, so the unit tests (which
+# fake every tool) can stub it (tests/test_check_harden.py)
+SDC_LINT = sdc_lint
+
+
 def timeout_source(cli_value, environ=os.environ) -> str:
     """where the harden limit came from, in words a caller can act on: a
     caller's own longer outer limit never reaches this one (#399)"""
@@ -592,6 +654,18 @@ def run(argv=None):
     config_path = harden_dir / "config.json"
     config_path.write_text(json.dumps(config, indent=2), encoding="utf-8")
     ttlib.write_info_yaml(spec, harden_dir / "info.yaml")
+
+    # The design SDC is read the way harden will read it, before LibreLane
+    # (#554): an SDC that only warns there is a constraint silently dropped.
+    if flow_sdc is not None:
+        lint = SDC_LINT(ws, spec, rtl_files, harden_dir, config_path,
+                        flow_sdc, pdk_root)
+        if lint:
+            sdc_rel = f"harden/{ttlib.HARDEN_SDC_NAME}"
+            return checklib.report(SCRIPT, ws / "rtl", [checklib.violation(
+                "harden", "error", sdc_rel, top, "sdc_lint", [sdc_rel],
+                f["msg"], SCRIPT, line=f.get("line")) for f in lint],
+                top=top, sdc_lint=lint), args.out
 
     run_dir = harden_dir / "runs" / args.run_tag
     resumed = run_dir.is_dir()
