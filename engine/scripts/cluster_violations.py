@@ -229,6 +229,7 @@ FIXER_HINTS: dict[str, str] = {
     "cdc_unsynchronized": "rtl",
     "cdc_multibit_unsafe": "rtl",
     "cdc_reconvergence": "rtl",
+    "cdc_handshake_unsafe": "rtl",
     "cdc_comb_before_sync": "rtl",
     "cdc_async_reset_crossing": "rtl",
     "cdc_glitchy_clock_gate": "rtl",
