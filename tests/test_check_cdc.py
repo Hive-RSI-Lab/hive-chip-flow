@@ -818,7 +818,11 @@ def test_waivers_keep_the_tile_in_block_scope(tmp_path):
         {"reset": "rst_n", "reason": "a test"}]}))
     assert p["scope"]["scope"] == "block", p["scope"]
     assert "has waivers" in p["scope"]["why"]
-    assert p["status"] == "pass", p["violations"]
+    import gate
+    assert gate.evaluate("cdc", cdc_gate_row(), p)["status"] == "pass"
+    # #538: the wrapper it ships through went unchecked, and it says so
+    assert kinds(p) == ["cdc_wrapper_unchecked"], p["violations"]
+    assert "has waivers" in p["violations"][0]["msg"]
     assert [w["kind"] for w in p["waived"]] == ["rdc_unsynced_release"]
 
 
@@ -835,6 +839,80 @@ def test_scope_with_a_reasonless_opt_out_refuses(tmp_path):
             "pad_reset_sync": {"mode": False}}
     with pytest.raises(check_cdc.CheckError, match="pad_reset_sync_no_reason"):
         check_cdc.analysis_scope(spec, {"ports": {}, "waivers": []}, ["clk"])
+
+
+# --- #538: a wrapper tile analysed alone says so -------------------------
+
+def tile_spec(clock=ONE_CLOCK, extra=()) -> dict:
+    return {"top": "top", "tt_pins": TT_PINS, "clock": clock, **TILE_PORTS,
+            **dict(extra)}
+
+
+def unchecked(spec, cfg=None) -> str | None:
+    cfg = cfg or {"ports": {}, "waivers": []}
+    declared = spec["clock"]["domains"]
+    wrapped, _ = check_cdc.analysis_scope(spec, cfg, declared)
+    return check_cdc.wrapper_unchecked(spec, cfg, declared, wrapped)
+
+
+def test_two_domain_tile_with_pad_reset_sync_names_its_reason():
+    msg = unchecked(tile_spec(TWO_CLOCKS))
+    assert msg and "more than one clock domain" in msg, msg
+    assert "tt_um_top" in msg and "pad reset synchroniser" in msg
+    assert "checked raw (async) at the block" in msg
+
+
+def test_every_blocking_reason_is_listed():
+    msg = unchecked(tile_spec(TWO_CLOCKS),
+                    {"ports": {}, "waivers": [{"reset": "rst_n",
+                                               "reason": "a test"}]})
+    assert "more than one clock domain" in msg and "has waivers" in msg, msg
+
+
+def test_one_domain_tile_has_no_warning():
+    assert unchecked(tile_spec()) is None
+
+
+def test_opted_out_tile_has_no_warning():
+    assert unchecked(tile_spec(TWO_CLOCKS, OPT_OUT)) is None
+
+
+def test_block_without_a_wrapper_synchroniser_has_no_warning():
+    spec = {"top": "top", "clock": TWO_CLOCKS}
+    assert unchecked(spec) is None
+
+
+TWO_DOMAIN_TILE = """\
+module top (input wire clk, input wire clk2, input wire rst_n,
+            input wire [3:0] ui_in, output reg [3:0] q);
+  reg [1:0] r1, r2; reg t;
+  always @(posedge clk or negedge rst_n)
+    if (!rst_n) r1 <= 2'b0; else r1 <= {r1[0], 1'b1};
+  always @(posedge clk2 or negedge rst_n)
+    if (!rst_n) r2 <= 2'b0; else r2 <= {r2[0], 1'b1};
+  always @(posedge clk2 or negedge r2[1]) if (!r2[1]) t <= 1'b0; else t <= ~t;
+  always @(posedge clk or negedge r1[1])
+    if (!r1[1]) q <= 4'd0; else q <= q + ui_in;
+endmodule
+"""
+
+
+@pytest.mark.slow
+def test_two_domain_tile_run_warns_and_still_passes(tmp_path):
+    ws = make_ws(tmp_path, TWO_DOMAIN_TILE, TWO_CLOCKS,
+                 tt_pins={**TT_PINS, "clk2": "ui_in[4]"},
+                 extra={"ports": {**TILE_PORTS["ports"],
+                                  "clk2": {"dir": "input"}}})
+    p = run(ws)
+    assert p["scope"]["scope"] == "block", p["scope"]
+    [w] = [v for v in p["violations"] if v["kind"] == "cdc_wrapper_unchecked"]
+    assert w["severity"] == "warning"
+    assert "more than one clock domain" in w["msg"], w
+    import gate
+    assert gate.evaluate("cdc", cdc_gate_row(), p)["status"] == "pass", \
+        p["violations"]
+    p1 = run(tile(tmp_path / "one", pad_reset(ONE_SAMPLE, "rst_q")))
+    assert "cdc_wrapper_unchecked" not in kinds(p1)
 
 
 # --- #169: an msde comparator output the split says is async --------------
