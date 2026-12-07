@@ -31,9 +31,6 @@ UNPLANTED: dict[tuple[str, str], str] = {}
 # when a manifest entry on the timing gate expects it.
 TIMING_GATES = {"timing"}
 UNPLANTED_KINDS: dict[str, str] = {
-    "min_period_violation":
-        "not planted yet: needs a clock period below a cell's liberty "
-        "min_period while setup still closes",
     "clock_gating_violation":
         "not planted yet: no corpus rung has a clock gate for an enable "
         "to arrive late or early at",
