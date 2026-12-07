@@ -88,6 +88,12 @@ faults:
     gate: timing
     plant: plant_timing_recovery.py
     expect: {status: fail, kind: recovery_violation}
+  # #534: duty-cycle distortion leaves clk's low phase under the flops'
+  # min_pulse_width; every rising edge, so setup and hold, is unmoved
+  - name: timing_clock_low_phase_too_short
+    gate: timing
+    plant: plant_timing_min_pulse_width.py
+    expect: {status: fail, kind: min_pulse_width_violation}
   - name: drc_metal_spacing_violation
     gate: drc
     plant: plant_drc.py
