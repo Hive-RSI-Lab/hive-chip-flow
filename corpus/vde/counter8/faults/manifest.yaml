@@ -94,6 +94,12 @@ faults:
     gate: timing
     plant: plant_timing_min_pulse_width.py
     expect: {status: fail, kind: min_pulse_width_violation}
+  # #534: a 20x generated clock on the flops' CLK pins, under their
+  # liberty min_period; 20-cycle multicycle paths keep setup and hold closing
+  - name: timing_clock_faster_than_min_period
+    gate: timing
+    plant: plant_timing_min_period.py
+    expect: {status: fail, kind: min_period_violation}
   - name: drc_metal_spacing_violation
     gate: drc
     plant: plant_drc.py
