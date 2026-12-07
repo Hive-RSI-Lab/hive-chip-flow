@@ -465,20 +465,184 @@ def reads_pad_reset_latency(modules: list[str], dirs: list[Path]) -> bool:
     return False
 
 
+# padreset's functions that wait out the latency (latency() reads the net)
+_PADRESET_READERS = frozenset({"pad_reset", "latency"})
+
+
+class _LatencyReaders:
+    """Which functions of a bench read the pad reset latency (#521): a
+    function reads it when its body names the harness latency net (an
+    attribute, the string, or ttlib's PAD_RESET_LATENCY_NET), calls or
+    passes padreset.pad_reset or padreset.latency, uses a module-level name
+    set from the net, or uses a module-level function, class or method of
+    the bench (or of a plain module it imports from `dirs`) that does, to
+    any depth. A method is matched by name among the classes of the module
+    and the modules it imports, so an unresolvable `obj.reset()` errs
+    towards reading."""
+
+    def __init__(self, dirs: list[Path]):
+        from ttlib import PAD_RESET_LATENCY_NET
+        self.net = PAD_RESET_LATENCY_NET
+        self.dirs = list(dirs)
+        self.infos: dict[str, dict | None] = {}
+        self.memo: dict[tuple[str, str], bool] = {}
+
+    def info(self, mod: str) -> dict | None:
+        if mod not in self.infos:
+            self.infos[mod] = self._read(mod)
+        return self.infos[mod]
+
+    def _read(self, mod: str) -> dict | None:
+        path = next((d / f"{mod}.py" for d in self.dirs
+                     if (d / f"{mod}.py").is_file()), None)
+        if path is None:
+            return None
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+        except (SyntaxError, UnicodeDecodeError):
+            return None
+        defs, methods, mods, names, tainted = {}, {}, {}, {}, set()
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
+                                 ast.ClassDef)):
+                defs[node.name] = node
+            if isinstance(node, ast.ClassDef):
+                for m in node.body:
+                    if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        methods.setdefault(m.name, []).append(m)
+            elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+                targets = (node.targets if isinstance(node, ast.Assign)
+                           else [node.target])
+                if node.value is not None and self._names_net(node.value):
+                    tainted.update(t.id for t in targets
+                                   if isinstance(t, ast.Name))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for a in node.names:
+                    if a.asname:
+                        mods[a.asname] = a.name
+                    else:
+                        mods[a.name.split(".")[0]] = a.name.split(".")[0]
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                for a in node.names:
+                    names[a.asname or a.name] = (node.module, a.name)
+        return {"defs": defs, "methods": methods, "mods": mods,
+                "names": names, "tainted": tainted}
+
+    def _names_net(self, node: ast.AST) -> bool:
+        return any(
+            (isinstance(n, ast.Attribute) and n.attr == self.net)
+            or (isinstance(n, ast.Constant) and n.value == self.net)
+            for n in ast.walk(node))
+
+    def reads(self, mod: str, name: str) -> bool:
+        """Whether `name` in module `mod` reads the latency."""
+        if mod == "padreset":
+            return name in _PADRESET_READERS
+        if mod == "ttlib":
+            return name == "PAD_RESET_LATENCY_NET"
+        key = (mod, name)
+        if key in self.memo:
+            return self.memo[key]
+        self.memo[key] = False  # a cycle reads nothing new
+        info = self.info(mod)
+        hit = False
+        if info is not None:
+            if name in info["tainted"]:
+                hit = True
+            elif name in info["defs"]:
+                hit = self.body_reads(mod, info["defs"][name])
+            elif name in info["names"]:
+                hit = self.reads(*info["names"][name])
+        self.memo[key] = hit
+        return hit
+
+    def _method_reads(self, mod: str, attr: str) -> bool:
+        info = self.info(mod)
+        if info is None:
+            return False
+        near = [mod] + sorted(set(info["mods"].values())
+                              | {m for m, _ in info["names"].values()})
+        for m in near:
+            mi = self.info(m) if m != mod else info
+            if mi is None:
+                continue
+            for i, node in enumerate(mi["methods"].get(attr, ())):
+                key = (m, f".{attr}#{i}")
+                if key not in self.memo:
+                    self.memo[key] = False
+                    self.memo[key] = self.body_reads(m, node)
+                if self.memo[key]:
+                    return True
+        return False
+
+    def body_reads(self, mod: str, node: ast.AST) -> bool:
+        info = self.info(mod) or {"defs": {}, "mods": {}, "names": {},
+                                  "tainted": set(), "methods": {}}
+        own = getattr(node, "name", None)
+        for n in ast.walk(node):
+            if isinstance(n, ast.Attribute) and n.attr == self.net:
+                return True
+            if isinstance(n, ast.Constant) and n.value == self.net:
+                return True
+            if isinstance(n, ast.Name) and n.id != own:
+                if n.id in info["tainted"]:
+                    return True
+                if n.id in info["defs"] and self.reads(mod, n.id):
+                    return True
+                if n.id in info["names"] and self.reads(*info["names"][n.id]):
+                    return True
+            if isinstance(n, ast.Attribute):
+                base = n.value
+                if isinstance(base, ast.Name) and base.id in info["mods"]:
+                    if self.reads(info["mods"][base.id], n.attr):
+                        return True
+                elif self._method_reads(mod, n.attr):
+                    return True
+        return False
+
+
+def tests_reading_pad_reset_latency(tests: set[str], modules: list[str],
+                                    dirs: list[Path]) -> set[str]:
+    """Of `tests` (cocotb test function names, as parse_results_xml keys
+    them), those that read the pad reset latency themselves or through a
+    helper they use (#521): a test module importing padreset no longer
+    vouches for a test in it that resets by hand. A test found in no module
+    (a TestFactory's generated name, say) is judged by its whole bench, as
+    reads_pad_reset_latency does."""
+    readers = _LatencyReaders(dirs)
+    whole = None
+    out = set()
+    for test in tests:
+        homes = [m for m in modules
+                 if (readers.info(m) or {"defs": {}})["defs"].get(test)]
+        if homes:
+            if any(readers.reads(m, test) for m in homes):
+                out.add(test)
+            continue
+        if whole is None:
+            whole = reads_pad_reset_latency(modules, dirs)
+        if whole:
+            out.add(test)
+    return out
+
+
 def ignore_pad_latency(results: dict, build_dir: Path, test_dir: Path,
                        block_sources: list[Path], top: str,
                        modules: list[str], search_dirs: list[Path],
                        seed: int | None = None) -> set[str]:
     """The failing tests of a run through the pad frame that fail because
-    their bench never waits out the pad's reset latency: the bench doesn't
-    read it (reads_pad_reset_latency) and the same test passes driving the
-    block directly. Costs a second simulation, only when a test failed and
-    the bench doesn't read the latency. A real design bug fails both runs,
-    and a bench that reads the latency keeps its plain failure, so a wrapper
-    with a wrong latency still reads as a failed test."""
+    they never wait out the pad's reset latency: the test doesn't read it,
+    itself or through a helper it uses (tests_reading_pad_reset_latency,
+    judged per test since #521), and the same test passes driving the block
+    directly. Costs a second simulation, only when such a test failed. A
+    real design bug fails both runs, and a test that reads the latency
+    keeps its plain failure, so a wrapper with a wrong latency still reads
+    as a failed test."""
     failed = {name for name, res in results.items()
               if not res["passed"] and not res.get("skipped")}
-    if not failed or reads_pad_reset_latency(modules, search_dirs):
+    failed -= tests_reading_pad_reset_latency(failed, modules, search_dirs)
+    if not failed:
         return set()
     direct_dir = Path(build_dir) / "no_pad"
     direct_dir.mkdir(parents=True, exist_ok=True)
