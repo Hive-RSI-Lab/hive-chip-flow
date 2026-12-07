@@ -245,7 +245,7 @@ rename -top gate
 design -copy-from gold -as gold gold
 techmap -wb -D EQUIV -autoproc -map +/ice40/cells_sim.v
 opt_clean
-write_rtlil {work}/views.il
+{write_rtlil} {work}/views.il
 equiv_make gold gate equiv
 hierarchy -top equiv
 async2sync
@@ -298,7 +298,8 @@ def prove_netlist(ws: Path, out: Path, reads: str, netlist: Path,
     rel = lambda p: str(Path(p).resolve().relative_to(ws.resolve()))  # noqa: E731
     script = work / "equiv.ys"
     script.write_text(EQUIV_SCRIPT.format(
-        reads=reads, netlist=rel(netlist), work=rel(work)), encoding="utf-8")
+        reads=reads, netlist=rel(netlist), work=rel(work),
+        write_rtlil=checklib.write_rtlil()), encoding="utf-8")
     log = work / "equiv.log"
     try:
         proc = checklib.run_tool(

@@ -44,8 +44,10 @@ SUFFIX = "_ff"
 # instance was already named after its Q net.
 _MODEL_WIRE = re.compile(r"_ff\.[^.]*_ff$")
 _INSTANCE_WIRE = re.compile(r"\.[^.]*_ff$")
-_CELL_RE = re.compile(r"^\s*cell\s+(\S+)\s+(\S+)\s*$")
-_CONNECT_RE = re.compile(r"^\s*connect\s+\\(\S+)\s+(.+?)\s*$")
+# a trailing `  # ...` is a comment yosys 0.71's write_rtlil may add
+_COMMENT = r"(?:\s+#\s.*)?"
+_CELL_RE = re.compile(r"^\s*cell\s+(\S+)\s+(\S+)" + _COMMENT + r"\s*$")
+_CONNECT_RE = re.compile(r"^\s*connect\s+\\(\S+)\s+(.+?)" + _COMMENT + r"\s*$")
 _WIRE_RE = re.compile(r"^(\s*wire\s+)(.*)$")
 
 LEC_CELLS = """\
@@ -114,8 +116,10 @@ def cells_used(verilog: str) -> set[str]:
 # ---- yosys -----------------------------------------------------------------
 
 def view_script(reads: list[str], top: str, liberty: str, cells_v: str,
-                map_v: str, out: str, aliases: str, key_by: str) -> str:
+                map_v: str, out: str, aliases: str, key_by: str,
+                write_rtlil: str = "write_rtlil") -> str:
     """The yosys script that writes a view's normal form, up to the rewrite.
+    `write_rtlil` is the command that writes it (checklib.write_rtlil()).
 
     Liberty is read after the sources with -overwrite so a port stub of a
     cell in RTL (the PLL has two) gets the real function, not a blackbox.
@@ -153,7 +157,7 @@ def view_script(reads: list[str], top: str, liberty: str, cells_v: str,
         "splitnets -ports",
         f"write_json {aliases}",
         "opt_clean -purge",
-        f"write_rtlil {out}",
+        f"{write_rtlil} {out}",
         "",
     ])
 
@@ -236,8 +240,12 @@ def key_name(cell_name: str, key_by: str = "net") -> str:
 
 def _top_body(text: str, top: str) -> list[str]:
     lines = text.splitlines()
+    # `module \top`, or 0.71's twine form `module $pub@N  # \top`
+    heads = (f"module \\{top}", f"# \\{top}")
     start = next((i for i, ln in enumerate(lines)
-                  if ln.strip() == f"module \\{top}"), None)
+                  if ln.strip() == heads[0]
+                  or (ln.startswith("module $pub@")
+                      and ln.rstrip().endswith(" " + heads[1]))), None)
     if start is None:
         raise LecError(f"no module {top} in the view")
     end = next(i for i in range(start + 1, len(lines))

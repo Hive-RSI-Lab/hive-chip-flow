@@ -389,6 +389,12 @@ endmodule
 """
 
 
+def write_il() -> str:
+    """The write_rtlil the gate itself uses (-readable where yosys takes
+    it), so a test that greps cell names reads the same plain names."""
+    return check_mutate.checklib.write_rtlil()
+
+
 def make_design_il(tmp_path: Path) -> tuple[Path, str, str]:
     """design.il the way mcy's own [script] makes it, plus the $eq and
     $dff cell names mutate lines address."""
@@ -398,7 +404,7 @@ def make_design_il(tmp_path: Path) -> tuple[Path, str, str]:
     il = tmp_path / "design.il"
     subprocess.run([str(check_mutate.EDA_BIN), "yosys", "-q", "-p",
                     f"read_verilog -sv {tmp_path / 'top.v'}; hierarchy -top "
-                    f"top; proc; write_rtlil {il}"], check=True)
+                    f"top; proc; {write_il()} {il}"], check=True)
     text = il.read_text(encoding="utf-8")
     eq = re.search(r"cell \$eq (\S+)", text).group(1)
     dff = re.search(r"cell \$dff (\S+)", text).group(1)
@@ -473,7 +479,7 @@ def make_reach_il(tmp_path: Path) -> tuple[Path, str]:
     il = tmp_path / "reach.il"
     subprocess.run([str(check_mutate.EDA_BIN), "yosys", "-q", "-p",
                     f"read_verilog -sv {tmp_path / 'reach.v'}; hierarchy -top "
-                    f"top; proc; write_rtlil {il}"], check=True)
+                    f"top; proc; {write_il()} {il}"], check=True)
     return il, re.search(r"cell \$eq (\S+)", il.read_text()).group(1)
 
 
@@ -519,7 +525,7 @@ def make_hidden_il(tmp_path: Path) -> tuple[Path, list[str]]:
     il = tmp_path / "hidden.il"
     subprocess.run([str(check_mutate.EDA_BIN), "yosys", "-q", "-p",
                     f"read_verilog -sv {tmp_path / 'hidden.v'}; hierarchy -top "
-                    f"top; proc; write_rtlil {il}"], check=True)
+                    f"top; proc; {write_il()} {il}"], check=True)
     return il, re.findall(r"cell \$eq (\S+)", il.read_text())
 
 
@@ -631,7 +637,7 @@ def make_internal_il(tmp_path: Path) -> tuple[Path, str]:
     il = tmp_path / "internal.il"
     subprocess.run([str(check_mutate.EDA_BIN), "yosys", "-q", "-p",
                     f"read_verilog -sv {tmp_path / 'internal.v'}; hierarchy "
-                    f"-top top; proc; write_rtlil {il}"], check=True)
+                    f"-top top; proc; {write_il()} {il}"], check=True)
     return il, re.search(r"cell \$add (\S+)", il.read_text()).group(1)
 
 
@@ -678,7 +684,7 @@ def make_two_clock_il(tmp_path: Path) -> tuple[Path, str]:
     il = tmp_path / "two.il"
     subprocess.run([str(check_mutate.EDA_BIN), "yosys", "-q", "-p",
                     f"read_verilog -sv {tmp_path / 'two.v'}; hierarchy -top "
-                    f"top; proc; write_rtlil {il}"], check=True)
+                    f"top; proc; {write_il()} {il}"], check=True)
     return il, re.search(r"cell \$eq (\S+)", il.read_text()).group(1)
 
 
@@ -1167,7 +1173,7 @@ def make_cause_ws(tmp_path: Path) -> tuple[Path, Path, list[str]]:
     il, pts = tmp_path / "design.il", tmp_path / "pts.txt"
     subprocess.run([str(check_mutate.EDA_BIN), "yosys", "-q", "-p",
                     f"read_verilog -sv -nosynthesis {rtl}; hierarchy -top "
-                    f"cause8; proc; write_rtlil {il}; mutate -list 1000 "
+                    f"cause8; proc; {write_il()} {il}; mutate -list 1000 "
                     f"-seed 1 -o {pts}"], check=True)
     return rtl, il, pts.read_text(encoding="utf-8").splitlines()
 

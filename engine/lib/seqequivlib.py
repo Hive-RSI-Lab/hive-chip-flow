@@ -180,7 +180,7 @@ def _elaborate(work: Path, sources: list[Path], top: str, name: str,
         "chformal -remove",
         f"rename {top} {name}",
         f"hierarchy -top {name}",
-        f"write_rtlil {name}.il"]) + "\n", encoding="utf-8")
+        f"{checklib.write_rtlil()} {name}.il"]) + "\n", encoding="utf-8")
     try:
         proc = checklib.run_group(
             [str(EDA_BIN), "yosys", "-q", "-s", ys.name], cwd=str(work),

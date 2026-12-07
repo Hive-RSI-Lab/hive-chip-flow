@@ -251,7 +251,9 @@ MODE_RE = re.compile(r"-mode (\S+)")
 WIRE_RE = re.compile(r"-wire (\S+)")
 SRC_RE = re.compile(r"-src (\S+)")
 MODULE_RE = re.compile(r"-module (\S+)")
-TOP_IL_RE = re.compile(r"^attribute \\top 1\nmodule (\S+)$", re.M)
+# `module \\top`, or yosys 0.71's twine form `module $pub@N  # \\top`
+TOP_IL_RE = re.compile(
+    r"^attribute \\top 1\nmodule (\S+)(?:[ \t]+#[ \t]+(\S+))?[ \t]*$", re.M)
 
 
 def toolchain_root(timeout: float = 30.0) -> Path:
@@ -577,7 +579,7 @@ rename -top ref
 hierarchy -top ref
 memory_map
 write_json ref.json
-write_rtlil ref.il
+{write_rtlil} ref.il
 async2sync
 design -stash ref
 read_rtlil {design}
@@ -588,7 +590,7 @@ rename -top uut
 hierarchy -top uut
 memory_map
 write_json uut.json
-write_rtlil uut.il
+{write_rtlil} uut.il
 async2sync
 design -copy-from ref -as ref ref
 miter -equiv -flatten -make_assert ref uut miter
@@ -778,7 +780,8 @@ def prove_signal_induction(design_il: Path, mutation: str, work: Path,
     sig.mkdir(parents=True, exist_ok=True)
     (sig / "equiv.ys").write_text(SIGNAL_EQUIV_SCRIPT.format(
         top=top, design=design_il.resolve(), mutation=mutation, depth=EQUIV_DEPTH,
-        timeout=int(timeout), base_held=BASE_HELD), encoding="utf-8")
+        timeout=int(timeout), base_held=BASE_HELD,
+        write_rtlil=checklib.write_rtlil()), encoding="utf-8")
     try:
         proc = checklib.run_group(
             [str(EDA_BIN), "yosys", "-q", "-l", "equiv.log", "-s", "equiv.ys"],
@@ -800,7 +803,7 @@ def design_top(design_il: Path) -> str | None:
                                                  errors="replace"))
     except OSError:
         return None
-    return m.group(1).lstrip("\\") if m else None
+    return (m.group(2) or m.group(1)).lstrip("\\") if m else None
 
 
 def prove_equivalent(design_il: Path, mutation: str, work: Path,
@@ -881,7 +884,8 @@ def prove_whole(design_il: Path, mutation: str, work: Path,
         return True, PROVEN + "signal induction"
     (work / "equiv.ys").write_text(EQUIV_SCRIPT.format(
         top=top, design=design_il.resolve(), mutation=mutation, depth=EQUIV_DEPTH,
-        timeout=int(timeout), base_held=BASE_HELD), encoding="utf-8")
+        timeout=int(timeout), base_held=BASE_HELD,
+        write_rtlil=checklib.write_rtlil()), encoding="utf-8")
     try:
         proc = checklib.run_group(
             [str(EDA_BIN), "yosys", "-q", "-l", "equiv.log", "-s", "equiv.ys"],

@@ -257,7 +257,7 @@ CLOCKED_CELLS = "t:$*dff* t:$*dlatch* t:$sr t:$check t:$memrd* t:$memwr*"
 # without multiclock, turns them into something they are not
 ASYNC_CELLS = {"$adff", "$adffe", "$aldff", "$aldffe", "$dffsr", "$dffsre",
                "$dlatch", "$adlatch", "$dlatchsr", "$sr"}
-CELL_RE = re.compile(r"(?m)^\s*cell (\$\S+) (\S+)$")
+CELL_RE = re.compile(r"(?m)^\s*cell (\$\S+) (\S+)(?:[ \t]+#[ \t].*)?$")
 # the only async-reset cell shape cut_async_reset_nets knows how to cut - a
 # plain CLK+ARST flop, nothing with a SET port or a latch; build_cut_il's
 # `dffunmap` has already turned an $adffe into an $adff and a $mux
@@ -448,7 +448,7 @@ def async_reset_cuts(spec: dict) -> list[dict]:
     return out
 
 
-CELL_BLOCK_START_RE = re.compile(r"^(\s*)cell (\$\S+) (\S+)$")
+CELL_BLOCK_START_RE = re.compile(r"^(\s*)cell (\$\S+) (\S+)(?:\s+#\s.*)?$")
 WIRE_DECL_RE = re.compile(r"^\s*wire\b(.*?)\s(\S+)$")
 CONST_SIG_RE = re.compile(r"^(-?\d+|\d+'[01xzm-]*)$")
 # combinational cells whose one output is \Y and every other port an input:
@@ -507,7 +507,7 @@ def cut_async_reset_nets(text: str, signals: list[str]) -> tuple[str, dict[str, 
     module_line = None
     i = 0
     while i < n:
-        s = lines[i].strip()
+        s = checklib.rtlil_uncomment(lines[i]).strip()
         if s.startswith("module "):
             module_line = i
         m = CELL_BLOCK_START_RE.match(lines[i])
@@ -515,7 +515,8 @@ def cut_async_reset_nets(text: str, signals: list[str]) -> tuple[str, dict[str, 
             j = i + 1
             conns, conn_line, params = {}, {}, {}
             while lines[j].strip() != "end":
-                parts = lines[j].strip().split(" ", 2)
+                parts = checklib.rtlil_uncomment(
+                    lines[j]).strip().split(" ", 2)
                 if parts[0] == "connect" and len(parts) == 3:
                     conns[parts[1]] = parts[2]
                     conn_line[parts[1]] = j
@@ -529,7 +530,7 @@ def cut_async_reset_nets(text: str, signals: list[str]) -> tuple[str, dict[str, 
             i = j + 1
             continue
         if s.startswith("wire "):
-            wm = WIRE_DECL_RE.match(lines[i])
+            wm = WIRE_DECL_RE.match(checklib.rtlil_uncomment(lines[i]))
             if wm:
                 toks = wm.group(1).split()
                 width = toks[toks.index("width") + 1] if "width" in toks else "1"
@@ -785,7 +786,7 @@ def build_cut_il(sby_dir: Path, frontend: str, sv_files: list[Path],
     raw_path = sby_dir / "precut.il"
     script = (reads.replace("\n", "; ")
               + f"; prep -top {formal_top}; flatten; dffunmap; "
-              f"write_rtlil {raw_path}")
+              f"{checklib.write_rtlil()} {raw_path}")
     try:
         proc = subprocess.run([str(EDA_BIN), "yosys", "-p", script],
                               capture_output=True, text=True,
@@ -943,14 +944,16 @@ def clocking(log: str) -> dict | None:
             asyncs.add(ctype)
         port, pol = (("TRG", "TRG_POLARITY") if ctype == "$check"
                      else ("CLK", "CLK_POLARITY"))
-        conn = re.search(rf"(?m)^\s*connect \\{port} (.+)$", body)
+        conn = re.search(rf"(?m)^\s*connect \\{port} (.+?)"
+                         r"(?:[ \t]+#[ \t].*)?$", body)
         if ctype.startswith("$mem") and not re.search(
                 r"(?m)^\s*parameter \\CLK_ENABLE \d+'[01x]*1", body):
             continue  # an asynchronous memory port has no clock
         if conn is None or conn.group(1).strip() in ("{ }", "1'x"):
             continue  # an unclocked check, or a cell with no clock port
         clocks.add(conn.group(1).strip())
-        pm = re.search(rf"(?m)^\s*parameter \\{pol} \d+'([01x]+)$", body)
+        pm = re.search(rf"(?m)^\s*parameter \\{pol} \d+'([01x]+)"
+                       r"(?:[ \t]+#[ \t].*)?$", body)
         if pm and "0" in pm.group(1):
             negedge.append(name)
     return {"clocks": sorted(clocks), "negedge": sorted(negedge),
