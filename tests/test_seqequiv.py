@@ -152,6 +152,11 @@ def test_optimise_trial_keeps_one_hot_and_rejects_wrap(tmp_path, monkeypatch):
                 "synth": "pass", "ports": "pass", "must_keep": "pass",
                 "detail": []}
     monkeypatch.setattr(optimise, "run_metric", fake_metric)
+    # counter8's profile takes area and slack from LibreLane's synth (#63);
+    # fake that too, so only seq_equiv decides which trial is kept
+    monkeypatch.setattr(optimise, "run_librelane_metric", lambda ew: {
+        "area": 100.0 - trial["n"], "slack": 1.0, "cell_count": 1,
+        "corners": {}, "synth": "pass", "must_keep": "pass", "detail": []})
     target = ws / "rtl" / "counter8.v"
     base_text = target.read_text(encoding="utf-8")
     optimise.run_rtl_start(["--workspace", str(ws), "--target",
