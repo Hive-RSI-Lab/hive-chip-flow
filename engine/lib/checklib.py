@@ -510,3 +510,47 @@ def order_sources(files):
 
     pk = [f for f in files if has_package(f)]
     return pk + [f for f in files if f not in pk]
+
+
+# write_rtlil's form for text a gate parses. Yosys 0.71 writes "twine" ids by
+# default: auto names come out as `$priv@N  # $old`, some public names (the
+# top module's among them) as `$pub@N  # \name`, and N moves on every round
+# trip. `-readable` writes the old plain names, but 0.69 rejects the flag as a
+# syntax error, so the form is probed once per toolchain.
+_RTLIL_WRITE: dict[str, str] = {}
+_EDA_BIN = Path(__file__).resolve().parents[2] / "bin" / "eda"
+
+
+def write_rtlil(timeout: float = 60.0) -> str:
+    """`write_rtlil -readable` when the toolchain's yosys takes it, plain
+    `write_rtlil` otherwise (an older yosys, or one the probe cannot run: the
+    gate's own yosys run then reports the real fault). Cached per
+    EDA_TOOLCHAIN. The probe checks for the file, not the exit code: a
+    `yosys -p` syntax error can still leave a zero status."""
+    key = os.environ.get("EDA_TOOLCHAIN", "")
+    if key not in _RTLIL_WRITE:
+        cmd = "write_rtlil"
+        with tempfile.TemporaryDirectory(prefix="rtlil-probe-") as tmp:
+            try:
+                subprocess.run([str(_EDA_BIN), "yosys", "-q", "-p",
+                                "write_rtlil -readable probe.il"],
+                               cwd=tmp, capture_output=True,
+                               stdin=subprocess.DEVNULL, timeout=timeout)
+                if (Path(tmp) / "probe.il").is_file():
+                    cmd = "write_rtlil -readable"
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        _RTLIL_WRITE[key] = cmd
+    return _RTLIL_WRITE[key]
+
+
+# A trailing comment write_rtlil may put on a line (`  # \name`). Only off a
+# line that holds no string, so a `#` inside an attribute's value stays.
+_RTLIL_COMMENT_RE = re.compile(r"\s+#(?:\s.*)?$")
+
+
+def rtlil_uncomment(line: str) -> str:
+    """line without write_rtlil's trailing `  # ...` comment."""
+    if '"' in line:
+        return line
+    return _RTLIL_COMMENT_RE.sub("", line)

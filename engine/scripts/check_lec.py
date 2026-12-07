@@ -114,7 +114,7 @@ def write_view(name: str, reads: list[str], top: str, liberty: Path,
     script = work / f"{name}.ys"
     script.write_text(leclib.view_script(
         reads, top, str(liberty), "lec_cells.v", "lec_map.v", raw.name,
-        f"{name}.aliases.json", key_by),
+        f"{name}.aliases.json", key_by, checklib.write_rtlil()),
         encoding="utf-8")
     try:
         proc = _tool([str(EDA_BIN), "yosys", "-q", "-l", f"{name}.log",
