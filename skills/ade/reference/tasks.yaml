@@ -188,7 +188,7 @@ verbs:
       - do: "scripts/state.py resume --workspace {ws}"
         why: "confirm phase before touching spec.yaml"
       - agent: spec-writer
-        tier: opus/high
+        tier: opus/xhigh
         why: "writes spec.yaml's supply/devices/corners/measures and the
               matching spec.md prose (docs/design.md section 5: the
               analog-designer reads this, not the other way around)"

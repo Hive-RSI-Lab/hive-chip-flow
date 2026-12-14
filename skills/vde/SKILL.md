@@ -374,13 +374,13 @@ Spawn tiers (mirrors `/hwde`'s escalate-never-silently-downgrade rule):
 | opus/high | tb-writer, property-writer (fresh context, spec only), rtl-writer, fixer, optimiser |
 | opus/xhigh | reviewer (fresh context, gate table + disposition only) |
 
-The opus/xhigh rows were fable/high; opus/xhigh is the substitution the rule below
-gives that tier, not a separate Opus measurement. Fable is your call per
-spawn, not a tier. Give a spawn Fable when you judge it needs it (for
-example, an Opus attempt at the same step on this block fell short, or it
-is the block's hardest call) and say why in the ledger: `state.py spawn
---workspace <ws> --role <r> --model fable --phase <p> --note "why"`.
-Fable one effort step below a row's Opus effort counts as that row
+The opus/xhigh rows were fable/high; opus/xhigh is the substitution the
+rule below gives that tier, not a separate Opus measurement. Fable is your
+call per spawn, not a tier. Give a spawn Fable when you judge it needs it
+(for example, an Opus attempt at the same step on this block fell short, or
+it is the block's hardest call) and say why in the ledger: `state.py spawn
+--workspace <ws> --role <r> --model fable --effort <e> --phase <p> --note
+"why"`. Fable one effort step below a row's Opus effort counts as that row
 (fable/high for an opus/xhigh role). No role requires Fable and none
 forbids it. Its per-token rate is well above Opus's: Fable given to every
 reviewer by habit spends a large share of a run's usage there.
