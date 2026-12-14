@@ -63,7 +63,7 @@ verbs:
       - do: "scripts/state.py set-phase --workspace {ws} --phase P1"
         why: "enter P1 - spec writing"
       - agent: spec-writer
-        tier: fable/high
+        tier: opus/xhigh
         why: "P1 - brief/ -> spec/spec.md + spec/spec.yaml; every
               requirement gets an id and a checkable kind. No web tools."
       - gate: spec_lint
@@ -73,7 +73,7 @@ verbs:
       - do: "scripts/state.py set-phase --workspace {ws} --phase P2"
         why: "enter P2 - architecture"
       - agent: architect
-        tier: fable/high
+        tier: opus/xhigh
         why: "P2 - finalize ports/clock/must_keep and, past a trivial
               block, a module breakdown; still fresh context, spec only"
       - gate: spec_lint
@@ -137,7 +137,7 @@ verbs:
                holdout/mutate/formal/cover pass counts, kill rate, coverage
                %, open issues."
       - agent: reviewer
-        tier: fable/high
+        tier: opus/xhigh
         why: "H1 - fresh context, never the rtl-writer's or any fixer's
               conversation; reads the design against the spec, not just
               the gate table"
@@ -227,7 +227,7 @@ verbs:
         why: "confirm what already exists before a revision, not just a
               fresh write"
       - agent: spec-writer
-        tier: fable/high
+        tier: opus/xhigh
         why: "fresh context; no web tools"
       - gate: spec_lint
         why: "must pass before the cascade below is worth running at all"

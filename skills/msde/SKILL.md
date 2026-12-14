@@ -277,8 +277,19 @@ Nobody at msde level gets `digital/holdout/`.
 
 | tier | roles |
 |---|---|
-| fable/high | splitter (the split is the hardest judgment in the run), reviewer (fresh context) |
+| opus/xhigh | splitter (the split is the hardest judgment in the run), reviewer (fresh context) |
 | opus/high | integrator, fixer |
+
+The opus/xhigh row was fable/high; opus/xhigh is the substitution the rule below
+gives that tier, not a separate Opus measurement. Fable is your call per
+spawn, not a tier. Give a spawn Fable when you judge it needs it (for
+example, an Opus attempt at the same step on this design fell short, or it
+is the design's hardest call) and say why in the ledger: `state.py spawn
+--workspace <ws> --role <r> --model fable --phase <p> --note "why"`.
+Fable one effort step below a row's Opus effort counts as that row
+(fable/high for an opus/xhigh role). No role requires Fable and none
+forbids it. Its per-token rate is well above Opus's: Fable given to every
+reviewer by habit spends a large share of a run's usage there.
 
 If a tier's model is unavailable, substitute the nearest one an effort
 step up and record it; never silently drop a tier.

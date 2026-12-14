@@ -44,7 +44,7 @@ verbs:
       - do: "scripts/state.py set-phase --workspace {ws} --phase P1"
         why: "enter P1 - spec writing"
       - agent: spec-writer
-        tier: fable/high
+        tier: opus/xhigh
         why: "P1 - brief/ -> spec/spec.md + spec/spec.yaml: supply,
               measures with bounds, corners, post_layout_bounds. No web
               tools."
@@ -55,7 +55,7 @@ verbs:
       - do: "scripts/state.py set-phase --workspace {ws} --phase P2"
         why: "enter P2 - topology"
       - agent: analog-designer
-        tier: fable/high
+        tier: opus/xhigh
         why: "P2, TOPOLOGY MODE - picks a template from reference/
               topologies/, writes spec/topology.md (subckt name, pin
               order, device refdes, design equations) and fills
@@ -103,7 +103,7 @@ verbs:
                margin per measure and at which corner, bench_strength kill
                count, mc yield or 'not applicable', open issues."
       - agent: reviewer
-        tier: fable/high
+        tier: opus/xhigh
         why: "H1 - fresh context; reads netlist and benches against the
               spec, not just the gate table"
       - human: H1
@@ -152,7 +152,7 @@ verbs:
                go to the layout-fixer, who edits the generator only.
                Write log/P5-digest.md before H2."
       - agent: reviewer
-        tier: fable/high
+        tier: opus/xhigh
         why: "H2 - fresh context again; layout generator, gate table and
               attest.py disposition"
       - human: H2
