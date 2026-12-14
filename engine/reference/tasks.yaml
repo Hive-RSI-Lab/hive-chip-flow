@@ -125,7 +125,7 @@ verbs:
       - do: "scripts/attest.py disposition --workspace {ws}"
         why: "the current derived state, to report as the review's baseline"
       - agent: reviewer
-        tier: fable/high
+        tier: opus/xhigh
         why: "fresh-context judgment over the gate table and disposition"
       - human: H1
         why: "present findings; ask which to fix"
@@ -218,7 +218,7 @@ verbs:
       not: ['\blearnings\b']
     steps:
       - agent: learner
-        tier: fable/max
+        tier: opus/max
         why: "owns ONE stage's artifact set; loop = isolated stage agent on
               frozen input -> render -> owner grades -> classed artifact
               edit -> fresh re-run"
