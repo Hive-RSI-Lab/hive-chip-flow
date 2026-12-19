@@ -42,9 +42,12 @@
 * the fast run) with the ring already running at full swing.
 *
 * Frequency: f = (n-1) / (t(rise n) - t(rise 1)) over the rising vdd/2
-* crossings of vco_out after the settle time, n capped. Fewer than 2 rises:
-* f = 0, a stalled ring, printed as a real value so Kvco fails its bound,
-* never skipped.
+* crossings of vco_out after the settle time, n capped. Fewer than 2 rises
+* at an end, whether the ring stalled or runs slower than the window can
+* time (a period over half of it), and the bench prints neither that end's
+* frequency nor vco_kvco_mhz_per_v, so pex_sim refuses the run with
+* measure_missing. It used to print f = 0 there, and Kvco = f_hi / 2.7
+* then sat inside its bound and passed (issue #703).
 *   fast end (vctrl = 3.0 V, ~258 MHz pre-layout): 20 ps max step, 45 ns,
 *     rises after 10 ns, up to 8 periods - the bias answers the ring's own
 *     start with a damped ~25 ns period wobble of about +-2 %, which 8
@@ -103,6 +106,8 @@ setplot new
 set rp = $curplot
 let fhi = 0
 let flo = 0
+let okhi = 0
+let oklo = 0
 alter vvc dc = 3.0
 foreach pt 0 1
   if $pt eq 0
@@ -136,12 +141,16 @@ foreach pt 0 1
     meas tran trb when v(vco_out)=1.65 rise=$&nr td=$tdx
     let fk = (nr - 1)/(trb - tra)
   end
+  let okk = nrise ge 2
   set fks = "$&fk"
+  set oks = "$&okk"
   setplot $rp
   if $pt eq 0
     let fhi = $fks
+    let okhi = $oks
   else
     let flo = $fks
+    let oklo = $oks
   end
   destroy $tp
 end
@@ -155,10 +164,16 @@ echo
 echo "  Measurements (pll_analog_pex_tb, computed in .control)"
 echo "icp_up_code00_ua = $iup"
 echo "icp_dn_code00_ua = $idn"
-echo "vco_kvco_mhz_per_v = $kvs"
-echo "vco_f_hi_mhz = $fhs"
-echo "vco_fmax_tt_mhz = $fhs"
-echo "vco_f_lo_mhz = $fls"
+if okhi and oklo
+  echo "vco_kvco_mhz_per_v = $kvs"
+end
+if okhi
+  echo "vco_f_hi_mhz = $fhs"
+  echo "vco_fmax_tt_mhz = $fhs"
+end
+if oklo
+  echo "vco_f_lo_mhz = $fls"
+end
 echo
 .endc
 .end
