@@ -2110,12 +2110,13 @@ def _step_noise(a: float, b: float, bound: dict, name: str,
     taken as the larger of the move itself and the same share of that run's
     value (an error can scale with the value), against that run's own
     distance to its bound; a run without the measure, or a bound with no
-    finite side, is skipped. With a == 0 the share is not known and only
-    the move itself is used."""
+    finite side, is skipped. The share is of the larger of the two values,
+    so jitter around zero is not blown up and a zero first value still
+    carries its move to the other runs."""
     move = abs(b - a)
     if move > STEP_MOVE_TOL * _bound_margin((a, b), bound):
         return False
-    share = move / abs(a) if a != 0 else 0.0
+    share = move / max(abs(a), abs(b)) if move else 0.0
     for values, bounds in elsewhere:
         v = values.get(name)
         if v is None or not math.isfinite(v):

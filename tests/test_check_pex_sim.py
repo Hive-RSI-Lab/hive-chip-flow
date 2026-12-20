@@ -2264,9 +2264,11 @@ def test_step_moves_floor_counts_a_corner_near_its_bound():
     # a corner at 0.29: half its value is far past 0.3 - a move
     [row] = moves(first, half, vmax, [({"v": 0.29}, vmax)])
     assert row["why"].startswith("moved")
-    # the move itself near another corner's side counts with no share known
-    assert moves({"v": 0.0}, {"v": 1e-6}, vmax, [({"v": 0.1}, vmax)]) == []
-    [row] = moves({"v": 0.0}, {"v": 1e-6}, vmax, [({"v": 0.2999}, vmax)])
+    # the share is of the larger value: jitter around zero is not blown up
+    # onto another corner, and a zero first value still carries its move
+    assert moves({"v": 1e-9}, {"v": 5e-9}, vmax, [({"v": 4.4e-4}, vmax)]) == []
+    assert moves({"v": 0.0}, {"v": 1e-6}, vmax, [({"v": 1e-4}, vmax)]) == []
+    [row] = moves({"v": 0.0}, {"v": 1e-5}, vmax, [({"v": 0.29}, vmax)])
     assert row["why"] == "zero in one run only"
     # that corner's own bound rules there; a run without the measure, or a
     # bound there with no finite side, is skipped
