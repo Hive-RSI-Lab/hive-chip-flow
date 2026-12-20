@@ -1924,7 +1924,8 @@ def _run(argv, partial: dict):
 
 # #707: the typical corner's bench runs again at half its transient max step,
 # and a bounded measure that moves by more than this fraction of its value
-# between the two runs was read at a step too coarse to trust
+# and of its bound's scale between the two runs, or crosses its bound, was
+# read at a step too coarse to trust
 STEP_MOVE_TOL = 0.005
 _TRAN_CMD_RE = re.compile(r"^(\s*)(\.?tran)(\s+)(.*)$", re.IGNORECASE)
 _SET_RE = re.compile(r"^\s*set\s+(\w+)\s*=\s*(.*?)\s*$", re.IGNORECASE)
@@ -2074,11 +2075,30 @@ def halve_tran_step(text: str, what: str) -> tuple[str, list[dict]]:
     return "\n".join(out), found
 
 
+def _bound_scale(bound: dict) -> float:
+    """The size of `bound`: the larger magnitude of its finite sides, 0 with
+    none. A move far below it cannot matter to the bound."""
+    sides = [abs(v) for v in (bound.get("min"), bound.get("max"))
+             if v is not None and math.isfinite(v)]
+    return max(sides, default=0.0)
+
+
+def _inside(value: float, bound: dict) -> bool:
+    lo, hi = bound.get("min"), bound.get("max")
+    return (math.isfinite(value) and (lo is None or value >= lo)
+            and (hi is None or value <= hi))
+
+
 def step_moves(first: dict, half: dict, scored: list[dict]) -> list[dict]:
     """The bounded measures of `scored` that moved between the run at the
-    bench's own step (`first`) and the run at half of it (`half`): by more
-    than STEP_MOVE_TOL of the first value, zero in one and not the other,
-    finite in one and not the other, or printed in only the first."""
+    bench's own step (`first`) and the run at half of it (`half`): finite in
+    one and not the other, printed in only the first, inside the bound in
+    one run and outside it in the other, or by more than STEP_MOVE_TOL of
+    the first value and of the bound's scale (_bound_scale), zero in one
+    run only counting as such a move. The scale floor keeps solver noise on
+    a value far inside a wide bound (5e-6 against a max of 0.3) from
+    reading as a coarse step; any move that changes the verdict still
+    counts."""
     moved = []
     for bound in scored:
         name = bound["measure"]
@@ -2094,6 +2114,12 @@ def step_moves(first: dict, half: dict, scored: list[dict]) -> list[dict]:
                 moved.append({"measure": name, "value": a, "value_half": b,
                               "why": "finite in one run only"})
             continue
+        if _inside(a, bound) != _inside(b, bound):
+            moved.append({"measure": name, "value": a, "value_half": b,
+                          "why": "inside the bound in one run only"})
+            continue
+        if abs(b - a) <= STEP_MOVE_TOL * _bound_scale(bound):
+            continue    # below the noise floor of this bound
         if (a == 0) != (b == 0):
             moved.append({"measure": name, "value": a, "value_half": b,
                           "why": "zero in one run only"})

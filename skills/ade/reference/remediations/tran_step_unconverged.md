@@ -2,8 +2,11 @@
 
 `pex_sim` ran the post-layout bench (`layout_ref/<block>_pex_tb.cir`) a
 second time at its typical corner with the transient max step halved, and a
-bounded measure moved between the two runs by more than 0.5 % of its value,
-read zero in one run and not the other, or printed in the first run only.
+bounded measure crossed its bound between the two runs, moved by more than
+0.5 % of its value, read zero in one run and not the other, or printed in
+the first run only. A move under 0.5 % of the bound's own scale (the larger
+of its finite sides) is solver noise and is not a finding unless it crosses
+the bound: a few microvolts against a 0.3 V limit cannot change the verdict.
 The finding names the bench, the measure and the corner. Routes to
 `testbench` (the bench-writer): the bench's step is what is wrong, not the
 layout.

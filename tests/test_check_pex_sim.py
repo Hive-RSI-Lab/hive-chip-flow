@@ -2197,6 +2197,43 @@ def test_a_measure_zero_at_one_step_only_is_unconverged(
     assert [v["kind"] for v in out["violations"]] == ["tran_step_unconverged"]
 
 
+def test_solver_noise_far_inside_a_wide_bound_is_not_a_step_move(
+        unlaunchable_eda, tmp_path, monkeypatch):
+    """sensor_counted's vstop: 5.08e-6 at the bench's step, 2.51e-6 at
+    half (50 % of the value) against a max of 0.3 - noise sixty thousand
+    times below the bound, not a coarse step."""
+    import layoutlib
+    ws = unlaunchable_eda
+    _rc_extract(monkeypatch)
+    _blk(ws)
+    _tran_bench(ws, ".tran 1p 20n\n", {"vstop": {"max": 0.3}})
+    monkeypatch.setattr(
+        layoutlib, "run_ngspice",
+        lambda bench, cwd, timeout, failed_measures:
+            "vstop = 2.51e-6\n" if "__half_step" in bench.name
+            else "vstop = 5.08e-6\n")
+    code, out = run_json(["--workspace", str(ws)], tmp_path)
+    assert code == 0, out
+    assert out["step_halving"]["runs"][0]["moved"] == []
+
+
+def test_step_moves_floor_never_hides_a_move_across_the_bound():
+    moves = check_pex_sim.step_moves
+    wide = [{"measure": "v", "min": 0.001, "max": 0.3}]
+    # under the floor (0.5 % of 0.3) but out of the bound at half: counts
+    [row] = moves({"v": 0.0011}, {"v": 0.0009}, wide)
+    assert row["why"] == "inside the bound in one run only"
+    # under the floor and inside at both: noise
+    assert moves({"v": 0.0011}, {"v": 0.0012}, wide) == []
+    # zero at one step only, under the floor: noise; over it: a move
+    assert moves({"v": 0.0}, {"v": 1e-6}, [{"measure": "v", "max": 0.3}]) == []
+    [row] = moves({"v": 0.0}, {"v": 0.01}, [{"measure": "v", "max": 0.3}])
+    assert row["why"] == "zero in one run only"
+    # over both the floor and 0.5 % of the value: a move
+    [row] = moves({"v": 0.10}, {"v": 0.11}, wide)
+    assert row["why"].startswith("moved")
+
+
 def test_a_tran_step_that_cannot_be_resolved_is_pex_step_unresolved(
         unlaunchable_eda, tmp_path, monkeypatch):
     import layoutlib
