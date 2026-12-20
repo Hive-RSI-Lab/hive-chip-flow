@@ -2217,18 +2217,33 @@ def test_solver_noise_far_inside_a_wide_bound_is_not_a_step_move(
     assert out["step_halving"]["runs"][0]["moved"] == []
 
 
-def test_step_moves_floor_never_hides_a_move_across_the_bound():
+def test_step_moves_floor_never_hides_a_move_across_or_toward_the_bound():
     moves = check_pex_sim.step_moves
     wide = [{"measure": "v", "min": 0.001, "max": 0.3}]
-    # under the floor (0.5 % of 0.3) but out of the bound at half: counts
+    # out of the bound at half: counts, however small the move
     [row] = moves({"v": 0.0011}, {"v": 0.0009}, wide)
     assert row["why"] == "inside the bound in one run only"
-    # under the floor and inside at both: noise
-    assert moves({"v": 0.0011}, {"v": 0.0012}, wide) == []
-    # zero at one step only, under the floor: noise; over it: a move
+    # inside at both but closing on the small side of a lopsided bound:
+    # the floor is the distance to that side, not the bound's size
+    [row] = moves({"v": 0.0011}, {"v": 0.0012}, wide)
+    assert row["why"].startswith("moved")
+    [row] = moves({"v": 0.0012}, {"v": 0.00105}, wide)
+    assert row["why"].startswith("moved")
+    # a rise time closing on its 10 ps min under a 1 ns max
+    [row] = moves({"t": 12e-12}, {"t": 11e-12},
+                  [{"measure": "t", "min": 10e-12, "max": 1e-9}])
+    assert row["why"].startswith("moved")
+    # an oscillator several percent off, deep inside 1 MHz..1 GHz
+    [row] = moves({"f": 10e6}, {"f": 10.3e6},
+                  [{"measure": "f", "min": 1e6, "max": 1e9}])
+    assert row["why"].startswith("moved")
+    # zero at one step only, far below the max: noise; nearer it: a move
     assert moves({"v": 0.0}, {"v": 1e-6}, [{"measure": "v", "max": 0.3}]) == []
     [row] = moves({"v": 0.0}, {"v": 0.01}, [{"measure": "v", "max": 0.3}])
     assert row["why"] == "zero in one run only"
+    # a bound with no finite side has no floor: 0.5 % of the value rules
+    [row] = moves({"v": 5e-6}, {"v": 2.5e-6}, [{"measure": "v"}])
+    assert row["why"].startswith("moved")
     # over both the floor and 0.5 % of the value: a move
     [row] = moves({"v": 0.10}, {"v": 0.11}, wide)
     assert row["why"].startswith("moved")
