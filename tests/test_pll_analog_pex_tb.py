@@ -137,3 +137,63 @@ def test_slow_end_kvco_converged_at_its_step(tmp_path):
                        f"at {half}, {moved:.2f} %")
     assert not bad, (f"halving the slow-end step moved Kvco by "
                      f"{CONVERGED_PCT} % or more: " + "; ".join(bad))
+
+
+# A VCO the frequency window cannot time (issue #703). The slow-end run
+# counts rises from 200 ns to 650 ns, so a ring slower than about 4.4 MHz
+# there shows fewer than 2 rises. The bench used to print f_lo = 0 then,
+# and Kvco = f_hi / 2.7 sat inside its 40-250 MHz/V bound: the run passed
+# with a wrong Kvco. The stand-in below is a behavioural VCO with the
+# extracted netlist's pins, linear in vctrl from F_LO at 0.3 V to F_HI at
+# 3.0 V, so ngspice runs the bench's own .control in seconds and no PDK
+# model is loaded.
+_STAND_IN = """* behavioural pll_analog for the bench's frequency window
+.subckt pll_analog vco_out pfd_up pfd_dn pll_en cp_trim0 cp_trim1 vctrl bias_ref vdd vss
+rvc vctrl vss 1meg
+rbr bias_ref vss 1meg
+bvco vco_out vss v = 1.65 + 1.65*tanh(20*sin(2*3.14159265358979*({flo} + ({fhi} - {flo})*(v(vctrl) - 0.3)/2.7)*time))
+.ends
+"""
+_PDK_LINE = re.compile(r"^\.(include|lib)\s+'\{pdk\}[^\n]*\n", re.M)
+
+
+def _stand_in_values(f_lo_hz: float, f_hi_hz: float, work: Path) -> dict:
+    import layoutlib
+
+    net = work / f"vco_{f_lo_hz:g}.spice"
+    net.write_text(_STAND_IN.format(flo=f"{f_lo_hz:g}", fhi=f"{f_hi_hz:g}"))
+    text = _PDK_LINE.sub("", BENCH.read_text())
+    assert "{pdk}" not in text, "a PDK line the stand-in deck did not drop"
+    deck = work / f"{net.stem}.cir"
+    deck.write_text(text.format(extracted=net.resolve()))
+    out = layoutlib.run_ngspice(deck, cwd=work, timeout=300)
+    return layoutlib.parse_ngspice_prints(out)
+
+
+def _missing_bounded(values: dict) -> list[str]:
+    """The post-layout bounds pex_sim would score measure_missing."""
+    spec = yaml.safe_load((BLOCK / "spec" / "spec.yaml").read_text())
+    return sorted(k for k in spec["post_layout_bounds"] if k.lower() not in values)
+
+
+@pytest.mark.slow
+def test_slow_end_beyond_the_window_prints_no_kvco(tmp_path):
+    """Slow end at 2 MHz, a 500 ns period in a 450 ns window: the bench
+    prints neither f_lo nor Kvco, so pex_sim refuses on Kvco. f_hi, which
+    the window does time, is still printed."""
+    v = _stand_in_values(2e6, 300e6, tmp_path)
+    assert "vco_kvco_mhz_per_v" not in v, (
+        f"Kvco printed from an untimed slow end: {v}")
+    assert "vco_f_lo_mhz" not in v
+    assert abs(v["vco_f_hi_mhz"] - 300) < 3, v
+    assert _missing_bounded(v) == ["vco_kvco_mhz_per_v"]
+
+
+@pytest.mark.slow
+def test_slow_end_with_full_periods_prints_kvco(tmp_path):
+    """Slow end at 20 MHz, nine periods in the window: Kvco is printed,
+    equals (f_hi - f_lo) / 2.7, and every bounded measure is there."""
+    v = _stand_in_values(20e6, 300e6, tmp_path)
+    assert abs(v["vco_f_lo_mhz"] - 20) < 0.5, v
+    assert abs(v["vco_kvco_mhz_per_v"] - (300 - 20) / 2.7) < 1.5, v
+    assert _missing_bounded(v) == []
