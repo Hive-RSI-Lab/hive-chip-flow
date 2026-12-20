@@ -200,7 +200,8 @@ def test_kind_scan_finds_the_kinds_it_should():
 def test_every_msde_gate_kind_has_a_remediation_reference():
     rem = SKILL / "reference" / "remediations"
     kinds = (_split_kinds() | _cosim_kinds() | _top_kinds()
-             | {"nested_not_released", "gate_not_ready"})
+             | {"nested_not_released", "gate_not_ready",
+                "v1_carve_out_at_release"})
     for kind in sorted(kinds):
         assert (rem / f"{kind}.md").is_file(), \
             f"{kind}: no skills/msde/reference/remediations/{kind}.md"

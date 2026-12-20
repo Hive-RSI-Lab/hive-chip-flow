@@ -158,7 +158,11 @@ Gates (`engine/reference/gates.yaml`, msde rows), in pipeline order:
 `attest.py`'s `nested_problems()` on top of the usual attestation: each of `digital/` and `analog/` must
 hold a `state.json` of the right skill whose own `reports/checks.json`
 still verifies (`attest.py verify`). A nested edit after that side
-released fails here as `nested_not_released`.
+released fails here as `nested_not_released`. A release also owes every
+applicable gate: a block on `interface.yaml` version 1 may skip `boundary`,
+`top_erc` and `top_stress` day to day, but `release` refuses it as
+`v1_carve_out_at_release` until the interface moves to version 2 and those
+gates pass (#481).
 
 A hardened top's release also stages Tiny Tapeout's analog-project tree
 (`ttship.stage_analog`, at `release/tt/` or `--tt-repo DIR`): the signed-off
@@ -246,7 +250,8 @@ What differs:
   side's final netlist, SDF, SPEF and SDC, so a fix to any of them marks it
   stale.
 - **`release`'s findings are re-entry, not fixes.** `nested_not_released`
-  names the side; `gate_not_ready` names the msde gate.
+  names the side; `gate_not_ready` names the msde gate;
+  `v1_carve_out_at_release` names the gates a version-1 interface skipped.
 
 ## Digest discipline
 

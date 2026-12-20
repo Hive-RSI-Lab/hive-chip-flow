@@ -54,7 +54,8 @@ LEVELS_PATH = _LIB.parent / "reference" / "levels.yaml"
 TYPED_VERSION = 2
 # The released block still on interface version 1, with the reason.
 # It stays on the old form, and does not owe the boundary gate, until it is
-# measured and re-released; every other block's split refuses version 1.
+# measured; a re-release owes every gate (#481). Every other block's split
+# refuses version 1.
 V1_BLOCKS = {
     "pll": "released before the boundary gate; not yet measured at the boundary",
 }
