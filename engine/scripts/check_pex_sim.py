@@ -1654,13 +1654,13 @@ def _run(argv, partial: dict):
 
     def run_once(corner: dict, scored: list[dict], stem: str, where: str,
                  refs: list[str], netlist: Path = extracted,
-                 pad: bool = False) -> dict:
-        """One ngspice run at `corner`, through the ua pad model when `pad`:
-        the values of `scored`, and their findings appended to
-        `violations`, each naming `where`."""
+                 pad: bool = False, rewrite=lambda text: text) -> dict:
+        """One ngspice run at `corner` (its deck through `rewrite` first), via
+        the ua pad model when `pad`: the values of `scored`, and their
+        findings appended to `violations`, each naming `where`."""
         bench_path = work_dir / f"{block}_pex_tb__{stem}.cir"
         layoutlib.fresh(bench_path)
-        text = deck(corner, netlist)
+        text = rewrite(deck(corner, netlist))
         bench_path.write_text(pad_deck(text, corner) if pad else text,
                               encoding="utf-8")
 
@@ -1838,6 +1838,67 @@ def _run(argv, partial: dict):
     typical = typical_corner(corner_list)["name"]
     measured = by_corner.get(typical) or next(iter(by_corner.values()))
 
+    def halving_stage(cname: str) -> dict:
+        """#707: the bench again at corner `cname` (the typical one it ran
+        at) with its transient max step halved, in each pad condition. A
+        bounded measure that moves (step_moves) is tran_step_unconverged; a
+        step it cannot halve is pex_step_unresolved. The second run's own
+        bound findings are not reported again: only the move is."""
+        corner = next(c for c in corner_list if c["name"] == cname)
+        facts: dict = {"bench": bench_tpl.name, "corner": cname,
+                       "tolerance": STEP_MOVE_TOL}
+        try:
+            _text, trans = halve_tran_step(deck(corner), bench_tpl.name)
+        except StepUnresolved as exc:
+            violations.append(checklib.violation(
+                "pex_sim", "error", rel_bench, topcell, "pex_step_unresolved",
+                [bench_tpl.name, cname], f"{exc}: the bench cannot be run "
+                "again at half its transient max step, so nothing shows its "
+                "measures are converged in the step - give the step as a "
+                "number, or a .control 'set' to a number", "ngspice"))
+            return {**facts, "unresolved": str(exc)}
+        if not trans:
+            return {**facts, "skipped": "the bench runs no transient analysis"}
+        facts["tran"] = trans
+        runs = []
+        scored = scored_at(corner)
+        for cond in conditions:
+            mine = [b for b in scored if padlib.scored_in(b, cond)]
+            if not mine:
+                continue
+            pad = cond == "pad"
+            first = (next((r["measured"] for r in pad_runs
+                           if r["run"] == cname), {}) if pad
+                     else by_corner[cname])
+            tag = ["pad"] if pad else []
+            kept = len(violations)
+            half = run_once(
+                corner, mine, f"{cname}__half_step" + "__pad" * pad,
+                f"{cname} / half step" + " / pad" * pad,
+                [cname, "half_step", *tag], pad=pad,
+                rewrite=lambda t: halve_tran_step(t, bench_tpl.name)[0])
+            del violations[kept:]  # its bound findings are the first run's
+            moved = step_moves(first, half, mine)
+            for row in moved:
+                vh = row["value_half"]
+                violations.append(checklib.violation(
+                    "pex_sim", "error", rel_bench, topcell,
+                    "tran_step_unconverged", [row["measure"], cname, *tag],
+                    f"{bench_tpl.name}: {row['measure']} @ {cname}"
+                    + " / pad" * pad + f" = {row['value']:.6g} at the "
+                    "bench's transient max step and "
+                    + ("no value" if vh is None else f"{vh:.6g}")
+                    + f" at half of it ({row['why']}; over "
+                    f"{STEP_MOVE_TOL * 100:g}% is a step too coarse for this "
+                    "measure) - give the tran a finer max step (tmax) until "
+                    "halving it moves no measure", "ngspice"))
+            runs.append({"condition": cond or "bare", "measured": first,
+                         "measured_half": half, "moved": moved})
+        return {**facts, "runs": runs}
+
+    step_halving = halving_stage(typical if typical in by_corner
+                                 else next(iter(by_corner)))
+
     side = stresslib.find_sidecar(ws, block)
     stress = None if side is None else stress_stage(
         ws, side, block, work_dir, extracted, ref_text, ref_cell, topcell,
@@ -1856,8 +1917,191 @@ def _run(argv, partial: dict):
         **({"rc_variants": variant_rows} if variant_rows else {}),
         **({"fill": fill["facts"]} if fill is not None else {}),
         **({"stress": stress} if stress is not None else {}),
-        **({"pad_runs": pad_runs} if ua_pins else {}))
+        **({"pad_runs": pad_runs} if ua_pins else {}),
+        step_halving=step_halving)
     return payload, args.out
+
+
+# #707: the typical corner's bench runs again at half its transient max step,
+# and a bounded measure that moves by more than this fraction of its value
+# between the two runs was read at a step too coarse to trust
+STEP_MOVE_TOL = 0.005
+_TRAN_CMD_RE = re.compile(r"^(\s*)(\.?tran)(\s+)(.*)$", re.IGNORECASE)
+_SET_RE = re.compile(r"^\s*set\s+(\w+)\s*=\s*(.*?)\s*$", re.IGNORECASE)
+_LET_RE = re.compile(r"^\s*let\s+(\w+)\s*=", re.IGNORECASE)
+HALF_STEP_VEC = "pex_half_step"
+
+
+class StepUnresolved(ValueError):
+    """A transient analysis whose max step halve_tran_step cannot halve."""
+
+
+def _control_spans(lines: list[str]) -> list[bool]:
+    """For each line, whether it sits inside a .control ... .endc block."""
+    inside, out = False, []
+    for line in lines:
+        word = line.strip().lower()
+        if word.startswith(".control"):
+            inside = True
+            out.append(False)
+            continue
+        if word.startswith(".endc"):
+            inside = False
+            out.append(False)
+            continue
+        out.append(inside)
+    return out
+
+
+def halve_tran_step(text: str, what: str) -> tuple[str, list[dict]]:
+    """`text` with every transient analysis (a `.tran` line, or a `tran`
+    command inside `.control`) given half its effective max step: its tmax
+    when it has one, else ngspice's default, min(tstep, (tstop-tstart)/50).
+    A literal argument is halved here. A `$name` (from a `set`) or `$&vec`
+    (from a `let`) is halved by `let` lines put in just before the command,
+    so a bench that loops over several steps halves each one. Returns the
+    text and one {line, halved, step_s, half_step_s} per analysis (the step
+    None when it is a variable's). Raises StepUnresolved, naming `what` and
+    the line, on an argument that is a variable nothing sets, a `set` to
+    something that is not a number, or any other expression."""
+    lines = text.split("\n")
+    ctrl = _control_spans(lines)
+    sets: dict[str, list[str]] = {}
+    lets: set[str] = set()
+    for line, inside in zip(lines, ctrl):
+        if not inside:
+            continue
+        m = _SET_RE.match(line)
+        if m:
+            sets.setdefault(m.group(1).lower(), []).append(
+                m.group(2).strip().strip("\"'"))
+            continue
+        m = _LET_RE.match(line)
+        if m:
+            lets.add(m.group(1).lower())
+
+    out: list[str] = []
+    found: list[dict] = []
+    i = 0
+    while i < len(lines):
+        line, inside = lines[i], ctrl[i]
+        m = _TRAN_CMD_RE.match(line)
+        # a `.tran` card outside .control, a bare `tran` command inside it
+        if not m or (m.group(2).startswith(".") == inside):
+            out.append(line)
+            i += 1
+            continue
+        whole = line
+        j = i + 1
+        while j < len(lines) and lines[j].lstrip().startswith("+"):
+            whole += " " + lines[j].lstrip()[1:]
+            j += 1
+        m = _TRAN_CMD_RE.match(whole)
+        indent, word, sep = m.group(1), m.group(2), m.group(3)
+        shown = whole.strip()
+        toks: list[str] = []
+        for tok in m.group(4).split():
+            # an inline comment; outside .control a `$` always starts one
+            if tok.startswith(";") or (tok.startswith("$") and (
+                    not inside or tok == "$")):
+                break
+            toks.append(tok)
+        flags = [t for t in toks if t.lower() == "uic"]
+        args = [t for t in toks if t.lower() != "uic"]
+        if not 2 <= len(args) <= 4:
+            raise StepUnresolved(
+                f"{what}: '{shown}' does not read as tran tstep tstop "
+                "[tstart [tmax]]")
+
+        def value(tok: str) -> float | None:
+            v = netlistlib.spice_number(tok)
+            if v is not None:
+                return v
+            if tok.startswith("$&") and tok[2:].lower() in lets:
+                return None
+            if tok.startswith("$") and not tok.startswith("$&"):
+                vals = sets.get(tok[1:].lower())
+                if vals and all(netlistlib.spice_number(s) is not None
+                                for s in vals):
+                    return None
+                if vals:
+                    raise StepUnresolved(
+                        f"{what}: '{shown}' takes {tok}, which is set to "
+                        f"{sorted(set(vals))}, not all numbers")
+                raise StepUnresolved(
+                    f"{what}: '{shown}' takes {tok}, which no 'set' in the "
+                    ".control block gives a value")
+            if tok.startswith("$&"):
+                raise StepUnresolved(
+                    f"{what}: '{shown}' takes {tok}, which no 'let' in the "
+                    ".control block gives a value")
+            raise StepUnresolved(
+                f"{what}: '{shown}' takes {tok!r}, which is not a number or "
+                "a .control variable")
+
+        vals = [value(t) for t in args]
+        tstep, tstop = args[0], args[1]
+        tstart = args[2] if len(args) > 2 else "0"
+        if all(v is not None for v in vals):
+            step = (vals[3] if len(vals) == 4 else
+                    min(vals[0], (vals[1] - (vals[2] if len(vals) > 2
+                                             else 0.0)) / 50))
+            if not step > 0:
+                raise StepUnresolved(
+                    f"{what}: '{shown}' gives a max step of {step:g} s, "
+                    "not a positive time")
+            half = f"{step / 2:.6g}"
+            lets_in: list[str] = []
+            row = {"step_s": float(f"{step:.6g}"), "half_step_s": float(half)}
+        else:
+            half = f"$&{HALF_STEP_VEC}"
+            if len(args) == 4:
+                lets_in = [f"let {HALF_STEP_VEC} = ({args[3]})/2"]
+            else:
+                a, b = f"{HALF_STEP_VEC}_a", f"{HALF_STEP_VEC}_b"
+                lets_in = [f"let {a} = {tstep}",
+                           f"let {b} = (({tstop}) - ({tstart}))/50",
+                           f"let {HALF_STEP_VEC} = (({a} lt {b})*{a} "
+                           f"+ ({a} ge {b})*{b})/2"]
+            row = {"step_s": None, "half_step_s": None}
+        new = f"{indent}{word}{sep}" + " ".join(
+            [tstep, tstop, tstart, half, *flags])
+        out.extend(f"{indent}{ln}" for ln in lets_in)
+        out.append(new)
+        found.append({"line": shown,
+                      "halved": "\n".join([*lets_in, new.strip()]), **row})
+        i = j
+    return "\n".join(out), found
+
+
+def step_moves(first: dict, half: dict, scored: list[dict]) -> list[dict]:
+    """The bounded measures of `scored` that moved between the run at the
+    bench's own step (`first`) and the run at half of it (`half`): by more
+    than STEP_MOVE_TOL of the first value, zero in one and not the other,
+    finite in one and not the other, or printed in only the first."""
+    moved = []
+    for bound in scored:
+        name = bound["measure"]
+        if name not in first:
+            continue    # already measure_missing on the first run
+        a, b = first[name], half.get(name)
+        if b is None:
+            moved.append({"measure": name, "value": a, "value_half": None,
+                          "why": "printed at the bench's step, not at half"})
+            continue
+        if not (math.isfinite(a) and math.isfinite(b)):
+            if math.isfinite(a) != math.isfinite(b):
+                moved.append({"measure": name, "value": a, "value_half": b,
+                              "why": "finite in one run only"})
+            continue
+        if (a == 0) != (b == 0):
+            moved.append({"measure": name, "value": a, "value_half": b,
+                          "why": "zero in one run only"})
+        elif a != 0 and abs(b - a) > STEP_MOVE_TOL * abs(a):
+            moved.append({"measure": name, "value": a, "value_half": b,
+                          "why": f"moved {abs(b - a) / abs(a) * 100:.3g}%"})
+    return moved
+
 
 
 def main(argv=None) -> int:

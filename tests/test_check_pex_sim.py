@@ -2080,3 +2080,152 @@ def test_mim_count_reads_m_as_a_spice_number():
             f"X1 a b cap_mim_2f0_m4m5_noshield m={m}\n", "pll") == 2
     assert check_pex_sim.mim_count(
         "X1 a b cap_mim_2f0_m4m5_noshield m={nm}\n", "pll") == 1
+
+
+# --- #707: the pex bench rerun at half its transient max step -------------
+
+def _tran_bench(ws, tran, bounds):
+    """An aware bench whose measure comes from a transient run."""
+    (ws / "layout_ref" / "blk_pex_tb.cir").write_text(
+        ".lib x {corner}\n.temp {temp_c}\nv1 a 0 {vdd}\n" + tran + ".end\n",
+        encoding="utf-8")
+    (ws / "layout_ref" / "blk_pex_tb.bounds.json").write_text(
+        json.dumps({"measures": bounds}), encoding="utf-8")
+
+
+def _blk(ws):
+    _spec(ws, "top: blk\nsupply: {vdd: 3.3}\n")
+    (ws / "netlist" / "blk.cir").write_text(
+        ".subckt blk a b\nR1 a b 1k\n.ends\n", encoding="utf-8")
+
+
+def test_halve_tran_step_writes_half_the_effective_max_step():
+    half = check_pex_sim.halve_tran_step
+    # tmax given: half of it
+    text, [row] = half("v1 a 0 1\n.tran 10p 20n 0 2p\n.end\n", "b")
+    assert ".tran 10p 20n 0 1e-12\n" in text and row["half_step_s"] == 1e-12
+    # no tmax: min(tstep, span/50), halved
+    text, [row] = half(".tran 0.1n 40n\n", "b")
+    assert text.splitlines()[0].split()[-1] == "5e-11"
+    text, [row] = half(".tran 1n 20n uic\n", "b")
+    assert text.split() == [".tran", "1n", "20n", "0", "2e-10", "uic"]
+    # `meas tran` is not a tran line
+    text, rows = half(".control\nmeas tran x avg v(a)\n.endc\n", "b")
+    assert rows == [] and "meas tran x avg v(a)" in text
+
+
+def test_halve_tran_step_halves_a_control_block_variable_through_a_let():
+    deck = (".control\nset tsx = \"20p\"\nset tex = \"45n\"\n"
+            "tran $tsx $tex 0 $tsx\nmeas tran f avg v(a)\n.endc\n")
+    text, [row] = check_pex_sim.halve_tran_step(deck, "pll_pex_tb.cir")
+    lines = text.splitlines()
+    i = lines.index("tran $tsx $tex 0 $&pex_half_step")
+    assert lines[i - 1] == "let pex_half_step = ($tsx)/2"
+    assert row["step_s"] is None
+
+
+@pytest.mark.parametrize("deck", [
+    ".control\ntran $ts 20n\n.endc\n",          # never set
+    ".control\nset ts = \"x\"\ntran $ts 20n\n.endc\n",   # not a number
+    ".tran {tstep} 20n\n",                      # a brace expression
+])
+def test_halve_tran_step_refuses_a_step_it_cannot_resolve(deck):
+    with pytest.raises(check_pex_sim.StepUnresolved):
+        check_pex_sim.halve_tran_step(deck, "b")
+
+
+def test_a_measure_that_moves_with_the_step_is_tran_step_unconverged(
+        unlaunchable_eda, tmp_path, monkeypatch):
+    """The planted bench: its measure is 2.0 at the bench's own step and
+    2.1 at half of it (5 %, ten times the tolerance) - what a ring
+    oscillator sampled at ~25 points a period does. The bound passes at
+    both steps, so only the step rerun catches it."""
+    import layoutlib
+    ws = unlaunchable_eda
+    _rc_extract(monkeypatch)
+    _blk(ws)
+    _tran_bench(ws, ".tran 40p 20n\n", {"f": {"min": 1, "max": 3}})
+    decks = {}
+
+    def sim(bench, cwd, timeout, failed_measures):
+        text = bench.read_text(encoding="utf-8")
+        decks[bench.name] = text
+        return "f = 2.1\n" if "__half_step" in bench.name else "f = 2.0\n"
+    monkeypatch.setattr(layoutlib, "run_ngspice", sim)
+    code, out = run_json(["--workspace", str(ws)], tmp_path)
+    assert code == 1, out
+    [v] = out["violations"]
+    assert v["kind"] == "tran_step_unconverged", v
+    assert "f" in v["refs"] and "tt" in v["refs"]
+    half = [t for n, t in decks.items() if "__half_step" in n]
+    assert half and ".tran 40p 20n 0 2e-11\n" in half[0]
+    [run] = out["step_halving"]["runs"]
+    assert run["measured"] == {"f": 2.0} and run["measured_half"] == {"f": 2.1}
+
+
+def test_a_measure_steady_under_the_half_step_passes_and_records_both_runs(
+        unlaunchable_eda, tmp_path, monkeypatch):
+    import layoutlib
+    ws = unlaunchable_eda
+    _rc_extract(monkeypatch)
+    _blk(ws)
+    _tran_bench(ws, ".tran 1p 20n\n", {"f": {"min": 1, "max": 3}})
+    # 0.1 % apart: inside the 0.5 % tolerance
+    monkeypatch.setattr(
+        layoutlib, "run_ngspice",
+        lambda bench, cwd, timeout, failed_measures:
+            "f = 2.002\n" if "__half_step" in bench.name else "f = 2.0\n")
+    code, out = run_json(["--workspace", str(ws)], tmp_path)
+    assert code == 0, out
+    sh = out["step_halving"]
+    assert sh["tolerance"] == 0.005 and sh["runs"][0]["moved"] == []
+
+
+def test_a_measure_zero_at_one_step_only_is_unconverged(
+        unlaunchable_eda, tmp_path, monkeypatch):
+    import layoutlib
+    ws = unlaunchable_eda
+    _rc_extract(monkeypatch)
+    _blk(ws)
+    _tran_bench(ws, ".tran 1p 20n\n", {"n": {"max": 5}})
+    monkeypatch.setattr(
+        layoutlib, "run_ngspice",
+        lambda bench, cwd, timeout, failed_measures:
+            "n = 1\n" if "__half_step" in bench.name else "n = 0\n")
+    code, out = run_json(["--workspace", str(ws)], tmp_path)
+    assert code == 1, out
+    assert [v["kind"] for v in out["violations"]] == ["tran_step_unconverged"]
+
+
+def test_a_tran_step_that_cannot_be_resolved_is_pex_step_unresolved(
+        unlaunchable_eda, tmp_path, monkeypatch):
+    import layoutlib
+    ws = unlaunchable_eda
+    _rc_extract(monkeypatch)
+    _blk(ws)
+    _tran_bench(ws, ".control\ntran $ts 20n\n.endc\n",
+                {"f": {"min": 1, "max": 3}})
+    monkeypatch.setattr(layoutlib, "run_ngspice",
+                        lambda *a, **k: "f = 2.0\n")
+    code, out = run_json(["--workspace", str(ws)], tmp_path)
+    assert code == 1, out
+    assert [v["kind"] for v in out["violations"]] == ["pex_step_unresolved"]
+
+
+def test_a_bench_with_no_tran_runs_once(
+        unlaunchable_eda, tmp_path, monkeypatch):
+    import layoutlib
+    ws = unlaunchable_eda
+    _rc_extract(monkeypatch)
+    _blk(ws)
+    _aware_bench(ws, {"x": {"min": 1}})
+    names = []
+
+    def sim(bench, cwd, timeout, failed_measures):
+        names.append(bench.name)
+        return "x = 2.0\n"
+    monkeypatch.setattr(layoutlib, "run_ngspice", sim)
+    code, out = run_json(["--workspace", str(ws)], tmp_path)
+    assert code == 0, out
+    assert not any("__half_step" in n for n in names)
+    assert out["step_halving"].get("skipped")
