@@ -7,8 +7,10 @@ bounded measure crossed its bound between the two runs, moved by more than
 the first run only. A move under 0.5 % of the value's distance to the
 bound's nearer side is solver noise and is not a finding unless it crosses
 the bound: a few microvolts at 5 µV against a 0.3 V limit cannot change the
-verdict, while the same share of a move toward a side the value is close
-to still counts.
+verdict. The other corners ran at the same step, so the move must also be
+small at each of them: both the move itself and the same share of that
+corner's value must stay under 0.5 % of its own distance to its bound. A
+value close to a side, at this corner or another, keeps the move a finding.
 The finding names the bench, the measure and the corner. Routes to
 `testbench` (the bench-writer): the bench's step is what is wrong, not the
 layout.

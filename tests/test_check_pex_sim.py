@@ -2249,6 +2249,56 @@ def test_step_moves_floor_never_hides_a_move_across_or_toward_the_bound():
     assert row["why"].startswith("moved")
 
 
+def test_step_moves_floor_counts_a_corner_near_its_bound():
+    """Every corner runs at the bench's step, so a move that is noise at the
+    typical corner still counts when another corner sits near its bound:
+    there the same move, or the same share of that corner's value, would
+    not be small against its distance to the bound."""
+    moves = check_pex_sim.step_moves
+    vmax = [{"measure": "v", "max": 0.3}]
+    first, half = {"v": 5.08e-6}, {"v": 2.51e-6}
+    assert moves(first, half, vmax) == []
+    # other corners far from 0.3, even at 1.6 mV (sensor_counted's fs): noise
+    assert moves(first, half, vmax,
+                 [({"v": 4.4e-4}, vmax), ({"v": 1.57e-3}, vmax)]) == []
+    # a corner at 0.29: half its value is far past 0.3 - a move
+    [row] = moves(first, half, vmax, [({"v": 0.29}, vmax)])
+    assert row["why"].startswith("moved")
+    # the move itself near another corner's side counts with no share known
+    assert moves({"v": 0.0}, {"v": 1e-6}, vmax, [({"v": 0.1}, vmax)]) == []
+    [row] = moves({"v": 0.0}, {"v": 1e-6}, vmax, [({"v": 0.2999}, vmax)])
+    assert row["why"] == "zero in one run only"
+    # that corner's own bound rules there; a run without the measure, or a
+    # bound there with no finite side, is skipped
+    assert moves(first, half, vmax,
+                 [({"v": 0.29}, [{"measure": "v", "max": 300.0}])]) == []
+    assert moves(first, half, vmax, [({}, vmax),
+                                     ({"v": 0.29}, [{"measure": "v"}]),
+                                     ({"v": float("nan")}, vmax)]) == []
+
+
+def test_a_step_move_counts_when_another_corner_is_near_the_bound(
+        unlaunchable_eda, tmp_path, monkeypatch):
+    """vstop's tt move is noise against 0.3 at tt, but fs reads 0.29 at the
+    same step: the move is a finding."""
+    import layoutlib
+    ws = unlaunchable_eda
+    _rc_extract(monkeypatch)
+    _blk(ws)
+    _tran_bench(ws, ".tran 1p 20n\n", {"vstop": {"max": 0.3}})
+    monkeypatch.setattr(
+        layoutlib, "run_ngspice",
+        lambda bench, cwd, timeout, failed_measures:
+            "vstop = 2.51e-6\n" if "__half_step" in bench.name
+            else "vstop = 0.29\n" if bench.name.endswith("__fs.cir")
+            else "vstop = 5.08e-6\n")
+    code, out = run_json(["--workspace", str(ws)], tmp_path)
+    assert code == 1, out
+    hits = [v for v in out["violations"]
+            if v["kind"] == "tran_step_unconverged"]
+    assert [set(h["refs"]) for h in hits] == [{"vstop", "tt"}], out
+
+
 def test_a_tran_step_that_cannot_be_resolved_is_pex_step_unresolved(
         unlaunchable_eda, tmp_path, monkeypatch):
     import layoutlib

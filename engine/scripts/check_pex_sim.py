@@ -1878,7 +1878,16 @@ def _run(argv, partial: dict):
                 [cname, "half_step", *tag], pad=pad,
                 rewrite=lambda t: halve_tran_step(t, bench_tpl.name)[0])
             del violations[kept:]  # its bound findings are the first run's
-            moved = step_moves(first, half, mine)
+            # the other corners ran at the same step: a move that is noise
+            # here can still carry a value near its bound there
+            elsewhere = [
+                ((next((r["measured"] for r in pad_runs
+                        if r["run"] == other["name"]), {}) if pad
+                  else by_corner[other["name"]]),
+                 [b for b in scored_at(other) if padlib.scored_in(b, cond)])
+                for other in corner_list
+                if other["name"] != cname and other["name"] in by_corner]
+            moved = step_moves(first, half, mine, elsewhere)
             for row in moved:
                 vh = row["value_half"]
                 violations.append(checklib.violation(
@@ -1927,7 +1936,8 @@ def _run(argv, partial: dict):
 # and a bounded measure that moves by more than this fraction of its value
 # between the two runs, or crosses its bound, was read at a step too coarse
 # to trust - unless the move is also under this fraction of its distance to
-# the bound's nearer side (_bound_margin), where it cannot move the verdict
+# the bound's nearer side, at this corner and the others run at that step
+# (_step_noise), where it cannot move the verdict
 STEP_MOVE_TOL = 0.005
 _TRAN_CMD_RE = re.compile(r"^(\s*)(\.?tran)(\s+)(.*)$", re.IGNORECASE)
 _SET_RE = re.compile(r"^\s*set\s+(\w+)\s*=\s*(.*?)\s*$", re.IGNORECASE)
@@ -2077,14 +2087,46 @@ def halve_tran_step(text: str, what: str) -> tuple[str, list[dict]]:
     return "\n".join(out), found
 
 
-def _bound_margin(a: float, b: float, bound: dict) -> float:
-    """How far the two runs' values sit from `bound`: the least distance
-    from either value to a finite side, 0 with no finite side. A move far
-    below it cannot carry the value to the bound; a move near a side,
-    however small that side is, is never under it."""
-    sides = [v for v in (bound.get("min"), bound.get("max"))
-             if v is not None and math.isfinite(v)]
-    return min((abs(x - s) for x in (a, b) for s in sides), default=0.0)
+def _sides(bound: dict) -> list[float]:
+    return [v for v in (bound.get("min"), bound.get("max"))
+            if v is not None and math.isfinite(v)]
+
+
+def _bound_margin(values, bound: dict) -> float:
+    """How far `values` sit from `bound`: the least distance from any of
+    them to a finite side, 0 with no finite side. A move far below it cannot
+    carry a value to the bound; a move near a side, however small that side
+    is, is never under it."""
+    return min((abs(x - s) for x in values for s in _sides(bound)),
+               default=0.0)
+
+
+def _step_noise(a: float, b: float, bound: dict, name: str,
+                elsewhere=()) -> bool:
+    """Whether the move a -> b of measure `name` is solver noise: under
+    STEP_MOVE_TOL of the two values' distance to the bound's nearer side,
+    and the same at every other run at the bench's step (`elsewhere`: pairs
+    of that run's values and its scored bounds). There the step error is
+    taken as the larger of the move itself and the same share of that run's
+    value (an error can scale with the value), against that run's own
+    distance to its bound; a run without the measure, or a bound with no
+    finite side, is skipped. With a == 0 the share is not known and only
+    the move itself is used."""
+    move = abs(b - a)
+    if move > STEP_MOVE_TOL * _bound_margin((a, b), bound):
+        return False
+    share = move / abs(a) if a != 0 else 0.0
+    for values, bounds in elsewhere:
+        v = values.get(name)
+        if v is None or not math.isfinite(v):
+            continue    # already a finding at that run
+        for other in bounds:
+            if other["measure"] != name or not _sides(other):
+                continue
+            if max(move, share * abs(v)) > (
+                    STEP_MOVE_TOL * _bound_margin((v,), other)):
+                return False
+    return True
 
 
 def _inside(value: float, bound: dict) -> bool:
@@ -2093,16 +2135,19 @@ def _inside(value: float, bound: dict) -> bool:
             and (hi is None or value <= hi))
 
 
-def step_moves(first: dict, half: dict, scored: list[dict]) -> list[dict]:
+def step_moves(first: dict, half: dict, scored: list[dict],
+               elsewhere=()) -> list[dict]:
     """The bounded measures of `scored` that moved between the run at the
     bench's own step (`first`) and the run at half of it (`half`): finite in
     one and not the other, printed in only the first, inside the bound in
     one run and outside it in the other, or by more than STEP_MOVE_TOL of
     the first value, zero in one run only counting as such a move. A move
-    under STEP_MOVE_TOL of the values' distance to the bound's nearer side
-    (_bound_margin) is solver noise: it keeps 5e-6 moving to 2.5e-6 under a
-    max of 0.3 from reading as a coarse step, while a move toward a side it
-    is close to, or one that changes the verdict, still counts."""
+    under STEP_MOVE_TOL of the values' distance to the bound's nearer side,
+    here and at the other corners run at the same step (`elsewhere`, see
+    _step_noise), is solver noise: it keeps 5e-6 moving to 2.5e-6 under a
+    max of 0.3 from reading as a coarse step, while a move toward a side
+    the value is close to, at this corner or another, or one that changes
+    the verdict, still counts."""
     moved = []
     for bound in scored:
         name = bound["measure"]
@@ -2122,8 +2167,8 @@ def step_moves(first: dict, half: dict, scored: list[dict]) -> list[dict]:
             moved.append({"measure": name, "value": a, "value_half": b,
                           "why": "inside the bound in one run only"})
             continue
-        if abs(b - a) <= STEP_MOVE_TOL * _bound_margin(a, b, bound):
-            continue    # too small to carry the value to the bound
+        if _step_noise(a, b, bound, name, elsewhere):
+            continue    # too small to carry a value to its bound
         if (a == 0) != (b == 0):
             moved.append({"measure": name, "value": a, "value_half": b,
                           "why": "zero in one run only"})
