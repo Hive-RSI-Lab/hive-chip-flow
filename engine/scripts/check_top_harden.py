@@ -105,10 +105,10 @@ analog pad, only LibreLane's default input drive and output load for every
 port, which no analog tile meets at ss.
 
 The tile's power feed to each macro is judged too (#700). Before the
-harden, the analog side's recorded em_ir result gives the current each
-supply pin draws at its worst corner (check_analog_em_ir's supply currents);
-a record that is missing, failing or stale, or a bench that drives no
-current into the macro's vdd pin, is a refusal. After it, that current is
+harden, the analog side's fresh em_ir record (a pass, or a fail on its own
+limits) gives the current each supply pin draws at its worst corner; with
+none, its bench runs here, and a bench that does not run or drives no
+current into the macro's vdd pin is a refusal. After it, that current is
 loaded on the macro's pin shapes in the final ODB's VPWR and VGND grids and
 solved as resistors from the full-height Metal4 ports (feedlib, OpenROAD's
 PSM netlist). A wire or via over its em_limits.yaml limit, or the drop at
@@ -1606,15 +1606,15 @@ FEED_NETS = (("VPWR", "vdd"), ("VGND", "vss"))
 
 def em_ir_record(analog: Path) -> dict:
     """The analog side's recorded em_ir result (reports/recorded/
-    gate-em_ir.json), refused unless state.json holds it as a finished run
-    (a pass, or a fail on its own limits, whose bench still ran and drew
-    the block's current) that is fresh against the analog workspace as it is
-    now and carries the supply currents. top_harden reads the record rather
-    than running the bench again (a block's transient em_ir bench takes
-    minutes per corner); a
-    record that no longer matches its inputs is stale by the same hashes
-    every other gate is judged by, and em_ir_supply runs the bench instead
-    (#700)."""
+    gate-em_ir.json), when state.json holds it as a finished run (a pass,
+    or a fail on its own limits, whose bench still ran and drew the
+    block's current) that is fresh against the analog workspace as it is
+    now and carries the supply currents; otherwise a CheckError, on which
+    em_ir_supply runs the bench instead. top_harden reads the record
+    rather than running the bench again (a block's transient em_ir bench
+    takes minutes per corner); a record that no longer matches its inputs
+    is stale by the same hashes every other gate is judged by, and is
+    never loaded (#700)."""
     rerun = (f"run the analog side's em_ir gate (chip-flow gate --gate em_ir "
              f"--skill ade --workspace {analog.name}) and harden again")
     state = analog / "state.json"

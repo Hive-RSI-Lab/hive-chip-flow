@@ -433,7 +433,7 @@ gate_inputs:
     macro_lib: [interface, analog_netlist, analog_sizing, analog_spec,
                 pdk_version, pdk_models, pdk_liberty]
     # #700: it also reads the analog side's em_ir record for the current
-    # each macro draws (refused unless fresh there) and solves that through
+    # each macro draws (else its bench runs here) and solves that through
     # the final layout's power grid; that record (analog_em_ir) and the
     # bench it was run from (analog_tb or analog_layout_ref) are listed so a
     # new bench or a re-run em_ir stales the feed's verdict.
