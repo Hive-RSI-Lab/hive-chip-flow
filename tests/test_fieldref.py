@@ -53,10 +53,11 @@ def _recorded(monkeypatch, tmp_path, text=SOLVED, side=32.0):
     monkeypatch.setattr(fieldref, "export_input",
                         lambda *a, **k: _input(tmp_path, side))
 
-    def solve(lst, log, timeout=None):
+    def solve(lst, log, timeout=None, args=None):
+        got = text(args) if callable(text) else text
         log.parent.mkdir(parents=True, exist_ok=True)
-        log.write_text(text, encoding="utf-8")
-        return text
+        log.write_text(got, encoding="utf-8")
+        return got
     monkeypatch.setattr(fieldref, "solve", solve)
 
 
@@ -260,16 +261,137 @@ def test_a_matrix_no_layout_could_have_is_unrun(tmp_path, monkeypatch, text,
 
 def test_a_layout_past_the_checked_mesh_is_unrun_and_not_solved(
         tmp_path, monkeypatch):
-    _recorded(monkeypatch, tmp_path, side=60.0)
+    _recorded(monkeypatch, tmp_path, side=70.0)
     monkeypatch.setattr(fieldref, "solve", lambda *a, **k: pytest.fail(
         "solved a layout its mesh was not checked for"))
-    _unrun(tmp_path, "the layout is 44.0 um long")
+    _unrun(tmp_path, "the layout is 54.0 um long")
 
 
-def test_the_mesh_is_the_one_the_size_limit_was_checked_at():
-    # -m0.0001 against finer meshes on a 37 um layout: change neither alone
+def test_the_meshes_are_the_ones_the_size_limit_was_checked_at():
+    # -m0.0001 and -m0.00005 against 3e-5 on a 45.6 um layout (docs/pex.md):
+    # change none of them alone
     assert "-m0.0001" in fieldref.SOLVE_ARGS
-    assert fieldref.MAX_LAYOUT_UM == 37.0
+    assert "-m0.00005" in fieldref.FINE_ARGS
+    assert fieldref.MAX_LAYOUT_UM == 46.0
+
+
+# ---- a pair the solve does not know well enough ------------------------------
+# three nets over the substrate: a over b as in SOLVED, and a small net c
+# beside both, its two entries with b 40 % apart. fF, row by row.
+_THREE = [[10.0, -6.5, -2.2, -1.0],
+          [-6.5, 15.5, -7.8, -1.0],
+          [-2.2, -7.8, 10.7, -0.5],
+          [-1.0, -1.0, -0.3, 2.6]]
+_NAMES3 = ["g1_VSUBS", "g2_a", "g3_b", "g4_c"]
+MAGIC3 = MAGIC.replace(".ends\n", "C3 c a 1.0f\nC4 c b 0.4f\n"
+                       "C5 c w_0_0# 1.0f\nCnode2 c w_0_0 1.0f\n.ends\n"
+                       ).replace("blk a b", "blk a b c")
+REF3 = ".subckt blk a b c\nr1 a b 1k\nr2 b c 1k\n.ends\n"
+
+
+def _solved(m, names=_NAMES3):
+    rows = "".join(f"{n}  " + " ".join(f"{x * 1e-9:.6e}" for x in row)
+                   + " \n" for n, row in zip(names, m))
+    return (f"Capacitance matrix is:\nDimension {len(m)} x {len(m)}\n"
+            f"{rows}\n")
+
+
+def _with(m, i, j, x):
+    m = [row[:] for row in m]
+    m[i][j] = x
+    return m
+
+
+def test_a_pair_whose_entries_are_apart_is_listed_and_the_rest_compared(
+        tmp_path, monkeypatch):
+    _recorded(monkeypatch, tmp_path, _solved(_THREE))
+    found, report = _compare(tmp_path, MAGIC3, ref=REF3)
+    assert found == [], report
+    rows = {tuple(r["nets"]): r["reason"] for r in report["not_compared"]}
+    assert list(rows) == [("b", "c")], report
+    assert "40% apart" in rows["b", "c"] and "well enough" in rows["b", "c"]
+    # a wrong figure on that pair is not judged, on a kept pair it is
+    found, _ = _compare(tmp_path, MAGIC3.replace("C4 c b 0.4f", "C4 c b 4f"),
+                        ref=REF3)
+    assert found == []
+    found, _ = _compare(tmp_path, MAGIC3.replace(CROSSING, WRONG), ref=REF3)
+    assert [v["refs"] for v in found] == [["a", "b"]]
+
+
+def test_a_pair_that_moves_between_the_meshes_is_listed_with_both_figures(
+        tmp_path, monkeypatch):
+    steady = _with(_THREE, 3, 2, -0.5)
+    coarse = _with(_with(steady, 3, 1, -1.3), 1, 3, -1.3)
+    _recorded(monkeypatch, tmp_path, lambda args: _solved(
+        coarse if args == fieldref.SOLVE_ARGS else steady))
+    _, report = _compare(tmp_path, MAGIC3, ref=REF3)
+    rows = {tuple(r["nets"]): r["reason"] for r in report["not_compared"]}
+    assert "moves 23% between the solve's two meshes (1.3 fF, 1 fF)" in rows[
+        "a", "c"], report
+    # the compared figure is the fine mesh's
+    terms = {tuple(r["nets"]): r for r in report["terms"]}
+    assert ("a", "c") not in terms
+    assert terms["a", "b"]["field_ff"] == pytest.approx(7.8)
+
+
+def test_the_substrates_entries_may_differ_but_not_its_figure():
+    names = ["vsubs", "a", "b", "c"]
+    steady = _with(_THREE, 3, 2, -0.5)
+    apart = _with(steady, 0, 1, -5.0)          # 23 % apart, steady
+    assert fieldref.unsteady(names, apart, apart) == ({}, [])
+    moved = _with(_with(steady, 0, 3, -1.5), 3, 0, -1.5)
+    aside, why = fieldref.unsteady(names, moved, steady)
+    assert list(aside) == [(3, 0)] and why == []
+    assert "moves 33%" in aside[3, 0]
+
+
+def test_pairs_under_the_floor_are_not_judged():
+    names = ["vsubs", "a", "b", "c"]
+    tiny = [[x * 0.005 if i != j else x for j, x in enumerate(row)]
+            for i, row in enumerate(_THREE)]
+    assert fieldref.unsteady(names, tiny, _with(tiny, 3, 2, -0.001)) == (
+        {}, [])
+
+
+def test_a_matrix_with_over_a_third_of_its_pairs_set_aside_is_refused(
+        tmp_path, monkeypatch):
+    # b-c alone is one of three; a-c as well is two of three
+    fine = _with(_THREE, 1, 3, -1.6)
+    _recorded(monkeypatch, tmp_path, _solved(fine))
+    found, report = _compare(tmp_path, MAGIC3.replace(CROSSING, WRONG),
+                             ref=REF3)
+    assert found == []
+    assert report["status"] == "unrun", report
+    assert "2 of its 3 pairs over the floor are set aside, the first c-a" in (
+        report["reason"])
+
+
+@pytest.mark.parametrize("bad,reason", [
+    (_with(_THREE, 3, 3, -1.0), "self C at or below zero on c"),
+    (_with(_THREE, 1, 2, 0.5), "positive off-diagonal"),
+    (_with(_THREE, 3, 3, 1.5), "more than its self C"),
+    (_with(_THREE, 2, 2, float("nan")), "not a number"),
+], ids=["negative self C", "positive coupling", "row excess", "nan"])
+@pytest.mark.parametrize("mesh", ["0.0001", "0.00005"])
+def test_a_bad_matrix_at_either_mesh_is_still_refused(
+        tmp_path, monkeypatch, bad, reason, mesh):
+    _recorded(monkeypatch, tmp_path, lambda args: _solved(
+        bad if f"-m{mesh}" in args else _THREE))
+    found, report = _compare(tmp_path, MAGIC3.replace(CROSSING, WRONG),
+                             ref=REF3)
+    assert found == []
+    assert report["status"] == "unrun", report
+    assert reason in report["reason"]
+    if "number" not in reason:
+        assert f"at {mesh} is not one" in report["reason"]
+
+
+def test_meshes_that_name_the_nets_differently_are_unrun(
+        tmp_path, monkeypatch):
+    _recorded(monkeypatch, tmp_path, lambda args: _solved(
+        _THREE, _NAMES3 if args == fieldref.SOLVE_ARGS
+        else [*_NAMES3[:3], "g4_d"]))
+    _unrun(tmp_path, "named the nets differently at the two meshes")
 
 
 def _launcher(tmp_path, monkeypatch, body):
@@ -285,8 +407,8 @@ def _launcher(tmp_path, monkeypatch, body):
 def test_a_solve_that_does_not_finish_is_unrun(tmp_path, monkeypatch):
     real = fieldref.solve
     _launcher(tmp_path, monkeypatch, "sleep 60\n")
-    monkeypatch.setattr(fieldref, "solve",
-                        lambda lst, log: real(lst, log, timeout=1))
+    monkeypatch.setattr(fieldref, "solve", lambda lst, log, args=None: real(
+        lst, log, timeout=1, args=args))
     _unrun(tmp_path, "FasterCap did not finish")
 
 
@@ -299,7 +421,7 @@ def test_the_solvers_swap_files_do_not_outlive_it(tmp_path, monkeypatch):
     _launcher(tmp_path, monkeypatch,
               'touch "$TMPDIR/frc1.tmp"\necho "swap $TMPDIR"\n')
     _unrun(tmp_path, "0 capacitance matrices")
-    log = tmp_path / "log" / "pex_sim" / "field" / "fastercap.log"
+    log = tmp_path / "log" / "pex_sim" / "field" / "fastercap.coarse.log"
     swap = Path(log.read_text(encoding="utf-8").split()[1])
     assert swap.parent == log.parent and not swap.exists()
 
@@ -336,7 +458,7 @@ def test_an_input_kpex_did_not_finish_now_is_not_solved(
 
 
 @pytest.mark.parametrize("wide,size", [
-    (40, "40.0"), (37.04, "37.1"), (37, None)])
+    (50, "50.0"), (46.04, "46.1"), (46, None)])
 def test_a_layout_too_large_to_solve_does_not_reach_kpex(
         tmp_path, monkeypatch, wide, size):
     cross_gds(tmp_path / "blk.gds", wide)

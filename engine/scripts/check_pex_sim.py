@@ -46,9 +46,11 @@ than kpexlib.TOLERANCE apart, or that one of the two leaves out, is a
 `pex_field_reference_disagree` warning with both figures. The pairs the solve
 cannot judge are listed with the reason in `field_reference.not_compared`:
 nets over an N-well and the substrate of a block with one, a pair a capacitor
-or resistor joins, and a gate's C to the substrate. A solve that did not
-finish, or whose matrix no layout could have, or of a layout too large for
-the checked mesh (over 37 um), is `field_reference.status` "unrun" with its reason: it is
+or resistor joins, a gate's C to the substrate, and a pair the solve does not
+know well enough (its two entries apart, or its figure moving between the
+solve's two meshes; fieldref.unsteady). A solve that did not finish, or whose
+matrix no layout could have, or of a layout too large for the checked mesh
+(over 46 um), is `field_reference.status` "unrun" with its reason: it is
 no finding, and it is not a pass of this comparison.
 
 Then it runs the block's post-layout bench, `tb/<block>_pex_tb.cir` or
@@ -714,7 +716,7 @@ def field_reference(ws: Path, gds_path: Path, topcell: str, rel_gds: str,
     ext_text = Path(ext_path).read_text(encoding="utf-8", errors="replace")
     substrate = kpexlib.substrate_net(ext_text) or fieldref.SUBSTRATE
     try:
-        names, m, log = fieldref.solve_layout(wdir, gds_path, topcell)
+        names, m, log, aside = fieldref.solve_layout(wdir, gds_path, topcell)
     except fieldref.Unrun as exc:
         return [], {"status": "unrun", "reason": str(exc)}
     drawn = element_nodes(ref_text) - {topcell.lower()}
@@ -731,10 +733,15 @@ def field_reference(ws: Path, gds_path: Path, topcell: str, rel_gds: str,
     pm = {n: row for n, row in pm.items() if row["c_to"] or row["terminals"]}
     # kpex joins a net's labels into one name, magic takes one of them
     solved = fieldref.match_names(names, pm, labelled)
+    skip_pairs = {pair: f"a {model} joins them, and its model has the C "
+                  "between its ends" for pair, model in joined.items()}
+    # the pairs the solve does not know well enough, under magic's names
+    named = [substrate if x == fieldref.SUBSTRATE else x for x in solved]
+    for (i, j), why in aside.items():
+        skip_pairs.setdefault(frozenset((named[i], named[j])), why)
     result = fieldref.compare(
         pm, fieldref.pair_caps(solved, m, substrate), labelled, substrate,
-        gated, skip, {pair: f"a {model} joins them, and its model has the C "
-                      "between its ends" for pair, model in joined.items()})
+        gated, skip, skip_pairs)
     tol = result["tolerance"]
     findings = []
     for row in result.pop("disagree"):
