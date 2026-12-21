@@ -21,7 +21,7 @@
  "violations": [],
  "facts": {
   "attestation": "reports/checks.json",
-  "attestation_sha256": "b8077822d862a09afd23e238b779f099495d8a26ebef2861f390d937afbafa60",
+  "attestation_sha256": "4bcbe97379eecb631d4fcddd85be3debc4b38e9ed8065c2fc52026f024ff5122",
   "disposition": "gates-green",
   "waived": [],
   "tt_submission": {
@@ -53,9 +53,9 @@
     "pdk": "gf180mcuD",
     "open_pdks": "1689ac3f2dc763876eaf967227c7dfe831b031ae",
     "librelane_pdk": "f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7",
-    "tt_support_tools": "53ac72e47ea11d042505263ca35e0a7683d12a86",
+    "tt_support_tools": "a329b99ef7e38e8c7953c06e2a02fb94bf67dbdd",
     "gds": "harden/runs/run/final/gds/tt_um_ece298a_counter.gds",
-    "gds_sha256": "4a6b695ed4ad2ba77d5200298cac9181d67f2cefd6286fe8fdc14cf8f4f8fc79",
+    "gds_sha256": "0c8615e60ee281daf80df0724a75c522b6a7f291facb7556b21371eb0a7936a7",
     "lef": "harden/runs/run/final/lef/tt_um_ece298a_counter.lef",
     "lef_sha256": "0e02af726f19109d54f7e795d768f49e5e6ce57382d05816cc08dd3bc70f3855",
     "gl": "harden/runs/run/final/pnl/tt_um_ece298a_counter.pnl.v",
@@ -71,7 +71,7 @@
      "top_module": "tt_um_ece298a_counter",
      "pdk": "gf180mcuD",
      "gds_path": "gds/tt_um_ece298a_counter.gds",
-     "gds_sha256": "4a6b695ed4ad2ba77d5200298cac9181d67f2cefd6286fe8fdc14cf8f4f8fc79",
+     "gds_sha256": "0c8615e60ee281daf80df0724a75c522b6a7f291facb7556b21371eb0a7936a7",
      "lef_path": "lef/tt_um_ece298a_counter.lef",
      "lef_sha256": "0e02af726f19109d54f7e795d768f49e5e6ce57382d05816cc08dd3bc70f3855",
      "verilog_path": "gl/tt_um_ece298a_counter.v",
@@ -81,10 +81,10 @@
    ],
    "precheck_drift": {
     "status": "pass",
-    "pin": "53ac72e47ea11d042505263ca35e0a7683d12a86",
+    "pin": "a329b99ef7e38e8c7953c06e2a02fb94bf67dbdd",
     "upstream_ref": "main",
-    "head": "53ac72e47ea11d042505263ca35e0a7683d12a86",
-    "generated_at": "2026-12-03T22:05:55+00:00",
+    "head": "a329b99ef7e38e8c7953c06e2a02fb94bf67dbdd",
+    "generated_at": "2026-12-21T15:29:45+00:00",
     "report": "reports/precheck_drift.json"
    },
    "signoff_tools": {
@@ -116,6 +116,6 @@
   "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2"
  },
  "strength_at_start": 0,
- "recorded_ts": "2026-12-03T18:15:11",
- "attempts": 30
+ "recorded_ts": "2026-12-21T10:36:40",
+ "attempts": 32
 }
