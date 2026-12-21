@@ -1,0 +1,361 @@
+"""engine/lib/fieldref.py and pex_sim's pex_field_reference_disagree (#702):
+magic's couplings against a FasterCap solve of the same layout. The fast
+tests use the solve recorded from cross_gds' layout, so the slow test at the
+end is the one that shows the recording is what the tools really give."""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[1]
+ENGINE = REPO / "engine"
+sys.path.insert(0, str(ENGINE / "scripts"))
+sys.path.insert(0, str(ENGINE / "lib"))
+
+import check_pex_sim  # noqa: E402
+import fieldref  # noqa: E402
+import gate  # noqa: E402
+import layoutlib  # noqa: E402
+import yaml  # noqa: E402
+
+KIND = "pex_field_reference_disagree"
+
+# a 10 um metal1 wire under a 10 um metal2 wire (cross_gds): magic's netlist
+# and the solve's matrix of it, as the tools wrote them
+MAGIC = (".subckt blk a b\nC0 b a 7.21598f\nC1 b w_0_0# 2.32155f\n"
+         "C2 a w_0_0# 6.73905f\nCnode0 a w_0_0 6.73905f\n"
+         "Cnode1 b w_0_0 2.32155f\n.ends\n")
+EXT = 'substrate "w_0_0#" 3250 0 0 0 pw 0 0 10240000 12800\n'
+REF = ".subckt blk a b\nr1 a b 1k\n.ends\n"
+SOLVED = ("Capacitance matrix is:\nDimension 3 x 3\n"
+          "g1_VSUBS  1.34394e-08 -6.45705e-09 -2.24801e-09 \n"
+          "g2_a  -6.42694e-09 1.43828e-08 -7.83102e-09 \n"
+          "g3_b  -2.19992e-09 -7.8042e-09 1.04416e-08 \n\n")
+CROSSING = "C0 b a 7.21598f"
+WRONG = f"C0 b a {7.21598 * 0.4:.5f}f"
+
+
+def _input(tmp_path, side=32.0):
+    """A stand-in for kpex's FasterCap input: one panel `side` um long."""
+    lst = tmp_path / "in" / "FasterCap_Input_.lst"
+    lst.parent.mkdir(parents=True, exist_ok=True)
+    lst.write_text("C p.geo 1 0 0 0\n", encoding="utf-8")
+    (lst.parent / "p.geo").write_text(
+        f"0 a panel\nT g1 0 0 0 {side} 0 0 0 5 1\n", encoding="utf-8")
+    return lst
+
+
+def _recorded(monkeypatch, tmp_path, text=SOLVED, side=32.0):
+    monkeypatch.setattr(fieldref, "export_input",
+                        lambda *a, **k: _input(tmp_path, side))
+
+    def solve(lst, log, timeout=None):
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text(text, encoding="utf-8")
+        return text
+    monkeypatch.setattr(fieldref, "solve", solve)
+
+
+def _compare(tmp_path, magic=MAGIC, ref=REF, ext=EXT):
+    ext_path = tmp_path / "blk.ext"
+    ext_path.write_text(ext, encoding="utf-8")
+    return check_pex_sim.field_reference(
+        tmp_path, tmp_path / "blk.gds", "blk", "layout/blk.gds", ref, magic,
+        ext_path)
+
+
+def _gate_row():
+    rows = yaml.safe_load((ENGINE / "reference" / "gates.yaml").read_text(
+        encoding="utf-8"))
+    return rows["gates"]["ade"]["pex_sim"]
+
+
+# ---- the finding -------------------------------------------------------------
+def test_a_crossing_magic_reads_right_is_no_finding(tmp_path, monkeypatch):
+    _recorded(monkeypatch, tmp_path)
+    found, report = _compare(tmp_path)
+    assert found == []
+    assert report["status"] == "run" and report["substrate"] == "w_0_0"
+    assert [r["nets"] for r in report["terms"]] == [
+        ["a", "b"], ["a", "w_0_0"], ["b", "w_0_0"]]
+    assert report["not_compared"] == []
+
+
+def test_a_crossing_at_0_4_of_its_c_is_a_finding_on_that_term(
+        tmp_path, monkeypatch):
+    _recorded(monkeypatch, tmp_path)
+    found, _ = _compare(tmp_path, MAGIC.replace(CROSSING, WRONG))
+    assert [(v["kind"], v["refs"], v["severity"]) for v in found] == [
+        (KIND, ["a", "b"], "warning")]
+    assert found[0]["magic_ff"] == pytest.approx(2.88639)
+    assert found[0]["field_ff"] == pytest.approx(7.81761)
+    assert "171% apart" in found[0]["msg"]
+
+
+@pytest.mark.parametrize("share,refs", [(0.75, [["a", "b"]]), (0.95, [])],
+                         ids=["44% off", "14% off"])
+def test_the_tolerance_is_20_percent_of_the_smaller(
+        tmp_path, monkeypatch, share, refs):
+    _recorded(monkeypatch, tmp_path)
+    found, _ = _compare(tmp_path, MAGIC.replace(
+        CROSSING, f"C0 b a {7.21598 * share:.5f}f"))
+    assert [v["refs"] for v in found] == refs
+
+
+@pytest.mark.parametrize("name", ["g2_A,A_IN", "g2_a_in,a"])
+def test_a_net_with_two_labels_is_compared_under_magics_name(
+        tmp_path, monkeypatch, name):
+    # kpex joins the labels of a net into one name
+    _recorded(monkeypatch, tmp_path, SOLVED.replace("g2_a", name))
+    found, report = _compare(tmp_path, MAGIC.replace(CROSSING, WRONG))
+    assert [v["refs"] for v in found] == [["a", "b"]]
+    assert report["not_compared"] == []
+
+
+def test_a_crossing_magic_leaves_out_is_a_finding(tmp_path, monkeypatch):
+    _recorded(monkeypatch, tmp_path)
+    found, _ = _compare(tmp_path, MAGIC.replace(CROSSING + "\n", ""))
+    assert [(v["kind"], v["refs"]) for v in found] == [(KIND, ["a", "b"])]
+    assert found[0]["magic_ff"] == 0 and "one of them is zero" in found[0]["msg"]
+
+
+def test_the_whole_gate_reports_the_wrong_crossing_and_still_passes(
+        unlaunchable_eda, tmp_path, monkeypatch):
+    """Through check_pex_sim itself: magic's netlist has the crossing at 0.4
+    of its C, kpex 2.5D says nothing, the bench is met. The finding is in the
+    report, and a warning does not fail the gate's row."""
+    ws = unlaunchable_eda
+
+    def extracted(work_dir, gds, cell, parasitics):
+        p = work_dir / f"{cell}.pex.spice"
+        p.write_text(MAGIC.replace(CROSSING, WRONG), encoding="utf-8")
+        (work_dir / f"{cell}.ext").write_text(EXT, encoding="utf-8")
+        return p, ""
+
+    monkeypatch.setattr(layoutlib, "run_magic_extract", extracted)
+    monkeypatch.setattr(check_pex_sim, "extractor_crosscheck",
+                        lambda *a, **k: ([], {"stubbed": True}))
+    monkeypatch.setattr(
+        layoutlib, "run_eda",
+        lambda *a, **k: subprocess.CompletedProcess(a, 0, "x = 5.0e-01\n", ""))
+    _recorded(monkeypatch, tmp_path)
+    out_path = tmp_path / "result.json"
+    code = check_pex_sim.main(["--workspace", str(ws), "--out", str(out_path)])
+    out = json.loads(out_path.read_text(encoding="utf-8"))
+    assert [(v["kind"], v["refs"]) for v in out["violations"]] == [
+        (KIND, ["a", "b"])], out
+    assert code == 1
+    assert out["field_reference"]["status"] == "run"
+    assert gate.evaluate("pex_sim", _gate_row(), out)["status"] == "pass"
+
+
+# ---- what is not compared ----------------------------------------------------
+def test_a_gates_c_to_the_substrate_is_listed_not_compared(
+        tmp_path, monkeypatch):
+    # the solve counts the C from the gate to its channel, which is in the
+    # device model
+    _recorded(monkeypatch, tmp_path)
+    magic = MAGIC.replace("C2 a w_0_0# 6.73905f\nCnode0 a w_0_0 6.73905f\n",
+                          "X0 b a w_0_0 w_0_0 nfet_03v3 w=1u l=1u\n"
+                          "Cnode0 a w_0_0 1f\n")
+    found, report = _compare(tmp_path, magic)
+    assert found == []
+    (row,) = report["not_compared"]
+    assert row["nets"] == ["a", "w_0_0"] and "device model" in row["reason"]
+    # its C to the net on its own drain is compared, and the message says
+    # what the model may already hold of it
+    found, _ = _compare(tmp_path, magic.replace(CROSSING, WRONG))
+    assert [v["refs"] for v in found] == [["a", "b"]]
+    assert "overlap C" in found[0]["msg"]
+
+
+def test_a_pair_a_capacitor_joins_is_listed_not_compared(
+        tmp_path, monkeypatch):
+    _recorded(monkeypatch, tmp_path)
+    found, report = _compare(tmp_path, MAGIC.replace(
+        CROSSING, WRONG + "\nX0 a b cap_mim_2f0_m2m3_noshield c_width=5u "
+        "c_length=5u"))
+    assert found == []
+    rows = {tuple(r["nets"]): r["reason"] for r in report["not_compared"]}
+    assert "cap_mim_2f0_m2m3_noshield" in rows["a", "b"]
+
+
+def test_a_well_net_and_then_the_substrate_are_listed_not_compared(
+        tmp_path, monkeypatch):
+    # kpex's input has no N-well, so neither the well's net nor, with a well
+    # in the block, the substrate has its real C there
+    _recorded(monkeypatch, tmp_path)
+    found, report = _compare(
+        tmp_path, MAGIC.replace(CROSSING, WRONG),
+        ext=EXT + 'node "b" 1 10 0 0 nw 5000 300 0 0\n')
+    assert found == []
+    assert {r["net"] for r in report["not_compared"]} == {"b", "w_0_0"}
+
+
+def test_a_drawn_net_the_solve_has_no_name_for_is_listed(
+        tmp_path, monkeypatch):
+    _recorded(monkeypatch, tmp_path)
+    _, report = _compare(tmp_path, ref=REF.replace(
+        "r1 a b 1k", "r1 a c 1k\nr2 c b 1k"))
+    (row,) = report["not_compared"]
+    assert row["net"] == "c" and "no net of this name" in row["reason"]
+
+
+# ---- a solve that gives nothing to compare with ------------------------------
+def _unrun(tmp_path, reason):
+    """The 0.4 crossing is there to be found, and the report says the
+    comparison did not run."""
+    found, report = _compare(tmp_path, MAGIC.replace(CROSSING, WRONG))
+    assert found == []
+    assert report["status"] == "unrun" and reason in report["reason"], report
+    assert "terms" not in report
+
+
+@pytest.mark.parametrize("text,reason", [
+    ("Iteration number #0\n", "0 capacitance matrices"),
+    (SOLVED + SOLVED, "2 capacitance matrices"),
+    (SOLVED.rsplit("g3_b", 1)[0], "cut short"),
+    (SOLVED.replace("1.04416e-08", "-1.0e-09"), "self C at or below zero on b"),
+    (SOLVED.replace("-2.24801e-09", "2.24801e-09"), "positive off-diagonal"),
+    (SOLVED.replace("-7.8042e-09", "-5.0e-09"), "36% apart"),
+    (SOLVED.replace("1.04416e-08", "8.0e-09"), "more than its self C"),
+    (SOLVED.replace("1.04416e-08", "nan"), "not a number"),
+], ids=["no matrix", "two matrices", "cut short", "negative self C",
+        "positive coupling", "entries apart", "row excess", "nan"])
+def test_a_matrix_no_layout_could_have_is_unrun(tmp_path, monkeypatch, text,
+                                                reason):
+    _recorded(monkeypatch, tmp_path, text)
+    _unrun(tmp_path, reason)
+
+
+def test_a_layout_past_the_checked_mesh_is_unrun_and_not_solved(
+        tmp_path, monkeypatch):
+    _recorded(monkeypatch, tmp_path, side=60.0)
+    monkeypatch.setattr(fieldref, "solve", lambda *a, **k: pytest.fail(
+        "solved a layout its mesh was not checked for"))
+    _unrun(tmp_path, "the layout is 44 um long")
+
+
+def _launcher(tmp_path, monkeypatch, body):
+    eda = tmp_path / "eda"
+    eda.write_text("#!/bin/sh\n" + body, encoding="utf-8")
+    eda.chmod(0o755)
+    monkeypatch.setattr(layoutlib, "EDA_BIN", eda)
+    monkeypatch.setattr(fieldref, "export_input",
+                        lambda *a, **k: _input(tmp_path))
+    (tmp_path / "log" / "pex_sim" / "field").mkdir(parents=True)
+
+
+def test_a_solve_that_does_not_finish_is_unrun(tmp_path, monkeypatch):
+    real = fieldref.solve
+    _launcher(tmp_path, monkeypatch, "sleep 60\n")
+    monkeypatch.setattr(fieldref, "solve",
+                        lambda lst, log: real(lst, log, timeout=1))
+    _unrun(tmp_path, "FasterCap did not finish")
+
+
+def test_a_solver_that_fails_is_unrun_with_its_message(tmp_path, monkeypatch):
+    _launcher(tmp_path, monkeypatch, "echo out of memory >&2\nexit 7\n")
+    _unrun(tmp_path, "FasterCap exited 7: out of memory")
+
+
+def test_the_solvers_swap_files_do_not_outlive_it(tmp_path, monkeypatch):
+    _launcher(tmp_path, monkeypatch,
+              'touch "$TMPDIR/frc1.tmp"\necho "swap $TMPDIR"\n')
+    _unrun(tmp_path, "0 capacitance matrices")
+    log = tmp_path / "log" / "pex_sim" / "field" / "fastercap.log"
+    swap = Path(log.read_text(encoding="utf-8").split()[1])
+    assert swap.parent == log.parent and not swap.exists()
+
+
+def test_kpex_writing_no_input_is_unrun(tmp_path, monkeypatch):
+    cross_gds(tmp_path / "blk.gds")
+    monkeypatch.setattr(
+        layoutlib, "run_eda",
+        lambda *a, **k: subprocess.CompletedProcess(a, 3, "", "no such step"))
+    _unrun(tmp_path, "kpex exited 3 with 0 FasterCap input files: no such step")
+
+
+@pytest.mark.parametrize("code,writes,reason", [
+    (3, True, "kpex exited 3 with 1 FasterCap input files"),
+    (0, False, "kpex exited 0 with 0 FasterCap input files"),
+], ids=["failed after writing", "wrote nothing over an old run"])
+def test_an_input_kpex_did_not_finish_now_is_not_solved(
+        tmp_path, monkeypatch, code, writes, reason):
+    cross_gds(tmp_path / "blk.gds")
+    lst = (tmp_path / "log" / "pex_sim" / "field" / "out" / "blk"
+           / "FasterCap_Input_Files" / "blk.lst")
+    lst.parent.mkdir(parents=True)
+    lst.write_text("an earlier run's\n", encoding="utf-8")
+
+    def kpex(*a, **k):
+        if writes:
+            lst.parent.mkdir(parents=True, exist_ok=True)
+            lst.write_text("half of it\n", encoding="utf-8")
+        return subprocess.CompletedProcess(a, code, "", "")
+    monkeypatch.setattr(layoutlib, "run_eda", kpex)
+    monkeypatch.setattr(fieldref, "solve", lambda *a, **k: pytest.fail(
+        "solved an input kpex did not finish"))
+    _unrun(tmp_path, reason)
+
+
+@pytest.mark.parametrize("wide,size", [(32, "32"), (28, None)])
+def test_a_layout_too_large_to_solve_does_not_reach_kpex(
+        tmp_path, monkeypatch, wide, size):
+    cross_gds(tmp_path / "blk.gds", wide)
+    ran = []
+
+    def kpex(*a, **k):
+        ran.append(a)
+        return subprocess.CompletedProcess(a, 3, "", "")
+    monkeypatch.setattr(layoutlib, "run_eda", kpex)
+    _unrun(tmp_path, f"the layout is {size} um long" if size
+           else "kpex exited 3")
+    assert bool(ran) == (size is None)
+
+
+# ---- the real tools ----------------------------------------------------------
+def cross_gds(path: Path, wide: float = 16) -> Path:
+    """Two 10 um wires crossing at right angles, metal1 `a` under metal2 `b`:
+    nearly all of their C is the plate between them, which magic reads right.
+    `wide` is the length of `b`."""
+    import klayout.db as kdb
+
+    layer = layoutlib.GF180_LAYER
+    ly = kdb.Layout()
+    ly.dbu = 0.001
+    top = ly.create_cell("blk")
+    for name, box, label in (("metal1", (3, 0, 13, 16), ("a", 8, 1)),
+                             ("metal2", (0, 3, wide, 13), ("b", 1, 8))):
+        top.shapes(ly.layer(*layer[name])).insert(kdb.DBox(*box))
+        top.shapes(ly.layer(*layoutlib._NET_LABELS[name])).insert(
+            kdb.DText(*label))
+    ly.write(str(path))
+    return path
+
+
+@pytest.mark.slow
+def test_a_real_crossing_agrees_and_at_0_4_of_its_c_is_the_one_finding(
+        tmp_path):
+    gds = cross_gds(tmp_path / "blk.gds")
+    work = tmp_path / "log" / "pex_sim"
+    work.mkdir(parents=True)
+    netlist, _ = layoutlib.run_magic_extract(work, gds, "blk", parasitics=True)
+    magic = netlist.read_text(encoding="utf-8")
+    ext = (work / "blk.ext").read_text(encoding="utf-8")
+    found, report = _compare(tmp_path, magic, ext=ext)
+    assert report["status"] == "run", report
+    assert found == [], report
+    terms = {tuple(r["nets"]): r for r in report["terms"]}
+    assert terms["a", "b"]["off"] < 0.15, terms
+    (line,) = [x for x in magic.splitlines()
+               if x.startswith("C") and set(x.split()[1:3]) == {"a", "b"}]
+    ff = float(line.split()[3].removesuffix("f"))
+    planted = " ".join([*line.split()[:3], f"{0.4 * ff:.5f}f"])
+    found, _ = _compare(tmp_path, magic.replace(line, planted), ext=ext)
+    assert [(v["kind"], v["refs"]) for v in found] == [(KIND, ["a", "b"])]
+    assert found[0]["magic_ff"] == pytest.approx(0.4 * ff, rel=1e-3)

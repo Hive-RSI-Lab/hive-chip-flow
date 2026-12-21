@@ -404,6 +404,9 @@ FIXER_HINTS: dict[str, str] = {
     # read the same GDS differently, an extraction question before it is
     # the generator's; pex_extractors_disagree likewise (magic and kpex
     # read the same GDS's capacitance differently)
+    # magic against a field solve: the same question, so not CHECK_HINTS'
+    # layout-fixer, who cannot make an extractor read a layout right
+    "pex_field_reference_disagree": "review",
     "measure_out_of_bounds": "layout",
     "measure_missing": "testbench",
     "pex_bench_not_corner_aware": "testbench",

@@ -237,6 +237,34 @@ def test_kpex_runner_stacks_the_gate_poly_just_below_poly2():
     assert names == ["PolyGate", "Poly2", "Metal5"]
 
 
+def test_kpex_runner_turns_its_own_flag_into_kpexs_fastercap_run():
+    import kpex_runner
+    args = ["--gds", "g", kpex_runner.FIELD_INPUT_FLAG, "--out_dir", "o"]
+    assert kpex_runner.input_only(args) == (
+        ["--gds", "g", "--out_dir", "o", "--fastercap",
+         "--tool_version_checks", "off"], True)
+    assert kpex_runner.input_only(["--2.5D"]) == (["--2.5D"], False)
+
+
+def test_kpex_runner_leaves_the_solve_out_or_refuses(monkeypatch):
+    import kpex_runner
+    monkeypatch.setenv("KPEX_FASTERCAP_EXE", "/usr/bin/solver")
+
+    class Cli:
+        def run_fastercap_extraction(self, args, pex_context, lst_file):
+            raise AssertionError("kpex ran its own solve")
+
+    kpex_runner.skip_solve(Cli)
+    Cli().run_fastercap_extraction(None, None, "x.lst")
+
+    class Renamed:
+        pass
+
+    with pytest.raises(SystemExit) as e:
+        kpex_runner.skip_solve(Renamed)
+    assert e.value.code == 3
+
+
 def test_kpex_runner_refuses_a_tech_without_metal5_con():
     import kpex_runner
     t = _tech()
