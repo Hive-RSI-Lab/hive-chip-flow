@@ -36,11 +36,13 @@ import layoutlib
 # One pass (-ap gives the preconditioner, -f0.01 the solver's own tolerance)
 # at a mesh of 1e-4 of the layout's box.
 SOLVE_ARGS = ["-b", "-i", "-v", "-m0.0001", "-ap", "-f0.01"]
-# -m is relative to the box, so a larger layout is meshed coarser for the
-# same wires. It has been compared with finer meshes up to a 43 um box. The
-# box is the layout with MARGIN_UM of substrate round it, so the largest
-# layout solved is MAX_BOX_UM less two margins: 29 um.
-MAX_BOX_UM = 45.0
+# -m is relative to the box, the layout with MARGIN_UM of substrate round it,
+# so a larger layout is meshed coarser for the same wires. The longest layout
+# solved is the longest one this mesh was compared with finer ones on:
+# r2r_dac, 37 um, where every pair over the floor is within 6 % of its figure
+# at 3e-5. At 45 um (dac_tile) the pairs move by up to 18 %, at 71 um
+# (sensor_counted) by up to 39 %, and `judge` refuses both, finer mesh or not.
+MAX_LAYOUT_UM = 37.0
 MARGIN_UM = 8.0
 EXPORT_TIMEOUT = 300.0
 SOLVE_TIMEOUT = 600.0
@@ -73,12 +75,13 @@ def layout_um(gds, topcell: str) -> float:
 
 
 def check_size(box: float) -> None:
-    """Refuse a solve box longer than the mesh was checked on."""
-    if box > MAX_BOX_UM:
+    """Refuse the solve box of a layout longer than the mesh was checked on."""
+    size = round(box - 2 * MARGIN_UM, 3)
+    if size > MAX_LAYOUT_UM:
         raise Unrun(
-            f"the layout is {box - 2 * MARGIN_UM:.0f} um long, and the "
-            "solve's mesh (relative to its box) was only checked on layouts "
-            f"up to {MAX_BOX_UM - 2 * MARGIN_UM:g} um")
+            f"the layout is {max(size, MAX_LAYOUT_UM + 0.1):.1f} um long, and "
+            "the solve's mesh (relative to its box) was only checked on "
+            f"layouts up to {MAX_LAYOUT_UM:.1f} um")
 
 
 def box_um(lst: Path) -> float:
@@ -205,6 +208,20 @@ def judge(names: list[str], m: list[list[float]]) -> list[str]:
         why.append(f"{max(over)[1]}'s couplings add up to {max(over)[0]:.0%} "
                    "more than its self C")
     return why
+
+
+def second_labels(names, magic: dict) -> set[str]:
+    """The names in `magic` (net_parasitics) with no C of their own that are
+    one more label of a net whose C magic files under another: by kpex's
+    joined name ("vdd,vddx") both are one net. A net that lost all its C has
+    no such other name, and stays."""
+    out = set()
+    for name in names:
+        labels = set(name.split(",")) & magic.keys()
+        bare = {n for n in labels if not magic[n]["c_to"]}
+        if bare != labels:
+            out |= bare
+    return out
 
 
 def match_names(names, *known) -> list[str]:

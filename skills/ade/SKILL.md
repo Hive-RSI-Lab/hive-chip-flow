@@ -325,7 +325,7 @@ layout-fixer read `netlist/` and `sizing/` and edit only `layout/`.
   an N-well, where it models no well. A FasterCap field solve holds each pair
   of labelled nets to 20% too, as a warning (`pex_field_reference_disagree`):
   read `field_reference.status` in the report, since "unrun" (a layout over
-  29 um, a solve that did not finish) is not agreement. The bench runs at the spec's `pex_corners`, default typical,
+  37 um, a solve that did not finish) is not agreement. The bench runs at the spec's `pex_corners`, default typical,
   slow/hot and sim_pvt's worst per measure, so those corners move the devices,
   not the extracted wire R and C. `pex_rc_corners` opts into the PDK's real RC
   corners: one extraction per magic variant (hrhc, lrlc, hrlc, lrhc), each run

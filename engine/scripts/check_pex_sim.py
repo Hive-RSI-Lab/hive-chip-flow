@@ -48,7 +48,7 @@ cannot judge are listed with the reason in `field_reference.not_compared`:
 nets over an N-well and the substrate of a block with one, a pair a capacitor
 or resistor joins, and a gate's C to the substrate. A solve that did not
 finish, or whose matrix no layout could have, or of a layout too large for
-the checked mesh (over 29 um), is `field_reference.status` "unrun" with its reason: it is
+the checked mesh (over 37 um), is `field_reference.status` "unrun" with its reason: it is
 no finding, and it is not a pass of this comparison.
 
 Then it runs the block's post-layout bench, `tb/<block>_pex_tb.cir` or
@@ -729,7 +729,8 @@ def field_reference(ws: Path, gds_path: Path, topcell: str, rel_gds: str,
     pm = net_parasitics(magic_text, labelled | {substrate})
     # a net magic has no C and no device for is one it does not have
     pm = {n: row for n, row in pm.items() if row["c_to"] or row["terminals"]}
-    # kpex joins a net's labels into one name, magic takes one of them
+    # kpex joins a net's labels into one name, magic files its C on one of them
+    pm = {n: pm[n] for n in pm.keys() - fieldref.second_labels(names, pm)}
     solved = fieldref.match_names(names, pm, labelled)
     result = fieldref.compare(
         pm, fieldref.pair_caps(solved, m, substrate), labelled, substrate,

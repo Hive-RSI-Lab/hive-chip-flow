@@ -405,6 +405,10 @@ def test_clean_r2r_dac_pex_sim_passes(tmp_path):
     ws = make_ws(tmp_path, "r2r_dac")
     code, out = run_json(["--workspace", str(ws)], tmp_path)
     assert code == 0, out
+    # 37 um, the longest layout the field solve covers (fieldref.py)
+    assert _field_pairs(out) == set()
+    assert {tuple(r["nets"]) for r in out["field_reference"]["terms"]} == {
+        ("0", "blsb"), ("0", "bmsb"), ("0", "vout")}
     assert out["parasitics"]["c"] > 0
     m = out["measured"]
     # the three codes of a 1:1 ladder, the rung's current sizing

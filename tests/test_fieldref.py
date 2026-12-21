@@ -96,8 +96,8 @@ def test_a_crossing_at_0_4_of_its_c_is_a_finding_on_that_term(
     assert "171% apart" in found[0]["msg"]
 
 
-@pytest.mark.parametrize("share,refs", [(0.75, [["a", "b"]]), (0.95, [])],
-                         ids=["44% off", "14% off"])
+@pytest.mark.parametrize("share,refs", [(0.87, [["a", "b"]]), (0.95, [])],
+                         ids=["25% off", "14% off"])
 def test_the_tolerance_is_20_percent_of_the_smaller(
         tmp_path, monkeypatch, share, refs):
     _recorded(monkeypatch, tmp_path)
@@ -114,6 +114,30 @@ def test_a_net_with_two_labels_is_compared_under_magics_name(
     found, report = _compare(tmp_path, MAGIC.replace(CROSSING, WRONG))
     assert [v["refs"] for v in found] == [["a", "b"]]
     assert report["not_compared"] == []
+
+
+def test_a_net_magic_and_the_solve_both_know_by_two_names_is_not_guessed(
+        tmp_path, monkeypatch):
+    _recorded(monkeypatch, tmp_path, SOLVED.replace("g2_a", "g2_a,c"))
+    found, report = _compare(
+        tmp_path, MAGIC.replace(CROSSING, WRONG + "\nC9 c w_0_0 1f"),
+        ref=REF.replace("r1 a b 1k", "r1 a c 1k\nr2 c b 1k"))
+    assert found == []
+    assert {r["net"] for r in report["not_compared"]} == {"a", "c"}
+
+
+def test_a_second_label_magic_files_no_c_on_is_no_finding(
+        tmp_path, monkeypatch):
+    # a device joins `c`, and magic has the net's C under `a`
+    _recorded(monkeypatch, tmp_path, SOLVED.replace("g2_a", "g2_a,c"))
+    ref = REF.replace("r1 a b 1k", "r1 a c 1k\nr2 c b 1k")
+    device = "\nX9 c c w_0_0 w_0_0 nfet_03v3 w=1u l=1u"
+    for crossing, refs in ((CROSSING, []), (WRONG, [["a", "b"]])):
+        found, report = _compare(
+            tmp_path, MAGIC.replace(CROSSING, crossing + device), ref=ref)
+        assert [v["refs"] for v in found] == refs, report
+        assert [r["net"] for r in report["not_compared"]
+                if "net" in r] == ["c"]
 
 
 def test_a_crossing_magic_leaves_out_is_a_finding(tmp_path, monkeypatch):
@@ -237,7 +261,13 @@ def test_a_layout_past_the_checked_mesh_is_unrun_and_not_solved(
     _recorded(monkeypatch, tmp_path, side=60.0)
     monkeypatch.setattr(fieldref, "solve", lambda *a, **k: pytest.fail(
         "solved a layout its mesh was not checked for"))
-    _unrun(tmp_path, "the layout is 44 um long")
+    _unrun(tmp_path, "the layout is 44.0 um long")
+
+
+def test_the_mesh_is_the_one_the_size_limit_was_checked_at():
+    # -m0.0001 against finer meshes on a 37 um layout: change neither alone
+    assert "-m0.0001" in fieldref.SOLVE_ARGS
+    assert fieldref.MAX_LAYOUT_UM == 37.0
 
 
 def _launcher(tmp_path, monkeypatch, body):
@@ -303,7 +333,8 @@ def test_an_input_kpex_did_not_finish_now_is_not_solved(
     _unrun(tmp_path, reason)
 
 
-@pytest.mark.parametrize("wide,size", [(32, "32"), (28, None)])
+@pytest.mark.parametrize("wide,size", [
+    (40, "40.0"), (37.04, "37.1"), (37, None)])
 def test_a_layout_too_large_to_solve_does_not_reach_kpex(
         tmp_path, monkeypatch, wide, size):
     cross_gds(tmp_path / "blk.gds", wide)
