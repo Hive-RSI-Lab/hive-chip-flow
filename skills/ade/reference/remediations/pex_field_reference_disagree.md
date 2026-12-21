@@ -38,4 +38,4 @@ one its meshes were compared with a finer one on (docs/pex.md), and only when
 it finishes with a matrix a layout could have. A pair in `not_compared` as one
 the field solve "does not know well enough" is not agreement either. Never
 raise `kpexlib.TOLERANCE`, `fieldref.MAX_LAYOUT_UM`, `MAX_MISMATCH`,
-`MAX_MESH_MOVE` or `MAX_SET_ASIDE` to clear a finding or an unrun.
+`MAX_PAIR_GAP`, `MAX_MESH_MOVE` or `MAX_SET_ASIDE` to clear a finding or an unrun.

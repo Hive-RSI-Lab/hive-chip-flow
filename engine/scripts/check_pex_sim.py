@@ -50,8 +50,9 @@ or resistor joins, a gate's C to the substrate, and a pair the solve does not
 know well enough (its two entries apart, or its figure moving between the
 solve's two meshes; fieldref.unsteady). A solve that did not finish, or whose
 matrix no layout could have, or of a layout too large for the checked mesh
-(over 46 um), is `field_reference.status` "unrun" with its reason: it is
-no finding, and it is not a pass of this comparison.
+(over 46 um), or that leaves no pair to compare, is
+`field_reference.status` "unrun" with its reason: it is no finding, and it is
+not a pass of this comparison.
 
 Then it runs the block's post-layout bench, `tb/<block>_pex_tb.cir` or
 `layout_ref/<block>_pex_tb.cir`, against the extracted netlist at each
@@ -716,7 +717,8 @@ def field_reference(ws: Path, gds_path: Path, topcell: str, rel_gds: str,
     ext_text = Path(ext_path).read_text(encoding="utf-8", errors="replace")
     substrate = kpexlib.substrate_net(ext_text) or fieldref.SUBSTRATE
     try:
-        names, m, log, aside = fieldref.solve_layout(wdir, gds_path, topcell)
+        names, coarse, fine, log = fieldref.solve_layout(
+            wdir, gds_path, topcell)
     except fieldref.Unrun as exc:
         return [], {"status": "unrun", "reason": str(exc)}
     drawn = element_nodes(ref_text) - {topcell.lower()}
@@ -735,12 +737,13 @@ def field_reference(ws: Path, gds_path: Path, topcell: str, rel_gds: str,
     solved = fieldref.match_names(names, pm, labelled)
     skip_pairs = {pair: f"a {model} joins them, and its model has the C "
                   "between its ends" for pair, model in joined.items()}
-    # the pairs the solve does not know well enough, under magic's names
-    named = [substrate if x == fieldref.SUBSTRATE else x for x in solved]
-    for (i, j), why in aside.items():
-        skip_pairs.setdefault(frozenset((named[i], named[j])), why)
+    aside, refused = fieldref.unsteady(solved, coarse, fine, substrate)
+    if refused:
+        return [], {"status": "unrun", "reason": "FasterCap's matrix is not "
+                    "one a layout can have: " + "; ".join(refused)}
+    skip_pairs = {**aside, **skip_pairs}
     result = fieldref.compare(
-        pm, fieldref.pair_caps(solved, m, substrate), labelled, substrate,
+        pm, fieldref.pair_caps(solved, fine, substrate), labelled, substrate,
         gated, skip, skip_pairs)
     tol = result["tolerance"]
     findings = []
@@ -760,8 +763,12 @@ def field_reference(ws: Path, gds_path: Path, topcell: str, rel_gds: str,
             f"solve of the same layout {fc} fF ({diff}; the tolerance is "
             f"{tol * 100:.0f}% of the smaller{gate}) - the bench ran with "
             "magic's figure", "FasterCap", magic_ff=mc, field_ff=fc))
+    ran = {"status": "run"}
+    if not result["terms"] and result["not_compared"]:
+        ran = {"status": "unrun", "reason": "no pair was compared: each net "
+               "or pair over the floor is in not_compared with its reason"}
     return findings, {
-        "status": "run", **result, "substrate": substrate,
+        **ran, **result, "substrate": substrate,
         "unlabelled": sorted(n for n in names if _auto_name(n)),
         "log": str(log.relative_to(ws))}
 

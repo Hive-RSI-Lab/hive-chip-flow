@@ -14,16 +14,34 @@ The layout is solved twice, at `-m0.0001` (`SOLVE_ARGS`) and at `-m0.00005`
 
 - Each matrix must be one a layout can have, or the comparison is "unrun":
   no self C at or below zero, no positive off-diagonal, no net coupled to the
-  others by more than 10 % over its self C, no figure that is not a number.
-- Each pair over the floor (0.05 fF) is then judged on its own. It is set
+  others by more than 10 % over its self C, no figure that is not a number,
+  and no pair over the floor (0.05 fF), the substrate's too, whose two
+  entries are more than 25 % apart (`MAX_PAIR_GAP`).
+- Each pair over the floor is then judged on its own, under the names it is
+  compared by: where magic's substrate is a drawn net, a net's C to it and to
+  the solve's VSUBS is one pair, judged as one. A pair is set
   aside, listed in `not_compared` with its figures, when its two entries in
   the fine solve are more than 10 % apart (`MAX_MISMATCH`; the substrate's
   pairs are left out of this test, its panels being the coarsest), or when
   its figure moves by more than 10 % between the two meshes
   (`MAX_MESH_MOVE`).
 - A matrix that sets aside more than a third of its pairs (`MAX_SET_ASIDE`,
-  the substrate's pairs not counted) is refused whole: that is a solve gone
-  wrong, not a few small couplings.
+  the substrate's pairs not counted) is refused whole. A pair's size does not
+  matter to this: dac_tile sets aside vdd-vss, 0.61 fF.
+
+`MAX_PAIR_GAP` is there for a solve that reads one net's whole row wrong. That
+net's pairs are too few to pass a third, so without it they would be set
+aside, and its substrate C, which the 10 % test leaves out, would be compared.
+The widest gap in the two good solves below is 20.8 % (dac_tile's vdd-vout at
+5e-5). With one net's row scaled at both meshes by 0.7, 0.5, 0.2, 0.01 or 2,
+both layouts' solves are refused, whichever net it is.
+
+What still gets through:
+
+- A row about a quarter off or less. Scaled by 0.75, the VSUBS row is
+  accepted; by 1.3, those of `0`, bmsb and blsb on r2r_dac.
+- An error that is the same in a pair's two entries and at both meshes: none
+  of these tests can see it.
 
 ## dac_tile, 45.6 um (the longest layout covered)
 
@@ -66,8 +84,15 @@ the 22 that do not touch the substrate are set aside (23 %, under a third).
 | vdd-$9 | 0.722 | 0.702 | 0.672 | 9.4% | 2.8% | 4.5% | yes |
 
 Every kept pair's compared figure (5e-5) is within 6.2 % of its 3e-5 figure,
-and within 8.6 % of its 1e-4 figure. The 1e-4 figure alone would be up to
-11.3 % off (vout-$4), which is why the fine solve is the one compared.
+and within 8.6 % of its 1e-4 figure. The kept pairs' 1e-4 figures are up to
+11.3 % off (vout-$4), and two of the set-aside pairs' (vout-$5, vdd-vout) over
+20 %, which is why the fine solve is the one compared.
+
+3e-5 is the finest mesh solved, not a converged one. vout-$4, $9-vout and
+vdd-$9 move more from 5e-5 to 3e-5 (6.2, 4.3 and 4.5 %) than from 1e-4 to 5e-5
+(4.6, 3.9 and 2.8 %), so a small move between the two meshes does not bound
+the error left. The 20 % tolerance is what covers it.
+
 vout-$5 and $9-$5 are set aside though their 5e-5 figures are within 3.4 %:
 the rule cannot tell that from the two meshes it runs, and sets a pair aside
 rather than guess. vdd-vout, 0.07 fF between two large nets, is the pair
@@ -93,9 +118,17 @@ kept; each 5e-5 figure is within 3.2 % of its 3e-5 figure.
 
 ## Past the limit
 
-sensor_counted, 71 um, moves by up to 39 % between meshes and its osc_en
-pairs are 65-85 % apart: it stays out, and pex_sim reports its field
-comparison "unrun" with the layout's length.
+sensor_counted, 71 um, stays out, and pex_sim reports its field comparison
+"unrun" with the layout's length. The rule would refuse its solve too, at the
+same two meshes: a pair is over 25 % apart in each, and 15 of its 39 pairs
+over the floor would be set aside. Its worst pairs:
+
+| pair | 1e-4 (fF) | 5e-5 (fF) | entries apart at 1e-4 | entries apart at 5e-5 | move |
+|---|---|---|---|---|---|
+| $6-osc_en | 0.056 | 0.078 | 65% | 29% | 28% |
+| $7-osc_en | 0.038 | 0.031 | 19% | 85% | 18% |
+| $7-$5 | 0.086 | 0.062 | 11% | 15% | 28% |
+| osc_out-vsubs | 0.880 | 1.019 | 7% (substrate) | 3% (substrate) | 14% |
 
 A solve of dac_tile costs about 81 s of FasterCap over the two meshes, each
 under `SOLVE_TIMEOUT` (600 s).

@@ -221,6 +221,9 @@ def test_a_well_net_and_then_the_substrate_are_listed_not_compared(
         ext=EXT + 'node "b" 1 10 0 0 nw 5000 300 0 0\n')
     assert found == []
     assert {r["net"] for r in report["not_compared"]} == {"b", "w_0_0"}
+    # no pair is left, so nothing was compared: not a pass of the comparison
+    assert report["terms"] == [] and report["status"] == "unrun", report
+    assert "no pair was compared" in report["reason"]
 
 
 def test_a_drawn_net_the_solve_has_no_name_for_is_listed(
@@ -277,11 +280,11 @@ def test_the_meshes_are_the_ones_the_size_limit_was_checked_at():
 
 # ---- a pair the solve does not know well enough ------------------------------
 # three nets over the substrate: a over b as in SOLVED, and a small net c
-# beside both, its two entries with b 40 % apart. fF, row by row.
+# beside both, its two entries with b 20 % apart. fF, row by row.
 _THREE = [[10.0, -6.5, -2.2, -1.0],
           [-6.5, 15.5, -7.8, -1.0],
           [-2.2, -7.8, 10.7, -0.5],
-          [-1.0, -1.0, -0.3, 2.6]]
+          [-1.0, -1.0, -0.4, 2.6]]
 _NAMES3 = ["g1_VSUBS", "g2_a", "g3_b", "g4_c"]
 MAGIC3 = MAGIC.replace(".ends\n", "C3 c a 1.0f\nC4 c b 0.4f\n"
                        "C5 c w_0_0# 1.0f\nCnode2 c w_0_0 1.0f\n.ends\n"
@@ -302,6 +305,11 @@ def _with(m, i, j, x):
     return m
 
 
+def _row(m, i, share):
+    return [[x * share for x in row] if k == i else row[:]
+            for k, row in enumerate(m)]
+
+
 def test_a_pair_whose_entries_are_apart_is_listed_and_the_rest_compared(
         tmp_path, monkeypatch):
     _recorded(monkeypatch, tmp_path, _solved(_THREE))
@@ -309,7 +317,7 @@ def test_a_pair_whose_entries_are_apart_is_listed_and_the_rest_compared(
     assert found == [], report
     rows = {tuple(r["nets"]): r["reason"] for r in report["not_compared"]}
     assert list(rows) == [("b", "c")], report
-    assert "40% apart" in rows["b", "c"] and "well enough" in rows["b", "c"]
+    assert "20% apart" in rows["b", "c"] and "well enough" in rows["b", "c"]
     # a wrong figure on that pair is not judged, on a kept pair it is
     found, _ = _compare(tmp_path, MAGIC3.replace("C4 c b 0.4f", "C4 c b 4f"),
                         ref=REF3)
@@ -338,11 +346,13 @@ def test_the_substrates_entries_may_differ_but_not_its_figure():
     names = ["vsubs", "a", "b", "c"]
     steady = _with(_THREE, 3, 2, -0.5)
     apart = _with(steady, 0, 1, -5.0)          # 23 % apart, steady
+    assert fieldref.judge(names, apart) == []
     assert fieldref.unsteady(names, apart, apart) == ({}, [])
     moved = _with(_with(steady, 0, 3, -1.5), 3, 0, -1.5)
     aside, why = fieldref.unsteady(names, moved, steady)
-    assert list(aside) == [(3, 0)] and why == []
-    assert "moves 33%" in aside[3, 0]
+    pair = frozenset(("c", "vsubs"))
+    assert list(aside) == [pair] and why == []
+    assert "moves 33%" in aside[pair]
 
 
 def test_pairs_under_the_floor_are_not_judged():
@@ -356,7 +366,7 @@ def test_pairs_under_the_floor_are_not_judged():
 def test_a_matrix_with_over_a_third_of_its_pairs_set_aside_is_refused(
         tmp_path, monkeypatch):
     # b-c alone is one of three; a-c as well is two of three
-    fine = _with(_THREE, 1, 3, -1.6)
+    fine = _with(_THREE, 1, 3, -1.2)
     _recorded(monkeypatch, tmp_path, _solved(fine))
     found, report = _compare(tmp_path, MAGIC3.replace(CROSSING, WRONG),
                              ref=REF3)
@@ -371,7 +381,12 @@ def test_a_matrix_with_over_a_third_of_its_pairs_set_aside_is_refused(
     (_with(_THREE, 1, 2, 0.5), "positive off-diagonal"),
     (_with(_THREE, 3, 3, 1.5), "more than its self C"),
     (_with(_THREE, 2, 2, float("nan")), "not a number"),
-], ids=["negative self C", "positive coupling", "row excess", "nan"])
+    (_with(_THREE, 0, 1, -4.5), "a-vsubs and vsubs-a are 31% apart"),
+    # one whole net read at a half, a fifth and a hundredth of its C
+    *((_row(_THREE, i, s), f"are {1 - s:.0%} apart") for i, s in
+      ((1, 0.5), (2, 0.2), (0, 0.01))),
+], ids=["negative self C", "positive coupling", "row excess", "nan",
+        "substrate pair apart", "a at 0.5", "b at 0.2", "substrate at 0.01"])
 @pytest.mark.parametrize("mesh", ["0.0001", "0.00005"])
 def test_a_bad_matrix_at_either_mesh_is_still_refused(
         tmp_path, monkeypatch, bad, reason, mesh):
@@ -384,6 +399,95 @@ def test_a_bad_matrix_at_either_mesh_is_still_refused(
     assert reason in report["reason"]
     if "number" not in reason:
         assert f"at {mesh} is not one" in report["reason"]
+
+
+@pytest.mark.parametrize("net,share", [(1, 0.5), (2, 0.2), (3, 0.01)])
+def test_one_net_wrong_at_both_meshes_is_refused_whole(
+        tmp_path, monkeypatch, net, share):
+    # the meshes agree with each other, and the net's pairs alone could be
+    # set aside; its substrate figure would then be kept, and wrong
+    _recorded(monkeypatch, tmp_path, _solved(_row(_THREE, net, share)))
+    found, report = _compare(tmp_path, MAGIC3, ref=REF3)
+    assert found == [] and report["status"] == "unrun", report
+    assert "apart" in report["reason"] and "terms" not in report
+
+
+def test_the_gap_judge_accepts_keeps_a_substrate_figure_in_tolerance():
+    # one entry of a substrate pair may be read MAX_PAIR_GAP too high and the
+    # pair kept; the figure compared is the mean of the two, off by this much
+    gap = fieldref.MAX_PAIR_GAP
+    assert gap / (1 - gap) / 2 < fieldref.kpexlib.TOLERANCE
+
+
+def test_the_share_set_aside_that_refuses_is_a_third():
+    # three nets of four pairs each way: 2 of 6 set aside is kept, 3 is not
+    names = ["vsubs", "a", "b", "c", "d"]
+    m = [[9.0 if i == j else -1.0 for j in range(5)] for i in range(5)]
+    two = _with(_with(m, 2, 1, -0.8), 3, 1, -0.8)
+    aside, why = fieldref.unsteady(names, two, two)
+    assert len(aside) == 2 and why == []
+    three = _with(two, 4, 1, -0.8)
+    aside, why = fieldref.unsteady(names, three, three)
+    assert len(aside) == 3 and "3 of its 6 pairs" in why[0]
+
+
+def test_a_pair_that_is_zero_in_the_fine_solve_is_set_aside():
+    names = ["vsubs", "a", "b", "c"]
+    steady = _with(_THREE, 3, 2, -0.5)
+    gone = _with(_with(steady, 3, 2, 0.0), 2, 3, 0.0)
+    aside, why = fieldref.unsteady(names, steady, gone)
+    assert list(aside) == [frozenset("bc")] and why == []
+    assert "moves 100%" in aside[frozenset("bc")]
+
+
+def test_the_compared_figure_is_the_fine_solves(tmp_path, monkeypatch):
+    steady = _with(_THREE, 3, 2, -0.5)
+    coarse = _with(_with(steady, 1, 2, -7.4), 2, 1, -7.4)    # 5 %: kept
+    _recorded(monkeypatch, tmp_path, lambda args: _solved(
+        coarse if args == fieldref.SOLVE_ARGS else steady))
+    _, report = _compare(tmp_path, MAGIC3, ref=REF3)
+    terms = {tuple(r["nets"]): r for r in report["terms"]}
+    assert terms["a", "b"]["field_ff"] == pytest.approx(7.8), report
+
+
+def test_a_set_aside_pair_is_listed_under_magics_names(tmp_path, monkeypatch):
+    # the solve calls the nets VSUBS and "a,a_in", magic w_0_0# and a
+    names = ["g1_VSUBS", "g2_a,a_in", "g3_b", "g4_c"]
+    steady = _with(_THREE, 3, 2, -0.5)
+    coarse = steady
+    for i, j, x in ((0, 3, -1.5), (3, 0, -1.5), (1, 3, -1.3), (3, 1, -1.3),
+                    (3, 3, 3.4)):
+        coarse = _with(coarse, i, j, x)
+    _recorded(monkeypatch, tmp_path, lambda args: _solved(
+        coarse if args == fieldref.SOLVE_ARGS else steady, names))
+    found, report = _compare(
+        tmp_path, MAGIC3.replace("C3 c a 1.0f", "C3 c a 4f").replace(
+            "C4 c b 0.4f", "C4 c b 0.5f"), ref=REF3)
+    rows = {frozenset(r["nets"]): r["reason"] for r in report["not_compared"]}
+    assert found == [], report
+    assert "moves 23%" in rows[frozenset("ac")]
+    assert "moves 33%" in rows[frozenset(("c", report["substrate"]))]
+
+
+# the drawn net vss is magic's substrate, so a net's C to VSUBS and to vss is
+# one pair: 6.5 + 0.3 fF for a, the drawn part's two entries 20 % apart
+_MERGED = [[12.0, -6.5, -2.2, -1.0],
+           [-6.5, 15.5, -7.8, -0.30],
+           [-2.2, -7.8, 10.7, -0.4],
+           [-1.0, -0.24, -0.4, 2.6]]
+
+
+def test_a_pair_is_judged_after_vsubs_is_merged_into_magics_substrate():
+    names = ["vsubs", "a", "b", "vss"]
+    aside, why = fieldref.unsteady(names, _MERGED, _MERGED, "vss")
+    assert aside == {} and why == []
+    # without the merge the small drawn part is set aside on its own
+    aside, _ = fieldref.unsteady(names, _MERGED, _MERGED)
+    assert list(aside) == [frozenset(("a", "vss"))]
+    # the merged figure moving is still seen: 6.5 to 5.0 of the VSUBS part
+    coarse = _with(_with(_MERGED, 0, 1, -5.0), 1, 0, -5.0)
+    aside, _ = fieldref.unsteady(names, coarse, _MERGED, "vss")
+    assert list(aside) == [frozenset(("a", "vss"))]
 
 
 def test_meshes_that_name_the_nets_differently_are_unrun(
