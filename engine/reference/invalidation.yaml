@@ -180,12 +180,14 @@ artifact_kinds:
   analog_layout: {path: "analog/layout", norm: dir_text}
   analog_netlist: {path: "analog/netlist", norm: dir_text}
   analog_sizing: {path: "analog/sizing/sizing.yaml", norm: json_canonical}
-  # the analog side's em_ir operating-point bench (tb/ or layout_ref/
-  # <block>_emir_tb.cir): top_harden runs it for the supply current it
-  # loads the tile's power feed with (#700). optional: a top_harden record
-  # made before #700 stays fresh while the dir is absent.
+  # the analog side's em_ir bench (tb/ or layout_ref/<block>_emir_tb.cir)
+  # and the em_ir result recorded from it: top_harden loads the tile's
+  # power feed with that result's supply current (#700), so a re-run em_ir
+  # stales the feed's verdict. optional: a top_harden record made before
+  # #700 stays fresh while they are absent.
   analog_tb:         {path: "analog/tb", norm: dir_text, optional: true}
   analog_layout_ref: {path: "analog/layout_ref", norm: dir_text, optional: true}
+  analog_em_ir:      {path: "analog/reports/recorded/gate-em_ir.json", norm: json_canonical, optional: true}
   # the post-layout views cosim's corner runs read (#108): the analog side's
   # extracted netlists, the sweeps the corners are picked from, and the
   # digital side's hardened netlist and timing, the gl view's input
@@ -432,12 +434,13 @@ gate_inputs:
                 pdk_version, pdk_models, pdk_liberty]
     # #700: it also reads the analog side's em_ir record for the current
     # each macro draws (refused unless fresh there) and solves that through
-    # the final layout's power grid; the bench it was run from (analog_tb or
-    # analog_layout_ref) is listed so a new bench stales the feed's verdict.
+    # the final layout's power grid; that record (analog_em_ir) and the
+    # bench it was run from (analog_tb or analog_layout_ref) are listed so a
+    # new bench or a re-run em_ir stales the feed's verdict.
     top_harden: [digital_rtl, interface, digital_spec, analog_layout,
                  analog_netlist, analog_sizing, analog_spec, macro_lib, top_sdc,
                  digital_sdc, top_override, digital_override, analog_tb,
-                 analog_layout_ref, pdk_version, pdk_models, pdk_liberty,
+                 analog_layout_ref, analog_em_ir, pdk_version, pdk_models, pdk_liberty,
                  pdk_librelane, pdk_magic, pdk_klayout, pdk_netgen]
     top_drc:  [top_gds, top_spec, pdk_version, pdk_magic, pdk_klayout]
     # top_lvs: the GDS, the powered netlist and the macro .subckt in

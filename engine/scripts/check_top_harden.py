@@ -1599,9 +1599,10 @@ def em_ir_record(analog: Path) -> dict:
     gate-em_ir.json), refused unless state.json holds it as a pass that is
     fresh against the analog workspace as it is now and carries the supply
     currents. top_harden reads the record rather than running the bench
-    again: a block's transient em_ir bench takes minutes per corner, and a
+    again (a block's transient em_ir bench takes minutes per corner); a
     record that no longer matches its inputs is stale by the same hashes
-    every other gate is judged by (#700)."""
+    every other gate is judged by, and em_ir_supply runs the bench instead
+    (#700)."""
     rerun = (f"run the analog side's em_ir gate (chip-flow gate --gate em_ir "
              f"--skill ade --workspace {analog.name}) and harden again")
     state = analog / "state.json"
@@ -1638,12 +1639,37 @@ def em_ir_record(analog: Path) -> dict:
     return rec
 
 
+def em_ir_supply(analog: Path) -> dict:
+    """The analog block's em_ir supply currents: its fresh passing em_ir
+    record when there is one (em_ir_record), else its em_ir bench run here
+    on the block as it is now (check_analog_em_ir). A block whose
+    transient bench takes minutes per corner hardens its top from the record
+    without running it again; a block with no fresh record (a scratch copy,
+    an edited bench) is loaded with what its bench draws now, never with a
+    stale record. `from` says which: the record's ts, or "bench"."""
+    try:
+        rec = em_ir_record(analog)
+    except CheckError as exc:
+        why = str(exc).split("; run the analog side")[0]
+        import check_analog_em_ir
+        try:
+            payload, _out = check_analog_em_ir.run(
+                ["--workspace", str(analog)])
+        except CheckError as exc2:
+            raise CheckError(
+                f"{why}, and the analog block's em_ir bench, which gives the "
+                "current the tile's power feed to the macro is judged at, "
+                f"did not run here either: {exc2}") from exc2
+        return {**payload, "from": "bench"}
+    return {**rec, "from": rec.get("recorded_ts")}
+
+
 def macro_supply_ma(ws: Path, spec: dict) -> dict:
     """{instance: {VPWR: mA, VGND: mA, corner, ir: {VPWR: mA, VGND: mA},
     tran: bool}}: the current the analog block's em_ir bench draws through
     its supply pins at its worst corner (check_analog_em_ir's
-    supply_ma_worst), from the analog side's fresh em_ir record
-    (em_ir_record). VPWR carries the vdd pin's current; VGND, which
+    supply_ma_worst), from the analog side's fresh em_ir record or, with
+    none, its bench run now (em_ir_supply). VPWR carries the vdd pin's current; VGND, which
     the bench grounds, carries everything the bench's sources put into the
     block's pins (no less than vdd's). A block with a transient bench is
     loaded with the larger of that and its transient's current
@@ -1652,7 +1678,7 @@ def macro_supply_ma(ws: Path, spec: dict) -> dict:
     RMS and peak), and `ir`, which the drop is taken at, the peak. A bench
     that drives no current into the vdd pin is a refusal: the feed would
     be judged at no load."""
-    payload = em_ir_record(ws / "analog")
+    payload = em_ir_supply(ws / "analog")
     worst = payload.get("supply_ma_worst") or {}
     limits = emirlib.load_limits()
     out = {}
@@ -1669,7 +1695,8 @@ def macro_supply_ma(ws: Path, spec: dict) -> dict:
         ivdd = abs(row["ma"])
         ivss = max(ivdd, sum(max(0.0, r["ma"]) for r in worst.values()))
         load = {"VPWR": ivdd, "VGND": ivss, "corner": row["corner"],
-                "ir": {"VPWR": ivdd, "VGND": ivss}, "tran": False}
+                "ir": {"VPWR": ivdd, "VGND": ivss}, "tran": False,
+                "from": payload.get("from")}
         tran = payload.get("supply_tran_worst")
         if tran:
             tvdd = tran["pins"].get(vdd)
@@ -1722,7 +1749,8 @@ def feed_check(odb: Path, work: Path, spec: dict, loads: dict,
         except feedlib.FeedError as exc:
             raise CheckError(f"the tile's power feed to {inst} was not "
                              f"solved: {exc}") from exc
-        facts[inst] = {"corner": load["corner"], **rows}
+        facts[inst] = {"corner": load["corner"],
+                       "current_from": load.get("from"), **rows}
         for net, side in FEED_NETS:
             r, pin = rows[net], f"{inst}.{m['power'][side]}"
             what = (f"{pin}'s {r['current_ma']:.3g} mA (the em_ir bench's "

@@ -213,6 +213,34 @@ def test_a_via_counts_its_cuts_from_the_odbs_cut_resistance():
         _judge(facts, 3.0)
 
 
+def test_a_slanted_link_is_judged_at_the_layers_narrowest_drawn_wire():
+    # PSM meshes a wide shape (a cell's pin) with links that run on a
+    # slant; length over resistance reads no width from those. The stripe's
+    # segment at x=80 (the worst wire, over its limit) split at a node off
+    # its axis into a short link with most of its resistance (0.09 um by
+    # length over R) and a long one with the rest (15 um): the same total
+    # resistance, so the same current through both, and each is judged at
+    # the narrowest straight Metal4 wire, the 1.6 um stripe
+    facts = _facts([80.0])
+    base = _judge(_facts([80.0]), 3.0)
+    a, b = _name("Metal4", 80.0, 100.0), _name("Metal4", 80.0, 110.0)
+    mid = _name("Metal4", 80.3, 100.4)
+    old = next(ln for ln in facts["netlists"]["VGND"].splitlines()
+               if f" {a} {b} " in ln)
+    ohm = float(old.split("R=")[1])
+    facts["netlists"]["VGND"] = facts["netlists"]["VGND"].replace(
+        old, f"R800 {a} {mid} R={0.9 * ohm:.6e}\nR801 {mid} {b} "
+        f"R={0.1 * ohm:.6e}")
+    row = _judge(facts, 3.0)
+    assert row["drop_mv"] == pytest.approx(base["drop_mv"])
+    assert row["worst_wire"]["width_um"] == pytest.approx(STRIPE_UM)
+    assert row["worst_wire"]["ratio"] == pytest.approx(
+        base["worst_wire"]["ratio"])
+    # the one over segment is now two links over, at its ratio, not ten
+    # times it
+    assert row["wires_over"] == base["wires_over"] + 1
+
+
 # -- check_top_harden.feed_check: the gate the issue asks for --
 
 SPEC = {"macros": [{"cell": "tile_analog", "instance": "u_analog",
@@ -322,17 +350,19 @@ def test_the_macro_load_is_its_benchs_worst_supply_current(monkeypatch,
              "bmsb": {"ma": 2.4, "corner": "ss"},
              "blsb": {"ma": -0.1, "corner": "tt"}}
     monkeypatch.setattr(check_top_harden, "em_ir_record", lambda a: (
-        {"status": "pass", "supply_ma_worst": worst}))
+        {"status": "pass", "supply_ma_worst": worst,
+         "recorded_ts": "2026-01-02T03:04:05"}))
     loads = check_top_harden.macro_supply_ma(tmp_path, SPEC)
     assert loads == {"u_analog": {
         "VPWR": 0.6, "VGND": pytest.approx(3.0), "corner": "ff",
-        "ir": {"VPWR": 0.6, "VGND": pytest.approx(3.0)}, "tran": False}}
+        "ir": {"VPWR": 0.6, "VGND": pytest.approx(3.0)}, "tran": False,
+        "from": "2026-01-02T03:04:05"}}
     del worst["vdd"]
     with pytest.raises(CheckError, match="supply pin vdd"):
         check_top_harden.macro_supply_ma(tmp_path, SPEC)
 
 
-def test_the_load_comes_only_from_a_fresh_passing_em_ir_record(monkeypatch,
+def test_a_record_counts_only_when_fresh_passing_and_current(monkeypatch,
                                                               tmp_path):
     import check_top_harden
     import statelib
@@ -369,6 +399,42 @@ def test_the_load_comes_only_from_a_fresh_passing_em_ir_record(monkeypatch,
     rec.write_text(json.dumps({"recorded_ts": "2026-01-02T03:04:05",
                                "status": "pass", "supply_ma_worst": {}}))
     assert check_top_harden.em_ir_record(analog)["supply_ma_worst"] == {}
+
+
+def test_with_no_fresh_record_the_bench_runs_on_the_block_as_it_is(
+        monkeypatch, tmp_path):
+    """No fresh passing em_ir record (a scratch copy, a bench edited since):
+    the load is what the bench draws now, never a stale record's, and a
+    bench that cannot run either is a refusal naming both."""
+    import check_analog_em_ir
+    import check_top_harden
+    from checklib import CheckError
+
+    def no_record(analog):
+        raise CheckError("the analog side's em_ir record is stale "
+                         "(analog_tb), so ...; run the analog side's em_ir "
+                         "gate (...) and harden again")
+
+    ran = []
+
+    def bench(argv):
+        ran.append(argv)
+        return {"status": "pass",
+                "supply_ma_worst": {"vdd": {"ma": 0.6, "corner": "ss"}}}, None
+
+    monkeypatch.setattr(check_top_harden, "em_ir_record", no_record)
+    monkeypatch.setattr(check_analog_em_ir, "run", bench)
+    load = check_top_harden.macro_supply_ma(tmp_path, SPEC)["u_analog"]
+    assert ran == [["--workspace", str(tmp_path / "analog")]]
+    assert (load["VPWR"], load["corner"], load["from"]) == (0.6, "ss", "bench")
+
+    def broken(argv):
+        raise CheckError("no layout_ref/<cell>_emir_tb.cir")
+
+    monkeypatch.setattr(check_analog_em_ir, "run", broken)
+    with pytest.raises(CheckError, match=r"stale \(analog_tb\).*did not run "
+                                         r"here either: no layout_ref"):
+        check_top_harden.macro_supply_ma(tmp_path, SPEC)
 
 
 def test_a_transient_bench_loads_em_at_the_pulsed_current_and_ir_at_peak(

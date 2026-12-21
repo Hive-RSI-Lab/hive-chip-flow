@@ -258,6 +258,23 @@ def cut_table(path=emirlib.REFERENCE) -> dict:
     return out
 
 
+def drawn_widths(flows, sheets: dict, dbu: int) -> dict:
+    """{layer: the narrowest width (um) a straight segment of it reads as
+    (sheet resistance x length / R)}."""
+    out: dict = {}
+    for (a, b, r), _amps in flows:
+        pa, pb = node(a), node(b)
+        if pa is None or pb is None or pa[1] != pb[1] or r <= 0:
+            continue
+        dx, dy = abs(pb[2] - pa[2]) / dbu, abs(pb[3] - pa[3]) / dbu
+        sheet = sheets.get(pa[1])
+        if not sheet or (dx > 0) == (dy > 0):
+            continue
+        width = sheet * (dx + dy) / r
+        out[pa[1]] = min(width, out.get(pa[1], width))
+    return out
+
+
 def judge(net: str, facts: dict, current_a: float, edge_um: float,
           limits: dict, cuts: dict, ir_a: float | None = None) -> dict:
     """The solved feed of one net: {current_ma, ir_ma, taps, sources,
@@ -283,6 +300,7 @@ def judge(net: str, facts: dict, current_a: float, edge_um: float,
     worst_wire = worst_cut = None
     wires_over = cuts_over = 0
     floor = UNJUDGED_SHARE * current_a
+    narrowest = drawn_widths(flows, facts["sheet"], dbu)
     for (a, b, r), amps in flows:
         pa, pb = node(a), node(b)
         if pa is None or pb is None:
@@ -311,7 +329,22 @@ def judge(net: str, facts: dict, current_a: float, edge_um: float,
                 raise FeedError(f"{net} has {pa[1]} wire and em_limits.yaml "
                                 f"or the ODB gives it no limit or sheet "
                                 "resistance")
-            width = sheet * length / r
+            if x0 != x1 and y0 != y1:
+                # A slanted link is PSM's mesh across one wide shape (a
+                # cell's pin), not a wire drawn that way: no width reads
+                # from it, so it is judged at the layer's narrowest drawn
+                # wire on this net.
+                width = narrowest.get(pa[1])
+                if width is None:
+                    if amps > floor:
+                        raise FeedError(
+                            f"{net}'s slanted {pa[1]} link at ({x0:.2f}, "
+                            f"{y0:.2f}) um carries {amps * 1e3:.3g} mA and "
+                            f"the net has no straight {pa[1]} wire to "
+                            "read a width from")
+                    continue
+            else:
+                width = sheet * length / r
             limit = rate["limit"] * 1e-6 * width  # A/m -> A per this width
             ratio = amps / limit
             wires_over += int(ratio > 1)
@@ -331,7 +364,9 @@ def judge(net: str, facts: dict, current_a: float, edge_um: float,
             if not ohm or ohm <= 0:
                 raise FeedError(f"the ODB gives the cut layer {cut['name']} "
                                 "no resistance, so the cut count of "
-                                f"{net}'s {pa[1]}-{pb[1]} vias can't be read")
+                                f"{net}'s {pa[1]}-{pb[1]} vias can't be read "
+                                "(a min-corner tech LEF rates its cuts at 0 "
+                                "ohm: harden with the nominal one)")
             count = max(1, round(ohm / r))
             ratio = amps / count / cut["limit"]
             cuts_over += int(ratio > 1)
