@@ -608,7 +608,7 @@ def test_clean_gds_gives_a_cell_with_no_pr_boundary_one(tmp_path):
     GDSII view of macro"): the cleaned cell gets one over what it draws,
     from (0, 0); a cell whose boundary is already that keeps it as it is,
     and one whose boundary covers less (the R-2R DAC's std-cell rows, which
-    shifted the macro 183 um in magic's view) gets the whole extent."""
+    shifted the macro 183 um in magic's view) gets the whole extent. A cell that draws nothing gets none."""
     layout = db.Layout()
     layout.dbu = 0.001
     cell = layout.create_cell("mac")
@@ -640,6 +640,16 @@ def test_clean_gds_gives_a_cell_with_no_pr_boundary_one(tmp_path):
     pr = kept.find_layer(*check_top_harden.PR_BOUNDARY)
     assert [s.dbox for s in kept.cell("mac").shapes(pr).each()] == [
         db.DBox(0, 0, 11, 22)]
+
+    empty = db.Layout()
+    empty.dbu = 0.001
+    empty.create_cell("mac")
+    empty_src, empty_dst = tmp_path / "empty.gds", tmp_path / "empty-out.gds"
+    empty.write(str(empty_src))
+    check_top_harden.clean_gds(empty_src, empty_dst, "mac")
+    blank = db.Layout()
+    blank.read(str(empty_dst))
+    assert blank.cell("mac").bbox().empty()
 
 
 def test_clean_gds_moves_a_cell_drawn_below_its_origin_to_it(tmp_path):

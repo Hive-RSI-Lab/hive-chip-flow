@@ -54,9 +54,11 @@ slid along x by whole sites (no
 further than one stripe pitch) to where the tile's Metal4 stripes reach
 both its supplies past the cell's own Metal4 (power_location); where none
 does, that is a `macro_power_unreachable` finding (no harden runs). With no
-PR boundary, the macro's GDS gets one over what it draws (clean_gds),
-which LibreLane's Magic.StreamOut needs. The recipe - LEF by magic's `lef
-write`, the PDN's Metal3-Metal4 connect, extraction from GDS - is
+PR boundary, or with one that covers only part of it, the macro's GDS
+gets one over what it draws (clean_gds): LibreLane's Magic.StreamOut needs
+one, and magic places the macro by its lower-left.
+The recipe - LEF by magic's `lef write`, the PDN's Metal3-Metal4
+connect, extraction from GDS - is
 docs/spikes/macro_harden.md's, except in two ways. The LEF abstract covers
 everything the macro draws, never a PR boundary smaller than that (one a
 flattened standard cell left behind); magic writing an abstract more than
@@ -213,7 +215,7 @@ def clean_gds(src: Path, dst: Path, cell: str) -> None:
     if not box.empty() and (box.left or box.bottom):
         top.transform(db.Trans(-box.left, -box.bottom))
     pr = layout.find_layer(*PR_BOUNDARY)
-    whole = db.Box(0, 0, box.width(), box.height())
+    whole = db.Box() if box.empty() else db.Box(0, 0, box.width(), box.height())
     if not box.empty() and (pr is None or db.Region(top.shapes(pr)).bbox() != whole):
         pr = layout.layer(*PR_BOUNDARY) if pr is None else pr
         top.shapes(pr).clear()
