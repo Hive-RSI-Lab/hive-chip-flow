@@ -54,7 +54,7 @@ N-well, so a net over a well is not compared, and its netlist is never
 benched. A FasterCap field solve of the same GDS then checks each pair of
 labelled nets, where a wrong coupling can hide in a net's total: past 20% is
 the warning `pex_field_reference_disagree`, which does not fail the gate. It
-covers layouts up to 45 um; past that, or when the solve does not finish, the
+covers layouts up to 29 um on their longest side; past that, or when the solve does not finish, the
 report's `field_reference.status` is "unrun" with the reason. A `pex_corners` corner does not move wire R and C (it moves the
 devices, the passives, the temperature and the supply). `pex_rc_knobs: [c_high]`
 or `all` in spec.yaml adds a run per knob with every R and C scaled by a pinned

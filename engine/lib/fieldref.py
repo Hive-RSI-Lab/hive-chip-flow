@@ -37,8 +37,11 @@ import layoutlib
 # at a mesh of 1e-4 of the layout's box.
 SOLVE_ARGS = ["-b", "-i", "-v", "-m0.0001", "-ap", "-f0.01"]
 # -m is relative to the box, so a larger layout is meshed coarser for the
-# same wires. It has been compared with finer meshes up to a 43 um box.
+# same wires. It has been compared with finer meshes up to a 43 um box. The
+# box is the layout with MARGIN_UM of substrate round it, so the largest
+# layout solved is MAX_BOX_UM less two margins: 29 um.
 MAX_BOX_UM = 45.0
+MARGIN_UM = 8.0
 EXPORT_TIMEOUT = 300.0
 SOLVE_TIMEOUT = 600.0
 MAX_MISMATCH = 0.10  # a pair's two entries, as a share of the larger
@@ -53,9 +56,34 @@ class Unrun(RuntimeError):
     """The field solve gave no matrix to compare with, and why."""
 
 
+def layout_um(gds, topcell: str) -> float:
+    """The longest side of the box round topcell's conductors (diffusion,
+    poly2 and the metals), in um."""
+    import klayout.db as kdb
+
+    ly = kdb.Layout()
+    ly.read(str(gds))
+    cell = ly.cell(topcell)
+    box = kdb.DBox()
+    for layer in kpexlib.TEXT_LAYERS:
+        li = ly.find_layer(layer, 0)
+        if li is not None:
+            box += cell.dbbox(li)
+    return 0.0 if box.empty() else max(box.width(), box.height())
+
+
+def check_size(box: float) -> None:
+    """Refuse a solve box longer than the mesh was checked on."""
+    if box > MAX_BOX_UM:
+        raise Unrun(
+            f"the layout is {box - 2 * MARGIN_UM:.0f} um long, and the "
+            "solve's mesh (relative to its box) was only checked on layouts "
+            f"up to {MAX_BOX_UM - 2 * MARGIN_UM:g} um")
+
+
 def box_um(lst: Path) -> float:
     """The longest side of the solve's own box, in um: every panel of the
-    .lst's .geo files, the substrate's 8 um margin round the cell included.
+    .lst's .geo files, the substrate's MARGIN_UM round the cell included.
     kpex writes them in um, each at offset 0 (a .geo line is T or Q, a name
     and three or four x y z corners)."""
     low, high = [math.inf] * 3, [-math.inf] * 3
@@ -75,7 +103,9 @@ def box_um(lst: Path) -> float:
 
 def export_input(work_dir, gds_path, topcell: str,
                  timeout: float = EXPORT_TIMEOUT) -> Path:
-    """kpex's FasterCap input (.lst) of gds_path, written under work_dir."""
+    """kpex's FasterCap input (.lst) of gds_path, written under work_dir. A
+    layout too large to solve is refused before kpex runs: on a 200 um cell
+    the export alone takes 20 s and writes 75 MB."""
     work_dir = Path(work_dir)
     work_dir.mkdir(parents=True, exist_ok=True)
     gds = work_dir / f"{topcell}.field.gds"
@@ -84,6 +114,7 @@ def export_input(work_dir, gds_path, topcell: str,
     shutil.rmtree(out_dir, ignore_errors=True)
     try:
         kpexlib.prepare_gds(gds_path, gds, topcell)
+        check_size(layout_um(gds, topcell) + 2 * MARGIN_UM)
         proc = layoutlib.run_eda(
             ["python", str(kpexlib.RUNNER), str(work_dir / "deck"), "--pdk",
              "gf180mcuD", "--gds", str(gds), "--cell", topcell,
@@ -176,6 +207,18 @@ def judge(names: list[str], m: list[list[float]]) -> list[str]:
     return why
 
 
+def match_names(names, *known) -> list[str]:
+    """`names` with each net kpex names by several labels ("a,a_in") under
+    the one of them that the first of the `known` sets with any has. Two or
+    none there leave it as it is: which net it is, is not known."""
+    out = []
+    for name in names:
+        labels = set(name.split(","))
+        hits = next((h for h in (labels & set(k) for k in known) if h), ())
+        out.append(next(iter(hits)) if len(hits) == 1 else name)
+    return out
+
+
 def pair_caps(names, m, substrate: str) -> dict[frozenset, float]:
     """{frozenset of two nets: fF}, each the mean of its two entries, with
     kpex's VSUBS joined to `substrate`, magic's net of it."""
@@ -228,7 +271,8 @@ def compare(magic: dict, field: dict, nets, substrate: str, gated: set,
     for net in sorted(nets):
         why = skip.get(net)
         if why is None and net not in solved:
-            why = "the field solve has no net of this name"
+            why = ("the field solve has no net of this name: it names a net "
+                   "by its label in the layout")
         if why is None and net not in magic:
             why = "magic's netlist has no net of this name"
         if why is None:
@@ -264,11 +308,7 @@ def solve_layout(work_dir, gds_path, topcell: str):
     """(names, matrix, log path) of the layout's accepted solve, or Unrun."""
     work_dir = Path(work_dir)
     lst = export_input(work_dir, gds_path, topcell)
-    side = box_um(lst)
-    if side > MAX_BOX_UM:
-        raise Unrun(f"the solve's box is {side:.0f} um long, and its mesh "
-                    f"(relative to the box) was only checked up to "
-                    f"{MAX_BOX_UM:g} um")
+    check_size(box_um(lst))
     log = work_dir / "fastercap.log"
     names, m = matrix(solve(lst, log))
     why = judge(names, m)

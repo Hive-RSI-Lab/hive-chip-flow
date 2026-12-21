@@ -96,6 +96,26 @@ def test_a_crossing_at_0_4_of_its_c_is_a_finding_on_that_term(
     assert "171% apart" in found[0]["msg"]
 
 
+@pytest.mark.parametrize("share,refs", [(0.75, [["a", "b"]]), (0.95, [])],
+                         ids=["44% off", "14% off"])
+def test_the_tolerance_is_20_percent_of_the_smaller(
+        tmp_path, monkeypatch, share, refs):
+    _recorded(monkeypatch, tmp_path)
+    found, _ = _compare(tmp_path, MAGIC.replace(
+        CROSSING, f"C0 b a {7.21598 * share:.5f}f"))
+    assert [v["refs"] for v in found] == refs
+
+
+@pytest.mark.parametrize("name", ["g2_A,A_IN", "g2_a_in,a"])
+def test_a_net_with_two_labels_is_compared_under_magics_name(
+        tmp_path, monkeypatch, name):
+    # kpex joins the labels of a net into one name
+    _recorded(monkeypatch, tmp_path, SOLVED.replace("g2_a", name))
+    found, report = _compare(tmp_path, MAGIC.replace(CROSSING, WRONG))
+    assert [v["refs"] for v in found] == [["a", "b"]]
+    assert report["not_compared"] == []
+
+
 def test_a_crossing_magic_leaves_out_is_a_finding(tmp_path, monkeypatch):
     _recorded(monkeypatch, tmp_path)
     found, _ = _compare(tmp_path, MAGIC.replace(CROSSING + "\n", ""))
@@ -217,7 +237,7 @@ def test_a_layout_past_the_checked_mesh_is_unrun_and_not_solved(
     _recorded(monkeypatch, tmp_path, side=60.0)
     monkeypatch.setattr(fieldref, "solve", lambda *a, **k: pytest.fail(
         "solved a layout its mesh was not checked for"))
-    _unrun(tmp_path, "box is 60 um long")
+    _unrun(tmp_path, "the layout is 44 um long")
 
 
 def _launcher(tmp_path, monkeypatch, body):
@@ -253,17 +273,56 @@ def test_the_solvers_swap_files_do_not_outlive_it(tmp_path, monkeypatch):
 
 
 def test_kpex_writing_no_input_is_unrun(tmp_path, monkeypatch):
-    monkeypatch.setattr(fieldref.kpexlib, "prepare_gds", lambda *a: None)
+    cross_gds(tmp_path / "blk.gds")
     monkeypatch.setattr(
         layoutlib, "run_eda",
         lambda *a, **k: subprocess.CompletedProcess(a, 3, "", "no such step"))
     _unrun(tmp_path, "kpex exited 3 with 0 FasterCap input files: no such step")
 
 
+@pytest.mark.parametrize("code,writes,reason", [
+    (3, True, "kpex exited 3 with 1 FasterCap input files"),
+    (0, False, "kpex exited 0 with 0 FasterCap input files"),
+], ids=["failed after writing", "wrote nothing over an old run"])
+def test_an_input_kpex_did_not_finish_now_is_not_solved(
+        tmp_path, monkeypatch, code, writes, reason):
+    cross_gds(tmp_path / "blk.gds")
+    lst = (tmp_path / "log" / "pex_sim" / "field" / "out" / "blk"
+           / "FasterCap_Input_Files" / "blk.lst")
+    lst.parent.mkdir(parents=True)
+    lst.write_text("an earlier run's\n", encoding="utf-8")
+
+    def kpex(*a, **k):
+        if writes:
+            lst.parent.mkdir(parents=True, exist_ok=True)
+            lst.write_text("half of it\n", encoding="utf-8")
+        return subprocess.CompletedProcess(a, code, "", "")
+    monkeypatch.setattr(layoutlib, "run_eda", kpex)
+    monkeypatch.setattr(fieldref, "solve", lambda *a, **k: pytest.fail(
+        "solved an input kpex did not finish"))
+    _unrun(tmp_path, reason)
+
+
+@pytest.mark.parametrize("wide,size", [(32, "32"), (28, None)])
+def test_a_layout_too_large_to_solve_does_not_reach_kpex(
+        tmp_path, monkeypatch, wide, size):
+    cross_gds(tmp_path / "blk.gds", wide)
+    ran = []
+
+    def kpex(*a, **k):
+        ran.append(a)
+        return subprocess.CompletedProcess(a, 3, "", "")
+    monkeypatch.setattr(layoutlib, "run_eda", kpex)
+    _unrun(tmp_path, f"the layout is {size} um long" if size
+           else "kpex exited 3")
+    assert bool(ran) == (size is None)
+
+
 # ---- the real tools ----------------------------------------------------------
-def cross_gds(path: Path) -> Path:
+def cross_gds(path: Path, wide: float = 16) -> Path:
     """Two 10 um wires crossing at right angles, metal1 `a` under metal2 `b`:
-    nearly all of their C is the plate between them, which magic reads right."""
+    nearly all of their C is the plate between them, which magic reads right.
+    `wide` is the length of `b`."""
     import klayout.db as kdb
 
     layer = layoutlib.GF180_LAYER
@@ -271,7 +330,7 @@ def cross_gds(path: Path) -> Path:
     ly.dbu = 0.001
     top = ly.create_cell("blk")
     for name, box, label in (("metal1", (3, 0, 13, 16), ("a", 8, 1)),
-                             ("metal2", (0, 3, 16, 13), ("b", 1, 8))):
+                             ("metal2", (0, 3, wide, 13), ("b", 1, 8))):
         top.shapes(ly.layer(*layer[name])).insert(kdb.DBox(*box))
         top.shapes(ly.layer(*layoutlib._NET_LABELS[name])).insert(
             kdb.DText(*label))
