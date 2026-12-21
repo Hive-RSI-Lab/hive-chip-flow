@@ -1755,13 +1755,13 @@
  },
  "inputs_at_start": {
   "top_pnl": "dir_text:d06a160c5445858331b4bb32d96cadd531988e185c82faa8d11d68d00f217426",
-  "top_spef": "dir_text:e2ed38e260df593a63c64dc694af15bde3f0a99b5143b92862030f22c5ac0d20",
+  "top_spef": "dir_text:0d1d2cfa1edd124180bd046a0756105adce6b33d22014b9e5f91aed79ecaa96e",
   "top_spec": "json_canonical:ff2d62a33d88a82f3f7624df32fffda80a96e3ae13a19e611ccafbc1dafb330b",
-  "top_macros": "dir_text:78e5775f695bf29904cb7449dda7ba848720a1d3798be719f39ea42c79d73e27",
+  "top_macros": "dir_text:5c13f3eadfab6c5372dc8ffbc716a4dd928221213d7593918273f02127748bf5",
   "analog_spec": "json_canonical:bea97fb251ebda8c3059ca750c9247e051bdd64946a521b40eb21ee20fe77e64",
   "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2"
  },
  "strength_at_start": 0,
- "recorded_ts": "2026-12-21T12:22:05",
- "attempts": 13
+ "recorded_ts": "2026-12-21T15:09:51",
+ "attempts": 14
 }

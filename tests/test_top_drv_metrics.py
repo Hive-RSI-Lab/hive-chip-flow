@@ -181,6 +181,10 @@ def test_top_harden_fails_a_finished_harden_on_its_slew(tmp_path, monkeypatch,
                         lambda ws: (tmp_path / "top", spec))
     monkeypatch.setattr(check_top_harden, "unpowered_supplies", lambda m: [])
     monkeypatch.setattr(check_top_harden.ttlib, "spec_tiles", lambda s: "1x2")
+    # #700's em_ir bench and feed solve need real tools: tests/test_feedlib.py
+    monkeypatch.setattr(check_top_harden, "macro_supply_ma", lambda w, s: {})
+    monkeypatch.setattr(check_top_harden, "feed_check",
+                        lambda *a: ({}, []))
     inner = {"top": TOP, "run_dir": str(run), "violations": [],
              "signoff_metrics": {}}
     monkeypatch.setattr(check_harden, "run", lambda argv: (dict(inner), None))

@@ -104,6 +104,18 @@ per-corner table. Pins on the ua[k] pad nets are listed there as
 analog pad, only LibreLane's default input drive and output load for every
 port, which no analog tile meets at ss.
 
+The tile's power feed to each macro is judged too (#700). Before the
+harden, the analog side's fresh em_ir record (a pass, or a fail on its own
+limits) gives the current each supply pin draws at its worst corner; with
+none, its bench runs here, and a bench that does not run or drives no
+current into the macro's vdd pin is a refusal. After it, that current is
+loaded on the macro's pin shapes in the final ODB's VPWR and VGND grids and
+solved as resistors from the full-height Metal4 ports (feedlib, OpenROAD's
+PSM netlist). A wire or via over its em_limits.yaml limit, or the drop at
+the macro plus the flow's ir__drop__worst over the IR budget (gates.yaml,
+or harden_signoff.ir_budget_pct), is `macro_feed_over`; the report's
+`power_feed` holds each net's current, drop and worst wire and via.
+
 A macro's non-clock outputs are never buffered (#191): repair_design would
 buffer such a net over and over until the job runs out of memory. Before
 the harden, a synthesis probe (check_harden.run --to Yosys.Synthesis, run
@@ -141,10 +153,13 @@ ENGINE = SCRIPTS.parent
 sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(ENGINE / "lib"))
 import checklib  # noqa: E402
+import emirlib  # noqa: E402
+import feedlib  # noqa: E402
 import layoutlib  # noqa: E402
 import macrolib  # noqa: E402
 import netlistlib  # noqa: E402
 import speclib  # noqa: E402
+import statelib  # noqa: E402
 import ttlib  # noqa: E402
 import yaml  # noqa: E402
 from checklib import CheckError  # noqa: E402
@@ -1586,6 +1601,239 @@ def analog_pad_pins(macros: list[dict]) -> frozenset:
         f"{m['instance']}/{pin}" for m in macros for pin in m.get("ua", {})])
 
 
+FEED_NETS = (("VPWR", "vdd"), ("VGND", "vss"))
+
+
+def em_ir_record(analog: Path) -> dict:
+    """The analog side's recorded em_ir result (reports/recorded/
+    gate-em_ir.json), when state.json holds it as a finished run (a pass,
+    or a fail on its own limits, whose bench still ran and drew the
+    block's current) that is fresh against the analog workspace as it is
+    now and carries the supply currents; otherwise a CheckError, on which
+    em_ir_supply runs the bench instead. top_harden reads the record
+    rather than running the bench again (a block's transient em_ir bench
+    takes minutes per corner); a record that no longer matches its inputs
+    is stale by the same hashes every other gate is judged by, and is
+    never loaded (#700)."""
+    rerun = (f"run the analog side's em_ir gate (chip-flow gate --gate em_ir "
+             f"--skill ade --workspace {analog.name}) and harden again")
+    state = analog / "state.json"
+    if not state.is_file():
+        raise CheckError(f"no {state}: the analog side has no recorded "
+                         f"em_ir result to load the macro's power feed "
+                         f"with; {rerun}")
+    data = checklib.load_json(state, "state.json")
+    entry = (data.get("gates") or {}).get("em_ir") or {}
+    if entry.get("status") not in ("pass", "fail"):
+        raise CheckError(f"the analog side's em_ir gate is "
+                         f"{entry.get('status') or 'not recorded'}, not a "
+                         f"finished run, so the tile's power feed to the "
+                         f"macro has no current to be judged at; {rerun}")
+    verdict = statelib.freshness_report(data, analog)["gates"]["em_ir"]
+    if not verdict.get("fresh"):
+        why = ", ".join(verdict.get("changed_inputs") or []) or \
+            "stale marks or strength"
+        raise CheckError(f"the analog side's em_ir record is stale ({why}), "
+                         f"so the current it gives the macro's power feed "
+                         f"may not be the block's; {rerun}")
+    path = analog / "reports" / "recorded" / "gate-em_ir.json"
+    rec = checklib.load_json(path, "gate-em_ir.json") if path.is_file() \
+        else {}
+    ts = (entry.get("last") or {}).get("ts")
+    if rec.get("recorded_ts") != ts:
+        raise CheckError(f"{path} is not the em_ir result state.json "
+                         f"records (ts {rec.get('recorded_ts')!r}, not "
+                         f"{ts!r}); {rerun}")
+    # gate.py records what a check reports beyond the standard envelope
+    # under "facts", so the bench's supply currents are there, not at the
+    # record's top level
+    facts = rec.get("facts") or {}
+    if "supply_ma_worst" not in facts:
+        raise CheckError(f"the analog side's em_ir record ({ts}) predates "
+                         f"the supply currents the macro's power feed is "
+                         f"judged at; {rerun}")
+    return {**facts, "status": rec.get("status"), "recorded_ts": ts}
+
+
+def em_ir_supply(analog: Path) -> dict:
+    """The analog block's em_ir supply currents: its fresh em_ir record
+    when there is one (em_ir_record), else its em_ir bench run here
+    on the block as it is now (check_analog_em_ir). A block whose
+    transient bench takes minutes per corner hardens its top from the record
+    without running it again; a block with no fresh record (a scratch copy,
+    an edited bench) is loaded with what its bench draws now, never with a
+    stale record. `from` says which: the record's ts, or "bench"."""
+    try:
+        rec = em_ir_record(analog)
+    except CheckError as exc:
+        why = str(exc).split("; run the analog side")[0]
+        import check_analog_em_ir
+        try:
+            payload, _out = check_analog_em_ir.run(
+                ["--workspace", str(analog)])
+        except CheckError as exc2:
+            raise CheckError(
+                f"{why}, and the analog block's em_ir bench, which gives the "
+                "current the tile's power feed to the macro is judged at, "
+                f"did not run here either: {exc2}") from exc2
+        return {**payload, "from": "bench"}
+    return {**rec, "from": rec.get("recorded_ts")}
+
+
+def macro_supply_ma(ws: Path, spec: dict) -> dict:
+    """{instance: {VPWR: mA, VGND: mA, corner, ir: {VPWR: mA, VGND: mA},
+    tran: bool}}: the current the analog block's em_ir bench draws through
+    its supply pins at its worst corner (check_analog_em_ir's
+    supply_ma_worst), from the analog side's fresh em_ir record or, with
+    none, its bench run now (em_ir_supply). VPWR carries the vdd pin's
+    current; VGND, which the bench grounds, carries everything the bench's
+    sources put into the block's pins (no less than vdd's). A block with a
+    transient bench is loaded with the larger of that and its transient's
+    current (supply_tran_worst): VPWR/VGND, which the wires and vias are
+    judged at, take the pulsed rules' one current (emirlib.pulsed_stat of
+    the mean, RMS and peak), and `ir`, which the drop is taken at, the peak.
+    A bench that drives no current into the vdd pin, or draws none through
+    it, is a refusal: the feed would be judged at no load and pass with
+    nothing judged."""
+    payload = em_ir_supply(ws / "analog")
+    worst = payload.get("supply_ma_worst") or {}
+    limits = emirlib.load_limits()
+    out = {}
+    for m in spec["macros"]:
+        vdd = m["power"]["vdd"]
+        row = worst.get(vdd)
+        if row is None:
+            raise CheckError(
+                f"the analog block's em_ir bench drives no current into "
+                f"{m['cell']}'s supply pin {vdd} (it reports {sorted(worst)}),"
+                " so the tile's power feed to the macro has no load to be "
+                f"judged at: drive {vdd} from a voltage source at the top of "
+                "the em_ir bench (layout_ref/<cell>_emir_tb.cir)")
+        ivdd = abs(row["ma"])
+        ivss = max(ivdd, sum(max(0.0, r["ma"]) for r in worst.values()))
+        load = {"VPWR": ivdd, "VGND": ivss, "corner": row["corner"],
+                "ir": {"VPWR": ivdd, "VGND": ivss}, "tran": False,
+                "from": payload.get("from")}
+        tran = payload.get("supply_tran_worst")
+        if tran:
+            tvdd = tran["pins"].get(vdd)
+            if tvdd is None:
+                raise CheckError(
+                    f"the analog block's transient em_ir bench drives no "
+                    f"current into {m['cell']}'s supply pin {vdd}, so the "
+                    "tile's power feed to the macro has no transient load "
+                    f"to be judged at: drive {vdd} from a voltage source at "
+                    "the top of layout_ref/<cell>_emir_tran_tb.cir")
+            tvss = {k: max(tvdd[k], tran["return"][k]) for k in tvdd}
+            for net, t in (("VPWR", tvdd), ("VGND", tvss)):
+                load[net] = max(load[net], emirlib.pulsed_stat(
+                    t["mean"], t["rms"], t["peak"], limits))
+                load["ir"][net] = max(load["ir"][net], t["peak"])
+            load["tran"] = True
+        if load["VPWR"] <= 0:
+            raise CheckError(
+                f"the analog block's em_ir bench draws no current through "
+                f"{m['cell']}'s supply pin {vdd} (0 mA at corner "
+                f"{row['corner']}), so the tile's power feed to the macro "
+                "would be judged at no load and pass with nothing judged: "
+                f"bias the block in its em_ir bench as it runs on the tile, "
+                f"with {vdd} drawing its operating current")
+        out[m["instance"]] = load
+    return out
+
+
+def feed_check(odb: Path, work: Path, spec: dict, loads: dict,
+               metrics: dict) -> tuple[dict, list]:
+    """(facts, violations): each macro's supply current solved through the
+    final layout's VPWR and VGND grids (feedlib); a wire or via over its
+    em_limits.yaml limit, or the drop at the macro plus the flow's own
+    ir__drop__worst over the IR budget, is `macro_feed_over` (#700)."""
+    if not odb.is_file():
+        raise CheckError(f"the finished harden wrote no {odb.name} under "
+                         f"{odb.parent}: the macro's power feed can't be "
+                         "solved")
+    signoff = speclib.harden_signoff(spec) or {}
+    rule = yaml.safe_load(check_harden_gates().read_text(encoding="utf-8"))[
+        "harden_metrics"]["ir__drop__worst"]
+    pct = signoff.get("ir_budget_pct", rule["max_pct_vdd"])
+    drop0 = metrics.get("ir__drop__worst")
+    worst_v = metrics.get(rule["vdd_metric"])
+    judged_ir = isinstance(drop0, (int, float)) and isinstance(
+        worst_v, (int, float))
+    limits, cuts = emirlib.load_limits(), feedlib.cut_table()
+    facts, violations = {}, []
+    for m in spec["macros"]:
+        inst, load = m["instance"], loads[m["instance"]]
+        try:
+            solved = feedlib.probe(odb, inst, [n for n, _s in FEED_NETS],
+                                   work / inst)
+            rows = {net: feedlib.judge(
+                net, solved, load[net] * 1e-3, POWER_PORT_EDGE_UM, limits,
+                cuts, load.get("ir", {}).get(net, load[net]) * 1e-3)
+                for net, _side in FEED_NETS}
+        except feedlib.FeedError as exc:
+            raise CheckError(f"the tile's power feed to {inst} was not "
+                             f"solved: {exc}") from exc
+        facts[inst] = {"corner": load["corner"],
+                       "current_from": load.get("from"), **rows}
+        for net, side in FEED_NETS:
+            r, pin = rows[net], f"{inst}.{m['power'][side]}"
+            what = (f"{pin}'s {r['current_ma']:.3g} mA (the em_ir bench's "
+                    f"worst, corner {load['corner']}"
+                    + ("; with its transient, the pulsed rules' current"
+                       if load.get("tran") else "") + f") through {net}")
+            w = r["worst_wire"]
+            if w and w["ratio"] > 1:
+                violations.append(checklib.violation(
+                    "top_harden", "error", None, m["cell"], "macro_feed_over",
+                    [net, pin], f"{what}: the {w['layer']} wire from "
+                    f"({w['from_um'][0]:.2f}, {w['from_um'][1]:.2f}) to "
+                    f"({w['to_um'][0]:.2f}, {w['to_um'][1]:.2f}) um, "
+                    f"{w['width_um']:.2f} um wide, carries {w['ma']:.3g} mA, "
+                    f"over its {w['limit_ma']:.3g} mA (em_limits.yaml); "
+                    f"{r['wires_over']} {net} wire segment(s) are over. Feed "
+                    "the macro from more stripes: a Metal4 stripe of each "
+                    "supply across the macro's own strap, or a wider strap",
+                    SCRIPT, net=net, segment=w))
+            c = r["worst_cut"]
+            if c and c["ratio"] > 1:
+                violations.append(checklib.violation(
+                    "top_harden", "error", None, m["cell"], "macro_feed_over",
+                    [net, pin], f"{what}: the {c['cut']} array of "
+                    f"{c['cuts']} cut(s) at ({c['at_um'][0]:.2f}, "
+                    f"{c['at_um'][1]:.2f}) um carries {c['ma']:.3g} mA, over "
+                    f"its {c['limit_ma']:.3g} mA (em_limits.yaml); "
+                    f"{r['cuts_over']} {net} via(s) are over. Feed the macro "
+                    "from more stripes so no one via carries it all",
+                    SCRIPT, net=net, segment=c))
+            if judged_ir:
+                rail = worst_v + drop0
+                limit = rail * pct / 100.0
+                drop = r["drop_mv"] * 1e-3 + drop0
+                r["ir_v"], r["ir_limit_v"] = round(drop, 6), round(limit, 6)
+                if drop > limit:
+                    violations.append(checklib.violation(
+                        "top_harden", "error", None, m["cell"],
+                        "macro_feed_over", [net, pin],
+                        f"{what}: {r['drop_mv']:.3g} mV drop at the macro "
+                        + (f"at its {r['ir_ma']:.3g} mA peak "
+                           if load.get("tran") else "") +
+                        f"plus the flow's ir__drop__worst {drop0:g} V is "
+                        f"{drop:.3g} V, over {pct:g}% of {rail:g} V "
+                        f"({limit:.3g} V). Feed the macro from more stripes",
+                        SCRIPT, net=net, drop_v=drop, limit_v=limit))
+            else:
+                # check_harden's signoff_metric_missing already fails the
+                # gate on the missing number
+                r["ir_v"] = "not judged: metrics.json has no ir__drop__worst"
+    return facts, violations
+
+
+def check_harden_gates() -> Path:
+    import check_harden
+    return check_harden.GATES_YAML
+
+
 def run(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--workspace", required=True, help="msde block workspace")
@@ -1716,6 +1964,7 @@ def run(argv=None):
             if m["instance"] in clock_nets:
                 m["clock_nets"] = clock_nets[m["instance"]]
         write_top_spec(top, spec)
+    loads = macro_supply_ma(ws, spec)
     # compared with the recorded top_harden, not the digital block's harden
     # (#340): gate.py replaces gate-top_harden.json only after this returns
     inner, _out = check_harden.run([
@@ -1755,6 +2004,12 @@ def run(argv=None):
             analog_pads=analog_pad_pins(macros))
         facts["drv_metrics"] = drv_table
         violations += drv_violations
+        odb = metrics_path.parent / "odb" / f"{ttlib.wrapper_name(spec)}.odb"
+        feed, feed_violations = feed_check(
+            odb, top / "harden" / "feed", spec, loads,
+            json.loads(metrics_path.read_text(encoding="utf-8")))
+        facts["power_feed"] = feed
+        violations += feed_violations
     final_nl = (top / "harden" / "runs" / check_harden.RUN_TAG / "final" / "nl"
                 / f"{ttlib.wrapper_name(spec)}.nl.v")
     if final_nl.is_file():

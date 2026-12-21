@@ -414,8 +414,13 @@ def test_only_clock_jitter_and_cover_points_are_optional_kinds():
     # its own: make it here, deliberately. cover_points (#80b): cover/ is
     # optional per block, and a cover record made before the kind existed
     # read no cover/ either; the rule above still stales it once one exists.
+    # analog_tb, analog_layout_ref and analog_em_ir (#700): msde top_harden
+    # reads the analog side's em_ir result, run from a bench in whichever of
+    # the first two holds it, so a block keeps one of them, and a record
+    # made before #700 read none of the three.
     assert statelib.optional_kinds(statelib.load_map()) == {
-        "clock_jitter", "cover_points"}
+        "clock_jitter", "cover_points", "analog_tb", "analog_layout_ref",
+        "analog_em_ir"}
 
 
 def test_gate_freshness_unknown_gate_never_fresh():
