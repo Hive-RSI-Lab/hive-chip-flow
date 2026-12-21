@@ -425,6 +425,18 @@ def test_the_macro_load_is_its_benchs_worst_supply_current(monkeypatch,
         check_top_harden.macro_supply_ma(tmp_path, SPEC)
 
 
+def _recorded(facts: dict, failing: bool = False) -> dict:
+    """An em_ir record as gate.py writes it: the check's report through
+    gate.evaluate, which keeps what a check reports beyond the standard
+    envelope under "facts", stamped with state.json's ts."""
+    import gate
+    report = {"script": "check_analog_em_ir", "status": "ok", "counts": {},
+              "violations": [{"severity": "error", "kind": "em_over"}]
+              if failing else [], **facts}
+    return {**gate.evaluate("em_ir", {"fail_severities": ["error"]}, report),
+            "recorded_ts": "2026-01-02T03:04:05"}
+
+
 def test_a_record_counts_only_when_fresh_finished_and_current(monkeypatch,
                                                                tmp_path):
     import check_top_harden
@@ -456,20 +468,25 @@ def test_a_record_counts_only_when_fresh_finished_and_current(monkeypatch,
         check_top_harden.em_ir_record(analog)
     rec = analog / "reports" / "recorded" / "gate-em_ir.json"
     rec.parent.mkdir(parents=True)
-    rec.write_text(json.dumps({"recorded_ts": "2026-01-02T03:04:05",
-                               "status": "pass"}))
+    rec.write_text(json.dumps(_recorded({})))
     with pytest.raises(CheckError, match="predates the supply currents"):
         check_top_harden.em_ir_record(analog)
-    rec.write_text(json.dumps({"recorded_ts": "2026-01-02T03:04:05",
-                               "status": "pass", "supply_ma_worst": {}}))
-    assert check_top_harden.em_ir_record(analog)["supply_ma_worst"] == {}
+    # the currents only count where gate.py records them, under "facts"
+    rec.write_text(json.dumps({**_recorded({}), "supply_ma_worst": {}}))
+    with pytest.raises(CheckError, match="predates the supply currents"):
+        check_top_harden.em_ir_record(analog)
+    rec.write_text(json.dumps(_recorded({"supply_ma_worst": {}})))
+    got = check_top_harden.em_ir_record(analog)
+    assert got["supply_ma_worst"] == {}
+    assert got["recorded_ts"] == "2026-01-02T03:04:05"
     # a fail on the block's own em limits still ran its bench and drew its
     # current, so its supply currents load the feed without a re-run
     state("fail")
     worst = {"vdd": {"ma": 0.6, "corner": "ss"}}
-    rec.write_text(json.dumps({"recorded_ts": "2026-01-02T03:04:05",
-                               "status": "fail", "supply_ma_worst": worst}))
-    assert check_top_harden.em_ir_record(analog)["supply_ma_worst"] == worst
+    rec.write_text(json.dumps(_recorded({"supply_ma_worst": worst},
+                                        failing=True)))
+    got = check_top_harden.em_ir_record(analog)
+    assert got["supply_ma_worst"] == worst and got["status"] == "fail"
 
 
 def test_a_bench_that_draws_no_supply_current_is_a_refusal(monkeypatch,

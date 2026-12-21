@@ -1634,11 +1634,15 @@ def em_ir_record(analog: Path) -> dict:
         raise CheckError(f"{path} is not the em_ir result state.json "
                          f"records (ts {rec.get('recorded_ts')!r}, not "
                          f"{ts!r}); {rerun}")
-    if "supply_ma_worst" not in rec:
+    # gate.py records what a check reports beyond the standard envelope
+    # under "facts", so the bench's supply currents are there, not at the
+    # record's top level
+    facts = rec.get("facts") or {}
+    if "supply_ma_worst" not in facts:
         raise CheckError(f"the analog side's em_ir record ({ts}) predates "
                          f"the supply currents the macro's power feed is "
                          f"judged at; {rerun}")
-    return rec
+    return {**facts, "status": rec.get("status"), "recorded_ts": ts}
 
 
 def em_ir_supply(analog: Path) -> dict:
