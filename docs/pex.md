@@ -38,8 +38,9 @@ both layouts' solves are refused, whichever net it is.
 
 What still gets through:
 
-- A row about a quarter off or less. Scaled by 0.75, the VSUBS row is
-  accepted; by 1.3, those of `0`, bmsb and blsb on r2r_dac.
+- A row up to about a quarter low or a third high. Scaled by 0.75, the VSUBS
+  row is accepted; by 1.3, those of `0`, bmsb and blsb on r2r_dac. Such a row
+  shifts a compared figure by at most about 16 %, under the 20 % tolerance.
 - An error that is the same in a pair's two entries and at both meshes: none
   of these tests can see it.
 
