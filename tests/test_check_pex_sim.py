@@ -35,9 +35,12 @@ REAL_CROSSCHECK = check_pex_sim.extractor_crosscheck
 def _no_kpex_outside_slow_tests(request, monkeypatch):
     """The fast tests stub magic, so there is no GDS for kpex to extract:
     they stub the cross-check too (its own tests below call
-    REAL_CROSSCHECK). The slow tests run the real one."""
+    REAL_CROSSCHECK), and the field solve, whose tests are in
+    test_fieldref.py. The slow tests run the real ones."""
     if request.node.get_closest_marker("slow") is None:
         monkeypatch.setattr(check_pex_sim, "extractor_crosscheck",
+                            lambda *a, **k: ([], {"stubbed": True}))
+        monkeypatch.setattr(check_pex_sim, "field_reference",
                             lambda *a, **k: ([], {"stubbed": True}))
 
 
@@ -366,12 +369,27 @@ def _crosscheck_agrees(out, nets):
     assert nets <= {r["net"] for r in out["extractor_crosscheck"]["nets"]}
 
 
+def _errors(out):
+    """The findings that fail the gate's row: all but the field solve's
+    warnings about a coupling magic reads wrong."""
+    return [v for v in out["violations"] if v["severity"] == "error"]
+
+
+def _field_pairs(out):
+    """The couplings pex_field_reference_disagree names, of a solve that
+    ran."""
+    assert out["field_reference"]["status"] == "run", out["field_reference"]
+    return {tuple(v["refs"]) for v in out["violations"]
+            if v["kind"] == "pex_field_reference_disagree"}
+
+
 @pytest.mark.slow
 def test_clean_mirror_pex_sim_passes(tmp_path):
     ws = make_ws(tmp_path, "mirror")
     code, out = run_json(["--workspace", str(ws)], tmp_path)
-    assert code == 0, out
-    assert out["violations"] == []
+    assert _errors(out) == [], out
+    assert _field_pairs(out) == {("iout", "iref_node")}
+    assert code == 1
     assert out["parasitics"]["r"] > 0 and out["parasitics"]["c"] > 0
     assert set(out["measured"]) == {"vdrop", "f3db"}
     # no sim_pvt record in a scratch ws: the whole sweep, and it passes
@@ -428,8 +446,14 @@ def test_long_output_line_fails_pex_sim(tmp_path):
 def test_clean_comparator_symmetric_nets_pass(tmp_path):
     ws = make_ws(tmp_path, "comparator")
     code, out = run_json(["--workspace", str(ws)], tmp_path)
-    assert code == 0, out
-    assert not [v for v in out["violations"] if v["kind"] == "symmetry_violated"]
+    assert _errors(out) == [], out
+    # magic reads the clock's thin couplings and the two outputs' low
+    assert _field_pairs(out) == {
+        ("clk", "inn"), ("clk", "inp"), ("clk", "outn"), ("clk", "outp"),
+        ("outn", "outp")}
+    assert code == 1
+    assert gate.evaluate("pex_sim", _pex_sim_gate_row(), out)[
+        "status"] == "pass"
     pairs = {tuple(e["nets"]): e for e in out["symmetry"]}
     assert set(pairs) == {("outp", "outn"), ("inp", "inn")}
     for e in pairs.values():
@@ -1349,7 +1373,7 @@ def test_via_chain_that_r_high_misses_fails_at_hrhc_and_a_plain_line_does_not(
     _plant(chain, "plant_pex_via_chain_fails_at_hrhc.py")
     code, out = run_json(["--workspace", str(chain)], tmp_path)
     assert code == 1, out
-    [v] = out["violations"]
+    [v] = _errors(out)
     assert set(v["refs"]) == {"f3db", "ss", "hrhc"}
     [knob] = out["rc_knobs"]
     assert (knob["knob"], knob["corner"]) == ("r_high", "ss")

@@ -38,6 +38,19 @@ row's two values). The tolerance is not widened for it. A net over an N-well, an
 are not compared (kpex models no well); the report lists them, and every
 row, in `extractor_crosscheck`. kpex failing to run is a refusal.
 
+Both extractors work from the same kind of per-length table, so they can read
+one coupling wrong together, and a wrong coupling hides in a net's total. So
+magic's C is also held against a FasterCap field solve of the same GDS
+(engine/lib/fieldref.py), each pair of labelled nets apart, and a pair more
+than kpexlib.TOLERANCE apart, or that one of the two leaves out, is a
+`pex_field_reference_disagree` warning with both figures. The pairs the solve
+cannot judge are listed with the reason in `field_reference.not_compared`:
+nets over an N-well and the substrate of a block with one, a pair a capacitor
+or resistor joins, and a gate's C to the substrate. A solve that did not
+finish, or whose matrix no layout could have, or of a layout too large for
+the checked mesh, is `field_reference.status` "unrun" with its reason: it is
+no finding, and it is not a pass of this comparison.
+
 Then it runs the block's post-layout bench, `tb/<block>_pex_tb.cir` or
 `layout_ref/<block>_pex_tb.cir`, against the extracted netlist at each
 corner of its corner set (below), and checks every value the bench prints
@@ -245,6 +258,7 @@ sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(ENGINE / "lib"))
 import checklib  # noqa: E402
 import corners as corners_mod  # noqa: E402
+import fieldref  # noqa: E402
 import filllib  # noqa: E402
 import kpexlib  # noqa: E402
 import layoutlib  # noqa: E402
@@ -685,6 +699,62 @@ def extractor_crosscheck(ws: Path, gds_path: Path, topcell: str,
 # ---- symmetric nets ----------------------------------------------------------
 def _net_of(node: str) -> str:
     return layoutlib._pex_net(node).lower()
+
+
+def field_reference(ws: Path, gds_path: Path, topcell: str, rel_gds: str,
+                    ref_text: str, magic_text: str, ext_path: Path
+                    ) -> tuple[list[dict], dict]:
+    """magic against a FasterCap solve (fieldref) of the same GDS, each pair
+    of labelled nets apart: a wrong coupling hides in a net's total, and
+    kpex 2.5D can read it wrong the same way magic does. Returns the
+    `pex_field_reference_disagree` warnings and the report's
+    `field_reference`. A solve that gives no usable matrix is `unrun` with
+    its reason: no finding, and not a pass."""
+    wdir = ws / "log" / "pex_sim" / "field"
+    ext_text = Path(ext_path).read_text(encoding="utf-8", errors="replace")
+    substrate = kpexlib.substrate_net(ext_text) or fieldref.SUBSTRATE
+    try:
+        names, m, log = fieldref.solve_layout(wdir, gds_path, topcell)
+    except fieldref.Unrun as exc:
+        return [], {"status": "unrun", "reason": str(exc)}
+    drawn = element_nodes(ref_text) - {topcell.lower()}
+    labelled = {n for n in drawn if not _auto_name(n)}
+    wells = kpexlib.well_nets(ext_text) - {substrate}
+    skip = {n: "an N-well net: the solve has no well" for n in wells}
+    if wells:
+        skip[substrate] = ("the substrate of a block with an N-well: the "
+                           "solve has no well")
+    gated, joined, fet_pairs = fieldref.device_nets(
+        netlistlib.parse_devices(magic_text), _net_of)
+    pm = net_parasitics(magic_text, labelled | {substrate})
+    # a net magic has no C and no device for is one it does not have
+    pm = {n: row for n, row in pm.items() if row["c_to"] or row["terminals"]}
+    result = fieldref.compare(
+        pm, fieldref.pair_caps(names, m, substrate), labelled, substrate,
+        gated, skip, {pair: f"a {model} joins them, and its model has the C "
+                      "between its ends" for pair, model in joined.items()})
+    tol = result["tolerance"]
+    findings = []
+    for row in result.pop("disagree"):
+        a, b = row["nets"]
+        mc, fc = row["magic_ff"], row["field_ff"]
+        diff = ("one of them is zero" if row["off"] is None
+                else f"{row['off'] * 100:.0f}% apart")
+        gate = ("; they are the gate and the source or drain of a fet, and "
+                "the solve's figure includes the gate's side fringe to the "
+                "diffusion, part of which the model's overlap C may hold"
+                if frozenset((a, b)) in fet_pairs else "")
+        findings.append(checklib.violation(
+            "pex_sim", "warning", rel_gds, topcell,
+            "pex_field_reference_disagree", [a, b],
+            f"the coupling C between {a} and {b}: magic {mc} fF, a field "
+            f"solve of the same layout {fc} fF ({diff}; the tolerance is "
+            f"{tol * 100:.0f}% of the smaller{gate}) - the bench ran with "
+            "magic's figure", "FasterCap", magic_ff=mc, field_ff=fc))
+    return findings, {
+        "status": "run", **result, "substrate": substrate,
+        "unlabelled": sorted(n for n in names if _auto_name(n)),
+        "log": str(log.relative_to(ws))}
 
 
 def net_parasitics(pex_text: str, nets) -> dict[str, dict]:
@@ -1577,8 +1647,13 @@ def _run(argv, partial: dict):
         ws, gds_path, topcell, rel_gds, ref_text, ref_pins, bench_text,
         raw_text, work_dir / f"{topcell}.ext")
     violations += crossed
+    solved, field_ref = field_reference(ws, gds_path, topcell, rel_gds,
+                                        ref_text, raw_text,
+                                        work_dir / f"{topcell}.ext")
+    violations += solved
     partial.update(extracted=str(extracted.relative_to(ws)),
-                   parasitics=parasitics, extractor_crosscheck=crosscheck)
+                   parasitics=parasitics, extractor_crosscheck=crosscheck,
+                   field_reference=field_ref)
 
     corner_names = [c["name"] for c in corner_list]
     rel_bounds = str(bounds_path.relative_to(ws))
@@ -1628,7 +1703,8 @@ def _run(argv, partial: dict):
             gds=rel_gds,
             extracted=str(extracted.relative_to(ws)), parasitics=parasitics,
             measured={}, corners=corner_names, corner_source=source,
-            extractor_crosscheck=crosscheck, **corner_facts)
+            extractor_crosscheck=crosscheck, field_reference=field_ref,
+            **corner_facts)
         return payload, args.out
 
     pad_runs: list[dict] = []
@@ -1921,6 +1997,7 @@ def _run(argv, partial: dict):
         parasitics=parasitics, measured=measured, corners=corner_names,
         corner_source=source, measured_by_corner=by_corner,
         not_scored=not_scored, extractor_crosscheck=crosscheck,
+        field_reference=field_ref,
         **corner_facts,
         **({"symmetry": symmetry} if symmetry else {}),
         **({"rc_knobs": rc_runs} if rc_runs else {}),

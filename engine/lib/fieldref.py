@@ -1,0 +1,278 @@
+"""fieldref.py - a field solve as pex_sim's third reading of a layout's C
+(docs/design.md 1.5, "### M9."; issue #702).
+
+magic and kpex 2.5D work a coupling out from the same per-length tables, so
+both can read a net a third low and agree. This module solves the same
+layout with FasterCap, which does not use those tables, and compares magic's
+C with it one pair of nets at a time.
+
+  - export_input: kpex writes the FasterCap input of the GDS (kpexlib's
+    prepared copy, kpex_runner's --fastercap-input-only). kpex's own solve is
+    not used: it starts on a coarse mesh and stops when two passes agree,
+    which can leave self C figures that are negative.
+  - solve: one FasterCap pass on one fixed mesh (SOLVE_ARGS).
+  - judge: a matrix is used only if a real layout could have it: no self C
+    at or below zero, no positive off-diagonal, each pair's two entries
+    alike, no net coupled to the others by more than its self C.
+  - compare: magic's pairs against the solve's.
+
+Everything that stops short of an accepted matrix is an Unrun with its
+reason. The caller lists that: a solve that did not finish is not a pass.
+"""
+from __future__ import annotations
+
+import math
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+import checklib
+import kpexlib
+import layoutlib
+
+# One pass (-ap gives the preconditioner, -f0.01 the solver's own tolerance)
+# at a mesh of 1e-4 of the layout's box.
+SOLVE_ARGS = ["-b", "-i", "-v", "-m0.0001", "-ap", "-f0.01"]
+# -m is relative to the box, so a larger layout is meshed coarser for the
+# same wires. It has been compared with finer meshes up to a 43 um box.
+MAX_BOX_UM = 45.0
+EXPORT_TIMEOUT = 300.0
+SOLVE_TIMEOUT = 600.0
+MAX_MISMATCH = 0.10  # a pair's two entries, as a share of the larger
+MAX_EXCESS = 0.10    # a net's couplings over its self C
+SUBSTRATE = "vsubs"  # kpex's name for it, lowercased
+
+_MATRIX_RE = re.compile(r"Dimension (\d+) x \d+\r?\n((?:g\d+_.*\n?)+)")
+_FET_RE = re.compile(r"^[np]fet", re.I)
+
+
+class Unrun(RuntimeError):
+    """The field solve gave no matrix to compare with, and why."""
+
+
+def box_um(lst: Path) -> float:
+    """The longest side of the solve's own box, in um: every panel of the
+    .lst's .geo files, the substrate's 8 um margin round the cell included.
+    kpex writes them in um, each at offset 0 (a .geo line is T or Q, a name
+    and three or four x y z corners)."""
+    low, high = [math.inf] * 3, [-math.inf] * 3
+    for geo in lst.parent.glob("*.geo"):
+        for line in geo.read_text(encoding="utf-8").splitlines():
+            parts = line.split()
+            if not parts or parts[0] not in ("T", "Q"):
+                continue
+            corners = 3 if parts[0] == "T" else 4
+            for k, x in enumerate(map(float, parts[2:2 + 3 * corners])):
+                low[k % 3] = min(low[k % 3], x)
+                high[k % 3] = max(high[k % 3], x)
+    if low[0] > high[0]:
+        raise Unrun(f"kpex's FasterCap input {lst.name} has no panels")
+    return max(h - lo for h, lo in zip(high, low))
+
+
+def export_input(work_dir, gds_path, topcell: str,
+                 timeout: float = EXPORT_TIMEOUT) -> Path:
+    """kpex's FasterCap input (.lst) of gds_path, written under work_dir."""
+    work_dir = Path(work_dir)
+    work_dir.mkdir(parents=True, exist_ok=True)
+    gds = work_dir / f"{topcell}.field.gds"
+    layoutlib.fresh(gds)
+    out_dir = work_dir / "out"
+    shutil.rmtree(out_dir, ignore_errors=True)
+    try:
+        kpexlib.prepare_gds(gds_path, gds, topcell)
+        proc = layoutlib.run_eda(
+            ["python", str(kpexlib.RUNNER), str(work_dir / "deck"), "--pdk",
+             "gf180mcuD", "--gds", str(gds), "--cell", topcell,
+             "--fastercap-input-only", "--out_dir", str(out_dir)],
+            cwd=work_dir, timeout=timeout)
+    except (kpexlib.KpexError, layoutlib.LayoutError) as exc:
+        raise Unrun(f"kpex wrote no FasterCap input: {exc}") from exc
+    (work_dir / "export.log").write_text(proc.stdout + proc.stderr,
+                                         encoding="utf-8")
+    found = sorted(out_dir.glob("*/FasterCap_Input_Files/*.lst"))
+    if proc.returncode != 0 or len(found) != 1:
+        raise Unrun(f"kpex exited {proc.returncode} with {len(found)} "
+                    "FasterCap input files: "
+                    f"{(proc.stderr or proc.stdout).strip()[-500:]}")
+    return found[0]
+
+
+def solve(lst: Path, log: Path, timeout: float = SOLVE_TIMEOUT) -> str:
+    """FasterCap's output for `lst`, also written to `log`. The solver runs
+    in the input's folder (the .lst names its panels relative to it), and
+    its swap files (frc*.tmp) go in a folder that is removed with it."""
+    layoutlib.fresh(log)
+    with tempfile.TemporaryDirectory(prefix="swap-", dir=log.parent) as swap:
+        env = dict(os.environ, TMPDIR=swap, TMP=swap, TEMP=swap)
+        try:
+            proc = checklib.run_tool(
+                [str(layoutlib.EDA_BIN), "FasterCap", lst.name, *SOLVE_ARGS],
+                timeout, cwd=str(lst.parent), env=env, capture_output=True,
+                text=True, encoding="utf-8", errors="replace",
+                stdin=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired as exc:
+            raise Unrun("FasterCap did not finish: "
+                        f"{checklib.timeout_why(exc)}") from exc
+        except OSError as exc:
+            raise Unrun(f"FasterCap did not start: {exc}") from exc
+    log.write_text(proc.stdout + proc.stderr, encoding="utf-8")
+    if proc.returncode != 0:
+        raise Unrun(f"FasterCap exited {proc.returncode}: "
+                    f"{(proc.stderr or proc.stdout).strip()[-500:]}")
+    return proc.stdout
+
+
+def matrix(text: str) -> tuple[list[str], list[list[float]]]:
+    """(net names lowercased, C matrix in fF) of a one-pass FasterCap log."""
+    found = _MATRIX_RE.findall(text)
+    if len(found) != 1:
+        raise Unrun(f"FasterCap's log has {len(found)} capacitance matrices, "
+                    "not the one its single pass writes")
+    size, body = int(found[0][0]), found[0][1]
+    rows = [line.split() for line in body.splitlines()]
+    try:
+        # the input is in um, so FasterCap's figure is in units of 1e-6 F/m
+        values = [[1e9 * float(x) for x in r[1:]] for r in rows]
+    except ValueError as exc:
+        raise Unrun(f"FasterCap's matrix is unreadable: {exc}") from exc
+    if len(rows) != size or any(len(v) != size for v in values):
+        raise Unrun(f"FasterCap's matrix is not {size} x {size}: it was cut "
+                    "short")
+    if any(x != x or abs(x) == float("inf") for v in values for x in v):
+        raise Unrun("FasterCap's matrix has a figure that is not a number")
+    return [re.sub(r"^g\d+_", "", r[0]).lower() for r in rows], values
+
+
+def judge(names: list[str], m: list[list[float]]) -> list[str]:
+    """Why this matrix cannot be a layout's; empty when it can. The
+    substrate is left out of the row/column test: its panels are the
+    coarsest and its entries differ by about 10 % in a good solve."""
+    n = range(len(names))
+    floor = kpexlib.COUPLING_FLOOR_FF
+    why = []
+    neg = [names[i] for i in n if m[i][i] <= 0]
+    if neg:
+        why.append(f"self C at or below zero on {', '.join(neg)}")
+    pos = [(names[i], names[j]) for i in n for j in n
+           if i != j and m[i][j] > floor]
+    if pos:
+        why.append(f"{len(pos)} positive off-diagonals, the first "
+                   f"{pos[0][0]}-{pos[0][1]}")
+    apart = [(abs(m[i][j] - m[j][i]) / max(abs(m[i][j]), abs(m[j][i])),
+              names[i], names[j]) for i in n for j in range(i)
+             if SUBSTRATE not in (names[i], names[j])
+             and max(abs(m[i][j]), abs(m[j][i])) > floor]
+    if apart and max(apart)[0] > MAX_MISMATCH:
+        gap, a, b = max(apart)
+        why.append(f"{a}-{b} and {b}-{a} are {gap:.0%} apart")
+    over = [(-sum(m[i]) / m[i][i], names[i]) for i in n if m[i][i] > 0]
+    if over and max(over)[0] > MAX_EXCESS:
+        why.append(f"{max(over)[1]}'s couplings add up to {max(over)[0]:.0%} "
+                   "more than its self C")
+    return why
+
+
+def pair_caps(names, m, substrate: str) -> dict[frozenset, float]:
+    """{frozenset of two nets: fF}, each the mean of its two entries, with
+    kpex's VSUBS joined to `substrate`, magic's net of it."""
+    names = [substrate if x == SUBSTRATE else x for x in names]
+    out: dict[frozenset, float] = {}
+    for i, a in enumerate(names):
+        for j in range(i):
+            if a != names[j]:
+                key = frozenset((a, names[j]))
+                out[key] = out.get(key, 0.0) - (m[i][j] + m[j][i]) / 2
+    return out
+
+
+def device_nets(devices, net_of):
+    """What the devices of netlistlib.parse_devices' `devices` mean for the
+    comparison: (nets on a fet's gate or a capacitor's plate, {pair of nets a
+    capacitor or resistor joins: its model}, pairs a fet joins gate to
+    source or drain)."""
+    gated, joined, fet_pairs = set(), {}, set()
+    for dev in devices:
+        nets = [net_of(x) for x in dev["nodes"]]
+        if _FET_RE.match(dev["model"]):
+            d, g, s = nets[:3]
+            gated.add(g)
+            fet_pairs |= {frozenset((g, x)) for x in (d, s) if x != g}
+            continue
+        if dev["model"].lower().startswith("cap_"):
+            gated.update(nets)
+        for a in nets:
+            for b in nets:
+                if a != b:
+                    joined[frozenset((a, b))] = dev["model"]
+    return gated, joined, fet_pairs
+
+
+def compare(magic: dict, field: dict, nets, substrate: str, gated: set,
+            skip: dict[str, str], skip_pairs: dict[frozenset, str],
+            tolerance: float = kpexlib.TOLERANCE,
+            floor_ff: float = kpexlib.COUPLING_FLOOR_FF) -> dict:
+    """magic's net_parasitics ({net: {c_to}}) against pair_caps' `field` for
+    each pair of `nets`. `skip` {net: reason} and `skip_pairs` {pair: reason}
+    are not compared, nor is the substrate term of a net in `gated`: the
+    solve counts the gate's C to the channel, which the device model has.
+    Returns {terms, not_compared, disagree}; a pair under the floor in both
+    is in none of them."""
+    solved = {n for pair in field for n in pair}
+    nets = set(nets) | {substrate}
+    terms, left_out, bad = [], [], []
+    use = []
+    for net in sorted(nets):
+        why = skip.get(net)
+        if why is None and net not in solved:
+            why = "the field solve has no net of this name"
+        if why is None and net not in magic:
+            why = "magic's netlist has no net of this name"
+        if why is None:
+            use.append(net)
+        else:
+            left_out.append({"net": net, "reason": why})
+    for i, a in enumerate(use):
+        for b in use[i + 1:]:
+            pair = frozenset((a, b))
+            mc = magic[a]["c_to"].get(b, 0.0)
+            fc = field.get(pair, 0.0)
+            if max(mc, fc) < floor_ff:
+                continue
+            row = {"nets": [a, b], "magic_ff": round(mc, 5),
+                   "field_ff": round(fc, 5)}
+            why = skip_pairs.get(pair)
+            if why is None and substrate in pair and pair & gated - {substrate}:
+                why = ("a gate or capacitor net to the substrate: the solve "
+                       "counts C the device model has")
+            if why is not None:
+                left_out.append({**row, "reason": why})
+                continue
+            off = kpexlib._off(mc, fc)
+            row["off"] = None if off is None else round(off, 4)
+            terms.append(row)
+            if off is None or off > tolerance:
+                bad.append(row)
+    return {"tolerance": tolerance, "floor_ff": floor_ff, "terms": terms,
+            "not_compared": left_out, "disagree": bad}
+
+
+def solve_layout(work_dir, gds_path, topcell: str):
+    """(names, matrix, log path) of the layout's accepted solve, or Unrun."""
+    work_dir = Path(work_dir)
+    lst = export_input(work_dir, gds_path, topcell)
+    side = box_um(lst)
+    if side > MAX_BOX_UM:
+        raise Unrun(f"the solve's box is {side:.0f} um long, and its mesh "
+                    f"(relative to the box) was only checked up to "
+                    f"{MAX_BOX_UM:g} um")
+    log = work_dir / "fastercap.log"
+    names, m = matrix(solve(lst, log))
+    why = judge(names, m)
+    if why:
+        raise Unrun("FasterCap's matrix is not one a layout can have: "
+                    + "; ".join(why))
+    return names, m, log
