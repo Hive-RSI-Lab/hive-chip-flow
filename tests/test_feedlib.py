@@ -241,6 +241,69 @@ def test_a_slanted_link_is_judged_at_the_layers_narrowest_drawn_wire():
     assert row["wires_over"] == base["wires_over"] + 1
 
 
+def _slant(facts, at_um: float = 80.0):
+    """The stripe at x=at_um's segment from y=100 to 110 split at a node
+    off its axis: one straight link (90 % of the resistance) and one
+    slanted (10 %)."""
+    a, b = _name("Metal4", at_um, 100.0), _name("Metal4", at_um, 110.0)
+    mid = _name("Metal4", at_um + 0.3, 100.4)
+    old = next(ln for ln in facts["netlists"]["VGND"].splitlines()
+               if f" {a} {b} " in ln)
+    ohm = float(old.split("R=")[1])
+    facts["netlists"]["VGND"] = facts["netlists"]["VGND"].replace(
+        old, f"R800 {a} {mid} R={0.9 * ohm:.6e}\nR801 {mid} {b} "
+        f"R={0.1 * ohm:.6e}")
+    return facts
+
+
+def test_a_slanted_link_takes_the_narrowest_straight_wire_not_the_widest():
+    # a second stripe, at x=40, drawn half as wide (twice the resistance per
+    # length) sets the width the slanted Metal4 link on the x=80 stripe is
+    # judged at, though that stripe is drawn at the full width
+    narrow = STRIPE_UM / 2
+    facts = _slant(_facts([40.0, 80.0]))
+    at40 = f"Node_Metal4_{round(40.0 * DBU)}_"
+    lines = []
+    for ln in facts["netlists"]["VGND"].splitlines():
+        parts = ln.split()
+        if len(parts) == 4 and parts[1].startswith(at40) \
+                and parts[2].startswith(at40):
+            ln = f"{parts[0]} {parts[1]} {parts[2]} " \
+                 f"R={2 * float(parts[3][2:]):.6e}"
+        lines.append(ln)
+    facts["netlists"]["VGND"] = "\n".join(lines) + "\n"
+    edges = feedlib.parse_netlist(facts["netlists"]["VGND"])[0]
+    widths = feedlib.drawn_widths([(e, 0.0) for e in edges], facts["sheet"],
+                                  DBU)
+    assert widths["Metal4"] == pytest.approx(narrow)
+    worst = _judge(facts, 3.0)["worst_wire"]
+    (x0, y0), (x1, y1) = worst["from_um"], worst["to_um"]
+    assert x0 != x1 and y0 != y1          # the slanted link is the worst
+    assert worst["width_um"] == pytest.approx(narrow)
+
+
+def test_a_slanted_link_with_no_straight_wire_on_its_layer_is_refused():
+    # every segment of the stripe slanted: no drawn Metal4 width to judge
+    # them at, and they carry the macro's current
+    facts = _facts([80.0])
+    lines = []
+    for ln in facts["netlists"]["VGND"].splitlines():
+        parts = ln.split()
+        if len(parts) == 4 and parts[1].startswith("Node_Metal4_") \
+                and parts[2].startswith("Node_Metal4_"):
+            a, b = parts[1], parts[2]
+            x, y = (int(v) for v in b.split("_")[2:])
+            mid = f"Node_Metal4_{x + 600}_{y - 800}"
+            ohm = float(parts[3][2:])
+            ln = (f"{parts[0]} {a} {mid} R={ohm / 2:.6e}\n"
+                  f"{parts[0]}s {mid} {b} R={ohm / 2:.6e}")
+        lines.append(ln)
+    facts["netlists"]["VGND"] = "\n".join(lines) + "\n"
+    with pytest.raises(feedlib.FeedError,
+                       match="no straight Metal4 wire to read a width from"):
+        _judge(facts, 3.0)
+
+
 # -- check_top_harden.feed_check: the gate the issue asks for --
 
 SPEC = {"macros": [{"cell": "tile_analog", "instance": "u_analog",
@@ -362,8 +425,8 @@ def test_the_macro_load_is_its_benchs_worst_supply_current(monkeypatch,
         check_top_harden.macro_supply_ma(tmp_path, SPEC)
 
 
-def test_a_record_counts_only_when_fresh_passing_and_current(monkeypatch,
-                                                              tmp_path):
+def test_a_record_counts_only_when_fresh_finished_and_current(monkeypatch,
+                                                               tmp_path):
     import check_top_harden
     import statelib
     from checklib import CheckError
@@ -381,9 +444,10 @@ def test_a_record_counts_only_when_fresh_passing_and_current(monkeypatch,
     verdict = {"fresh": False, "changed_inputs": ["analog_tb"]}
     monkeypatch.setattr(statelib, "freshness_report",
                         lambda data, ws: {"gates": {"em_ir": verdict}})
-    state("fail")
-    with pytest.raises(CheckError, match="not a pass"):
-        check_top_harden.em_ir_record(analog)
+    for status in ("error", None):
+        state(status)
+        with pytest.raises(CheckError, match="not a finished run"):
+            check_top_harden.em_ir_record(analog)
     state("pass")
     with pytest.raises(CheckError, match=r"stale \(analog_tb\)"):
         check_top_harden.em_ir_record(analog)
@@ -399,11 +463,34 @@ def test_a_record_counts_only_when_fresh_passing_and_current(monkeypatch,
     rec.write_text(json.dumps({"recorded_ts": "2026-01-02T03:04:05",
                                "status": "pass", "supply_ma_worst": {}}))
     assert check_top_harden.em_ir_record(analog)["supply_ma_worst"] == {}
+    # a fail on the block's own em limits still ran its bench and drew its
+    # current, so its supply currents load the feed without a re-run
+    state("fail")
+    worst = {"vdd": {"ma": 0.6, "corner": "ss"}}
+    rec.write_text(json.dumps({"recorded_ts": "2026-01-02T03:04:05",
+                               "status": "fail", "supply_ma_worst": worst}))
+    assert check_top_harden.em_ir_record(analog)["supply_ma_worst"] == worst
+
+
+def test_a_bench_that_draws_no_supply_current_is_a_refusal(monkeypatch,
+                                                            tmp_path):
+    """A block biased off in its em_ir bench draws nothing: its feed would
+    be judged at no load and pass with nothing judged."""
+    import check_top_harden
+    from checklib import CheckError
+
+    monkeypatch.setattr(check_top_harden, "em_ir_supply", lambda a: (
+        {"status": "pass", "recorded_ts": "2026-01-02T03:04:05",
+         "supply_ma_worst": {"vdd": {"ma": 0.0, "corner": "tt"},
+                             "bmsb": {"ma": 1.0, "corner": "ss"}}}))
+    with pytest.raises(CheckError, match="draws no current through "
+                                         "tile_analog's supply pin vdd"):
+        check_top_harden.macro_supply_ma(tmp_path, SPEC)
 
 
 def test_with_no_fresh_record_the_bench_runs_on_the_block_as_it_is(
         monkeypatch, tmp_path):
-    """No fresh passing em_ir record (a scratch copy, a bench edited since):
+    """No fresh em_ir record (a scratch copy, a bench edited since):
     the load is what the bench draws now, never a stale record's, and a
     bench that cannot run either is a refusal naming both."""
     import check_analog_em_ir

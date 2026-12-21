@@ -212,6 +212,15 @@ PLANTED = {
                                "blk_analog_emir_tb.cir",
                                "vdd vdd 0 1.8\nxdut ctrl vout vdd 0 blk_analog\n")),
         {"top_harden"} | AFTER_TOP_HARDEN),
+    # ... and the em_ir result recorded from that bench, when the analog
+    # side has one: a block recorded with none (as here) stays fresh until
+    # an em_ir run records one, which stales the feed's verdict
+    "analog em_ir record": (
+        lambda ws: (lambda: _w(ws / "analog" / "reports" / "recorded" /
+                               "gate-em_ir.json", json.dumps(
+                                   {"status": "pass", "supply_ma_worst": {
+                                       "vdd": {"ma": 0.6, "corner": "ss"}}}))),
+        {"top_harden"} | AFTER_TOP_HARDEN),
     "top/macros .subckt": (
         lambda ws: (lambda: _w(ws / "top" / "macros" / "blk_analog.spice",
                                ".subckt blk_analog x\n.ends\n")),

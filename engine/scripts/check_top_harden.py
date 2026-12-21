@@ -1596,10 +1596,12 @@ FEED_NETS = (("VPWR", "vdd"), ("VGND", "vss"))
 
 def em_ir_record(analog: Path) -> dict:
     """The analog side's recorded em_ir result (reports/recorded/
-    gate-em_ir.json), refused unless state.json holds it as a pass that is
-    fresh against the analog workspace as it is now and carries the supply
-    currents. top_harden reads the record rather than running the bench
-    again (a block's transient em_ir bench takes minutes per corner); a
+    gate-em_ir.json), refused unless state.json holds it as a finished run
+    (a pass, or a fail on its own limits, whose bench still ran and drew
+    the block's current) that is fresh against the analog workspace as it is
+    now and carries the supply currents. top_harden reads the record rather
+    than running the bench again (a block's transient em_ir bench takes
+    minutes per corner); a
     record that no longer matches its inputs is stale by the same hashes
     every other gate is judged by, and em_ir_supply runs the bench instead
     (#700)."""
@@ -1612,11 +1614,11 @@ def em_ir_record(analog: Path) -> dict:
                          f"with; {rerun}")
     data = checklib.load_json(state, "state.json")
     entry = (data.get("gates") or {}).get("em_ir") or {}
-    if entry.get("status") != "pass":
+    if entry.get("status") not in ("pass", "fail"):
         raise CheckError(f"the analog side's em_ir gate is "
                          f"{entry.get('status') or 'not recorded'}, not a "
-                         f"pass, so the tile's power feed to the macro has no "
-                         f"current to be judged at; {rerun}")
+                         f"finished run, so the tile's power feed to the "
+                         f"macro has no current to be judged at; {rerun}")
     verdict = statelib.freshness_report(data, analog)["gates"]["em_ir"]
     if not verdict.get("fresh"):
         why = ", ".join(verdict.get("changed_inputs") or []) or \
@@ -1640,8 +1642,8 @@ def em_ir_record(analog: Path) -> dict:
 
 
 def em_ir_supply(analog: Path) -> dict:
-    """The analog block's em_ir supply currents: its fresh passing em_ir
-    record when there is one (em_ir_record), else its em_ir bench run here
+    """The analog block's em_ir supply currents: its fresh em_ir record
+    when there is one (em_ir_record), else its em_ir bench run here
     on the block as it is now (check_analog_em_ir). A block whose
     transient bench takes minutes per corner hardens its top from the record
     without running it again; a block with no fresh record (a scratch copy,
@@ -1669,15 +1671,16 @@ def macro_supply_ma(ws: Path, spec: dict) -> dict:
     tran: bool}}: the current the analog block's em_ir bench draws through
     its supply pins at its worst corner (check_analog_em_ir's
     supply_ma_worst), from the analog side's fresh em_ir record or, with
-    none, its bench run now (em_ir_supply). VPWR carries the vdd pin's current; VGND, which
-    the bench grounds, carries everything the bench's sources put into the
-    block's pins (no less than vdd's). A block with a transient bench is
-    loaded with the larger of that and its transient's current
-    (supply_tran_worst): VPWR/VGND, which the wires and vias are judged at,
-    take the pulsed rules' one current (emirlib.pulsed_stat of the mean,
-    RMS and peak), and `ir`, which the drop is taken at, the peak. A bench
-    that drives no current into the vdd pin is a refusal: the feed would
-    be judged at no load."""
+    none, its bench run now (em_ir_supply). VPWR carries the vdd pin's
+    current; VGND, which the bench grounds, carries everything the bench's
+    sources put into the block's pins (no less than vdd's). A block with a
+    transient bench is loaded with the larger of that and its transient's
+    current (supply_tran_worst): VPWR/VGND, which the wires and vias are
+    judged at, take the pulsed rules' one current (emirlib.pulsed_stat of
+    the mean, RMS and peak), and `ir`, which the drop is taken at, the peak.
+    A bench that drives no current into the vdd pin, or draws none through
+    it, is a refusal: the feed would be judged at no load and pass with
+    nothing judged."""
     payload = em_ir_supply(ws / "analog")
     worst = payload.get("supply_ma_worst") or {}
     limits = emirlib.load_limits()
@@ -1713,6 +1716,14 @@ def macro_supply_ma(ws: Path, spec: dict) -> dict:
                     t["mean"], t["rms"], t["peak"], limits))
                 load["ir"][net] = max(load["ir"][net], t["peak"])
             load["tran"] = True
+        if load["VPWR"] <= 0:
+            raise CheckError(
+                f"the analog block's em_ir bench draws no current through "
+                f"{m['cell']}'s supply pin {vdd} (0 mA at corner "
+                f"{row['corner']}), so the tile's power feed to the macro "
+                "would be judged at no load and pass with nothing judged: "
+                f"bias the block in its em_ir bench as it runs on the tile, "
+                f"with {vdd} drawing its operating current")
         out[m["instance"]] = load
     return out
 
