@@ -141,6 +141,7 @@ def test_a_net_kpex_joins_through_a_resistor_body_is_not_guessed(
         assert {r["net"] for r in report["not_compared"]
                 if "net" in r} == {"a", "c"}, report
 
+
 def test_a_crossing_magic_leaves_out_is_a_finding(tmp_path, monkeypatch):
     _recorded(monkeypatch, tmp_path)
     found, _ = _compare(tmp_path, MAGIC.replace(CROSSING + "\n", ""))
