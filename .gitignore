@@ -9,3 +9,6 @@ runs/
 blocks/*/log/
 blocks/*/*/log/
 .pytest_cache/
+# top_harden's macro power-feed solve (one SPICE deck per rail): a scratch
+# input that every top_harden rewrites; the record keeps the result
+blocks/*/top/harden/feed/

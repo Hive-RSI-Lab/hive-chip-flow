@@ -21,7 +21,7 @@
  "violations": [],
  "facts": {
   "attestation": "reports/checks.json",
-  "attestation_sha256": "ac37c9ad610ae99a6f744cf76f540706121b79c0d0efbfae532f28a82d07484b",
+  "attestation_sha256": "81f1ec13488451b0747ef681158e9a136b3b7d8541b25b12589e03e1364a7dd6",
   "disposition": "gates-green",
   "waived": [],
   "private_scan": {
@@ -40,6 +40,6 @@
   "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2"
  },
  "strength_at_start": 0,
- "recorded_ts": "2026-12-04T02:18:21",
- "attempts": 22
+ "recorded_ts": "2026-12-21T09:38:04",
+ "attempts": 24
 }

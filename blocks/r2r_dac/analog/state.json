@@ -4,7 +4,7 @@
  "block": "r2r_dac_analog",
  "workspace": "blocks/r2r_dac/analog",
  "created": "2026-09-25T05:47:00",
- "updated": "2026-12-04T02:18:21",
+ "updated": "2026-12-21T09:38:04",
  "phase": "P5",
  "toolchain": null,
  "gates": {
@@ -2997,9 +2997,9 @@
   "release": {
    "phase": "P6",
    "status": "pass",
-   "attempts": 22,
+   "attempts": 24,
    "last": {
-    "ts": "2026-12-04T02:18:21",
+    "ts": "2026-12-21T09:38:04",
     "status": "pass",
     "failing_count": 0,
     "total": 0,
@@ -3329,6 +3329,36 @@
     },
     {
      "ts": "2026-12-04T02:18:21",
+     "status": "pass",
+     "failing_count": 0,
+     "total": 0,
+     "inputs": {
+      "netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
+      "layout": "dir_text:0e70004ef7ec01fff4a595cd07d638e11de9e4cc13b19173de7d027b54f419c9",
+      "sizing": "json_canonical:143a2b2839438ea425c0134de50627081e87e3d5ec338449012b3e9fc831a8df",
+      "spec_yaml": "json_canonical:bea97fb251ebda8c3059ca750c9247e051bdd64946a521b40eb21ee20fe77e64",
+      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2"
+     },
+     "strength": 0,
+     "job": null
+    },
+    {
+     "ts": "2026-12-21T08:29:34",
+     "status": "pass",
+     "failing_count": 0,
+     "total": 0,
+     "inputs": {
+      "netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
+      "layout": "dir_text:0e70004ef7ec01fff4a595cd07d638e11de9e4cc13b19173de7d027b54f419c9",
+      "sizing": "json_canonical:143a2b2839438ea425c0134de50627081e87e3d5ec338449012b3e9fc831a8df",
+      "spec_yaml": "json_canonical:bea97fb251ebda8c3059ca750c9247e051bdd64946a521b40eb21ee20fe77e64",
+      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2"
+     },
+     "strength": 0,
+     "job": null
+    },
+    {
+     "ts": "2026-12-21T09:38:04",
      "status": "pass",
      "failing_count": 0,
      "total": 0,
@@ -3812,9 +3842,9 @@
   "em_ir": {
    "phase": "P5",
    "status": "pass",
-   "attempts": 8,
+   "attempts": 9,
    "last": {
-    "ts": "2026-12-04T01:36:50",
+    "ts": "2026-12-21T06:34:30",
     "status": "pass",
     "failing_count": 0,
     "total": 0,
@@ -4166,6 +4196,49 @@
        "tt_pff"
       ]
      }
+    },
+    {
+     "ts": "2026-12-21T06:34:30",
+     "status": "pass",
+     "failing_count": 0,
+     "total": 0,
+     "inputs": {
+      "layout": "dir_text:0e70004ef7ec01fff4a595cd07d638e11de9e4cc13b19173de7d027b54f419c9",
+      "tb": "dir_text:b0cefb3731f4b3ce1262e4a17578da18761c0bb9e4647f0ad11db73a345f8b0c",
+      "layout_ref": "dir_text:6e31aba95da0d38b6dad0326d91c829718b6a4af745045ca205ab7025a0268e4",
+      "netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
+      "spec_yaml_sans_macro_timing": "json_canonical_sans_macro_timing:e737f03ad6415abe49da504b418dea8cbfcfa01f788ed943d9c572a57151141c",
+      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
+      "pdk_models": "dir_text:84e0f27991c27acae27ec5243fd0d1587f7bfb2655e802ed0eb92a811cf5f7f8",
+      "pdk_magic": "dir_text:bb3dc892a68f0253f6cd043a405d7983abc93e0f57633146709166d8ea0c3604",
+      "pdk_klayout": "dir_text:876da90e8aab65b830b36eca12bd720adfe8240a0952872419d9f2b4abda605d"
+     },
+     "strength": 0,
+     "job": null,
+     "tools": {
+      "klayout": "0.30.12",
+      "magic": "8.3.684",
+      "netgen": "1.5.323"
+     },
+     "facts": {
+      "temperature_c": 125,
+      "ir_bound_mv": 66.0,
+      "resistors": 29,
+      "resistor_heads": 29,
+      "corners": [
+       "tt_m40c",
+       "tt_25c",
+       "tt_125c",
+       "ff_m40c",
+       "ff_25c",
+       "ff_125c",
+       "ss_m40c",
+       "ss_25c",
+       "ss_125c",
+       "tt_pss",
+       "tt_pff"
+      ]
+     }
     }
    ]
   },
@@ -4389,31 +4462,31 @@
    "path": "spec/spec.yaml",
    "kind": "spec_yaml",
    "sha256": "json_canonical:bea97fb251ebda8c3059ca750c9247e051bdd64946a521b40eb21ee20fe77e64",
-   "hashed": "2026-12-04T02:18:21"
+   "hashed": "2026-12-21T09:38:04"
   },
   "netlist": {
    "path": "netlist",
    "kind": "netlist",
    "sha256": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
-   "hashed": "2026-12-04T02:18:21"
+   "hashed": "2026-12-21T09:38:04"
   },
   "tb": {
    "path": "tb",
    "kind": "tb",
    "sha256": "dir_text:b0cefb3731f4b3ce1262e4a17578da18761c0bb9e4647f0ad11db73a345f8b0c",
-   "hashed": "2026-12-04T01:36:50"
+   "hashed": "2026-12-21T06:34:30"
   },
   "layout": {
    "path": "layout",
    "kind": "layout",
    "sha256": "dir_text:0e70004ef7ec01fff4a595cd07d638e11de9e4cc13b19173de7d027b54f419c9",
-   "hashed": "2026-12-04T02:18:21"
+   "hashed": "2026-12-21T09:38:04"
   },
   "sizing": {
    "path": "sizing/sizing.yaml",
    "kind": "sizing",
    "sha256": "json_canonical:143a2b2839438ea425c0134de50627081e87e3d5ec338449012b3e9fc831a8df",
-   "hashed": "2026-12-04T02:18:21"
+   "hashed": "2026-12-21T09:38:04"
   },
   "mutant_rulings": {
    "path": "spec/mutant_rulings.yaml",
@@ -4425,31 +4498,31 @@
    "path": "layout_ref",
    "kind": "layout_ref",
    "sha256": "dir_text:6e31aba95da0d38b6dad0326d91c829718b6a4af745045ca205ab7025a0268e4",
-   "hashed": "2026-12-04T01:36:50"
+   "hashed": "2026-12-21T06:34:30"
   },
   "pdk_version": {
    "path": "${PDK_ROOT}/SOURCES",
    "kind": "pdk_version",
    "sha256": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
-   "hashed": "2026-12-04T02:18:21"
+   "hashed": "2026-12-21T09:38:04"
   },
   "pdk_models": {
    "path": "${PDK_ROOT}/libs.tech/ngspice",
    "kind": "pdk_models",
    "sha256": "dir_text:84e0f27991c27acae27ec5243fd0d1587f7bfb2655e802ed0eb92a811cf5f7f8",
-   "hashed": "2026-12-04T01:36:50"
+   "hashed": "2026-12-21T06:34:30"
   },
   "pdk_magic": {
    "path": "${PDK_ROOT}/libs.tech/magic",
    "kind": "pdk_magic",
    "sha256": "dir_text:bb3dc892a68f0253f6cd043a405d7983abc93e0f57633146709166d8ea0c3604",
-   "hashed": "2026-12-04T01:36:50"
+   "hashed": "2026-12-21T06:34:30"
   },
   "pdk_klayout": {
    "path": "${PDK_ROOT}/libs.tech/klayout",
    "kind": "pdk_klayout",
    "sha256": "dir_text:876da90e8aab65b830b36eca12bd720adfe8240a0952872419d9f2b4abda605d",
-   "hashed": "2026-12-04T01:36:50"
+   "hashed": "2026-12-21T06:34:30"
   },
   "pdk_netgen": {
    "path": "${PDK_ROOT}/libs.tech/netgen",
@@ -4467,7 +4540,7 @@
    "path": "spec/spec.yaml",
    "kind": "spec_yaml_sans_macro_timing",
    "sha256": "json_canonical_sans_macro_timing:e737f03ad6415abe49da504b418dea8cbfcfa01f788ed943d9c572a57151141c",
-   "hashed": "2026-12-04T01:36:50"
+   "hashed": "2026-12-21T06:34:30"
   }
  },
  "open_issues": [
@@ -6674,6 +6747,30 @@
    "gate": "release",
    "status": "pass",
    "attempt": 22,
+   "failing_count": 0
+  },
+  {
+   "ts": "2026-12-21T06:34:30",
+   "event": "gate",
+   "gate": "em_ir",
+   "status": "pass",
+   "attempt": 9,
+   "failing_count": 0
+  },
+  {
+   "ts": "2026-12-21T08:29:34",
+   "event": "gate",
+   "gate": "release",
+   "status": "pass",
+   "attempt": 23,
+   "failing_count": 0
+  },
+  {
+   "ts": "2026-12-21T09:38:04",
+   "event": "gate",
+   "gate": "release",
+   "status": "pass",
+   "attempt": 24,
    "failing_count": 0
   }
  ]
