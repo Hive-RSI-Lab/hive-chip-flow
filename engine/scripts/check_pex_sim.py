@@ -729,8 +729,7 @@ def field_reference(ws: Path, gds_path: Path, topcell: str, rel_gds: str,
     pm = net_parasitics(magic_text, labelled | {substrate})
     # a net magic has no C and no device for is one it does not have
     pm = {n: row for n, row in pm.items() if row["c_to"] or row["terminals"]}
-    # kpex joins a net's labels into one name, magic files its C on one of them
-    pm = {n: pm[n] for n in pm.keys() - fieldref.second_labels(names, pm)}
+    # kpex joins a net's labels into one name, magic takes one of them
     solved = fieldref.match_names(names, pm, labelled)
     result = fieldref.compare(
         pm, fieldref.pair_caps(solved, m, substrate), labelled, substrate,

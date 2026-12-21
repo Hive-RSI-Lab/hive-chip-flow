@@ -210,20 +210,6 @@ def judge(names: list[str], m: list[list[float]]) -> list[str]:
     return why
 
 
-def second_labels(names, magic: dict) -> set[str]:
-    """The names in `magic` (net_parasitics) with no C of their own that are
-    one more label of a net whose C magic files under another: by kpex's
-    joined name ("vdd,vddx") both are one net. A net that lost all its C has
-    no such other name, and stays."""
-    out = set()
-    for name in names:
-        labels = set(name.split(",")) & magic.keys()
-        bare = {n for n in labels if not magic[n]["c_to"]}
-        if bare != labels:
-            out |= bare
-    return out
-
-
 def match_names(names, *known) -> list[str]:
     """`names` with each net kpex names by several labels ("a,a_in") under
     the one of them that the first of the `known` sets with any has. Two or

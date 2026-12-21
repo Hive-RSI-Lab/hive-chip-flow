@@ -126,19 +126,20 @@ def test_a_net_magic_and_the_solve_both_know_by_two_names_is_not_guessed(
     assert {r["net"] for r in report["not_compared"]} == {"a", "c"}
 
 
-def test_a_second_label_magic_files_no_c_on_is_no_finding(
+def test_a_net_kpex_joins_through_a_resistor_body_is_not_guessed(
         tmp_path, monkeypatch):
-    # a device joins `c`, and magic has the net's C under `a`
+    # kpex reads r1's body as wire and names a and c as one net; magic keeps
+    # c apart, with a device on it and none of its C: c is a net of its own,
+    # so neither a nor c is judged, the wrong a-b crossing included
     _recorded(monkeypatch, tmp_path, SOLVED.replace("g2_a", "g2_a,c"))
     ref = REF.replace("r1 a b 1k", "r1 a c 1k\nr2 c b 1k")
     device = "\nX9 c c w_0_0 w_0_0 nfet_03v3 w=1u l=1u"
-    for crossing, refs in ((CROSSING, []), (WRONG, [["a", "b"]])):
+    for crossing in (CROSSING, WRONG):
         found, report = _compare(
             tmp_path, MAGIC.replace(CROSSING, crossing + device), ref=ref)
-        assert [v["refs"] for v in found] == refs, report
-        assert [r["net"] for r in report["not_compared"]
-                if "net" in r] == ["c"]
-
+        assert found == [], report
+        assert {r["net"] for r in report["not_compared"]
+                if "net" in r} == {"a", "c"}, report
 
 def test_a_crossing_magic_leaves_out_is_a_finding(tmp_path, monkeypatch):
     _recorded(monkeypatch, tmp_path)
