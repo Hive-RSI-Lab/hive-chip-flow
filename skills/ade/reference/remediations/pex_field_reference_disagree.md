@@ -33,6 +33,7 @@ were not and why (`not_compared`), and the solver's log
   the engine and add a test with a known answer.
 
 **Trap:** no finding is not agreement when `field_reference.status` is
-"unrun". The solve is only trusted on a layout up to 29 um long, the size its mesh
-was checked at (45 um with the 8 um of substrate it adds on each side), and only when it finishes with a matrix a layout could have. Never raise
-`kpexlib.TOLERANCE` or `fieldref.MAX_BOX_UM` to clear a finding or an unrun.
+"unrun". The solve is only trusted on a layout up to 37 um long, the longest
+one its mesh was compared with a finer one on, and only when it finishes with
+a matrix a layout could have. Never raise
+`kpexlib.TOLERANCE` or `fieldref.MAX_LAYOUT_UM` to clear a finding or an unrun.

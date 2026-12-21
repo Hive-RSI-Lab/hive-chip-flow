@@ -48,7 +48,7 @@ cannot judge are listed with the reason in `field_reference.not_compared`:
 nets over an N-well and the substrate of a block with one, a pair a capacitor
 or resistor joins, and a gate's C to the substrate. A solve that did not
 finish, or whose matrix no layout could have, or of a layout too large for
-the checked mesh (over 29 um), is `field_reference.status` "unrun" with its reason: it is
+the checked mesh (over 37 um), is `field_reference.status` "unrun" with its reason: it is
 no finding, and it is not a pass of this comparison.
 
 Then it runs the block's post-layout bench, `tb/<block>_pex_tb.cir` or
