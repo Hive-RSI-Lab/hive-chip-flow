@@ -7,6 +7,8 @@ it and the gates after those (#147), and leaves the others fresh. The expected
 sets are written out here from what each check script opens, not read back
 from invalidation.yaml, so a row that drops an input fails this test.
 
+#700: top_harden also reads the analog side's em_ir bench.
+
 #164: the LEF precheck copies in and release stages, and the SDF and SPEF
 release archives, are inputs of the gates that read them, so a swapped view
 stales those gates and no others.
@@ -100,6 +102,8 @@ def msde_block(ws: Path) -> state_mod.State:
        ".subckt blk_analog ctrl vout\nM1 vout ctrl 0 0 nfet_03v3 W=w1\n.ends\n")
     _y(ws / "analog" / "sizing" / "sizing.yaml", {"w1": {"value": "2u"}})
     _w(ws / "analog" / "layout" / "gen_blk_analog.py", "def build(): pass\n")
+    _w(ws / "analog" / "layout_ref" / "blk_analog_emir_tb.cir",
+       "vdd vdd 0 3.3\nxdut ctrl vout vdd 0 blk_analog\n")
     _w(ws / "tb" / "test_blk.py", "async def test(dut): pass\n")
     _w(ws / "tb" / "cosim_bench.json", json.dumps(
         {"analog_kind": "transistor", "corners": {"list": ["tt_27c"]}}))
@@ -201,6 +205,13 @@ PLANTED = {
         lambda ws: (lambda: _w(ws / "analog" / "layout" / "gen_blk_analog.py",
                                "def build(): return 1\n")),
         {"top_harden", "release"} | AFTER_TOP_HARDEN),
+    # #700: top_harden runs the analog side's em_ir bench for the current
+    # it loads each macro's power feed with
+    "analog em_ir bench in layout_ref": (
+        lambda ws: (lambda: _w(ws / "analog" / "layout_ref" /
+                               "blk_analog_emir_tb.cir",
+                               "vdd vdd 0 1.8\nxdut ctrl vout vdd 0 blk_analog\n")),
+        {"top_harden"} | AFTER_TOP_HARDEN),
     "top/macros .subckt": (
         lambda ws: (lambda: _w(ws / "top" / "macros" / "blk_analog.spice",
                                ".subckt blk_analog x\n.ends\n")),

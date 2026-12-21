@@ -180,6 +180,12 @@ artifact_kinds:
   analog_layout: {path: "analog/layout", norm: dir_text}
   analog_netlist: {path: "analog/netlist", norm: dir_text}
   analog_sizing: {path: "analog/sizing/sizing.yaml", norm: json_canonical}
+  # the analog side's em_ir operating-point bench (tb/ or layout_ref/
+  # <block>_emir_tb.cir): top_harden runs it for the supply current it
+  # loads the tile's power feed with (#700). optional: a top_harden record
+  # made before #700 stays fresh while the dir is absent.
+  analog_tb:         {path: "analog/tb", norm: dir_text, optional: true}
+  analog_layout_ref: {path: "analog/layout_ref", norm: dir_text, optional: true}
   # the post-layout views cosim's corner runs read (#108): the analog side's
   # extracted netlists, the sweeps the corners are picked from, and the
   # digital side's hardened netlist and timing, the gl view's input
@@ -424,11 +430,14 @@ gate_inputs:
     # hash itself.
     macro_lib: [interface, analog_netlist, analog_sizing, analog_spec,
                 pdk_version, pdk_models, pdk_liberty]
+    # #700: it also runs the analog side's em_ir bench (analog_tb or
+    # analog_layout_ref, on the models) for the current each macro draws,
+    # and solves that through the final layout's power grid.
     top_harden: [digital_rtl, interface, digital_spec, analog_layout,
                  analog_netlist, analog_sizing, analog_spec, macro_lib, top_sdc,
-                 digital_sdc, top_override, digital_override, pdk_version,
-                 pdk_liberty, pdk_librelane, pdk_magic, pdk_klayout,
-                 pdk_netgen]
+                 digital_sdc, top_override, digital_override, analog_tb,
+                 analog_layout_ref, pdk_version, pdk_models, pdk_liberty,
+                 pdk_librelane, pdk_magic, pdk_klayout, pdk_netgen]
     top_drc:  [top_gds, top_spec, pdk_version, pdk_magic, pdk_klayout]
     # top_lvs: the GDS, the powered netlist and the macro .subckt in
     # top/macros, all written by top_harden. The analog layout, netlist and

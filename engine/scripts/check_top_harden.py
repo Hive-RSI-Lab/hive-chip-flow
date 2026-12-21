@@ -102,6 +102,17 @@ per-corner table. Pins on the ua[k] pad nets are listed there as
 analog pad, only LibreLane's default input drive and output load for every
 port, which no analog tile meets at ss.
 
+The tile's power feed to each macro is judged too (#700). Before the
+harden, the analog side's em_ir bench runs (check_analog_em_ir) for the
+current each supply pin draws at its worst corner; a bench that drives no
+current into the macro's vdd pin is a refusal. After it, that current is
+loaded on the macro's pin shapes in the final ODB's VPWR and VGND grids and
+solved as resistors from the full-height Metal4 ports (feedlib, OpenROAD's
+PSM netlist). A wire or via over its em_limits.yaml limit, or the drop at
+the macro plus the flow's ir__drop__worst over the IR budget (gates.yaml,
+or harden_signoff.ir_budget_pct), is `macro_feed_over`; the report's
+`power_feed` holds each net's current, drop and worst wire and via.
+
 A macro's non-clock outputs are never buffered (#191): repair_design would
 buffer such a net over and over until the job runs out of memory. Before
 the harden, a synthesis probe (check_harden.run --to Yosys.Synthesis, run
@@ -139,6 +150,8 @@ ENGINE = SCRIPTS.parent
 sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(ENGINE / "lib"))
 import checklib  # noqa: E402
+import emirlib  # noqa: E402
+import feedlib  # noqa: E402
 import layoutlib  # noqa: E402
 import macrolib  # noqa: E402
 import netlistlib  # noqa: E402
@@ -1576,6 +1589,128 @@ def analog_pad_pins(macros: list[dict]) -> frozenset:
         f"{m['instance']}/{pin}" for m in macros for pin in m.get("ua", {})])
 
 
+FEED_NETS = (("VPWR", "vdd"), ("VGND", "vss"))
+
+
+def macro_supply_ma(ws: Path, spec: dict) -> dict:
+    """{instance: {VPWR: mA, VGND: mA, corner}}: the current the analog
+    block's em_ir bench draws through its supply pins at its worst corner
+    (check_analog_em_ir's supply_ma_worst), run here on the block as it is
+    so no stale record loads the feed (#700). VPWR carries the vdd pin's
+    current; VGND, which the bench grounds, carries everything the
+    bench's sources put into the block's pins (no less than vdd's). A
+    bench that drives no current into the vdd pin is a refusal: the feed
+    would be judged at no load."""
+    import check_analog_em_ir
+    try:
+        payload, _out = check_analog_em_ir.run(
+            ["--workspace", str(ws / "analog")])
+    except CheckError as exc:
+        raise CheckError(
+            "the analog block's em_ir bench, which gives the current the "
+            f"tile's power feed to the macro is judged at, did not run: {exc}"
+        ) from exc
+    worst = payload.get("supply_ma_worst") or {}
+    out = {}
+    for m in spec["macros"]:
+        vdd = m["power"]["vdd"]
+        row = worst.get(vdd)
+        if row is None:
+            raise CheckError(
+                f"the analog block's em_ir bench drives no current into "
+                f"{m['cell']}'s supply pin {vdd} (it reports {sorted(worst)}),"
+                " so the tile's power feed to the macro has no load to be "
+                f"judged at: drive {vdd} from a voltage source at the top of "
+                "the em_ir bench (layout_ref/<cell>_emir_tb.cir)")
+        ivdd = abs(row["ma"])
+        ivss = max(ivdd, sum(max(0.0, r["ma"]) for r in worst.values()))
+        out[m["instance"]] = {"VPWR": ivdd, "VGND": ivss,
+                              "corner": row["corner"]}
+    return out
+
+
+def feed_check(odb: Path, work: Path, spec: dict, loads: dict,
+               metrics: dict) -> tuple[dict, list]:
+    """(facts, violations): each macro's supply current solved through the
+    final layout's VPWR and VGND grids (feedlib); a wire or via over its
+    em_limits.yaml limit, or the drop at the macro plus the flow's own
+    ir__drop__worst over the IR budget, is `macro_feed_over` (#700)."""
+    signoff = speclib.harden_signoff(spec) or {}
+    rule = yaml.safe_load(check_harden_gates().read_text(encoding="utf-8"))[
+        "harden_metrics"]["ir__drop__worst"]
+    pct = signoff.get("ir_budget_pct", rule["max_pct_vdd"])
+    drop0 = metrics.get("ir__drop__worst")
+    worst_v = metrics.get(rule["vdd_metric"])
+    judged_ir = isinstance(drop0, (int, float)) and isinstance(
+        worst_v, (int, float))
+    limits, cuts = emirlib.load_limits(), feedlib.cut_table()
+    facts, violations = {}, []
+    for m in spec["macros"]:
+        inst, load = m["instance"], loads[m["instance"]]
+        try:
+            solved = feedlib.probe(odb, inst, [n for n, _s in FEED_NETS],
+                                   work / inst)
+            rows = {net: feedlib.judge(net, solved, load[net] * 1e-3,
+                                       POWER_PORT_EDGE_UM, limits, cuts)
+                    for net, _side in FEED_NETS}
+        except feedlib.FeedError as exc:
+            raise CheckError(f"the tile's power feed to {inst} was not "
+                             f"solved: {exc}") from exc
+        facts[inst] = {"corner": load["corner"], **rows}
+        for net, side in FEED_NETS:
+            r, pin = rows[net], f"{inst}.{m['power'][side]}"
+            what = (f"{pin}'s {r['current_ma']:.3g} mA (the em_ir bench's "
+                    f"worst, corner {load['corner']}) through {net}")
+            w = r["worst_wire"]
+            if w and w["ratio"] > 1:
+                violations.append(checklib.violation(
+                    "top_harden", "error", None, m["cell"], "macro_feed_over",
+                    [net, pin], f"{what}: the {w['layer']} wire from "
+                    f"({w['from_um'][0]:.2f}, {w['from_um'][1]:.2f}) to "
+                    f"({w['to_um'][0]:.2f}, {w['to_um'][1]:.2f}) um, "
+                    f"{w['width_um']:.2f} um wide, carries {w['ma']:.3g} mA, "
+                    f"over its {w['limit_ma']:.3g} mA (em_limits.yaml); "
+                    f"{r['wires_over']} {net} wire segment(s) are over. Feed "
+                    "the macro from more stripes: a Metal4 stripe of each "
+                    "supply across the macro's own strap, or a wider strap",
+                    SCRIPT, net=net, segment=w))
+            c = r["worst_cut"]
+            if c and c["ratio"] > 1:
+                violations.append(checklib.violation(
+                    "top_harden", "error", None, m["cell"], "macro_feed_over",
+                    [net, pin], f"{what}: the {c['cut']} array of "
+                    f"{c['cuts']} cut(s) at ({c['at_um'][0]:.2f}, "
+                    f"{c['at_um'][1]:.2f}) um carries {c['ma']:.3g} mA, over "
+                    f"its {c['limit_ma']:.3g} mA (em_limits.yaml); "
+                    f"{r['cuts_over']} {net} via(s) are over. Feed the macro "
+                    "from more stripes so no one via carries it all",
+                    SCRIPT, net=net, segment=c))
+            if judged_ir:
+                rail = worst_v + drop0
+                limit = rail * pct / 100.0
+                drop = r["drop_mv"] * 1e-3 + drop0
+                r["ir_v"], r["ir_limit_v"] = round(drop, 6), round(limit, 6)
+                if drop > limit:
+                    violations.append(checklib.violation(
+                        "top_harden", "error", None, m["cell"],
+                        "macro_feed_over", [net, pin],
+                        f"{what}: {r['drop_mv']:.3g} mV drop at the macro "
+                        f"plus the flow's ir__drop__worst {drop0:g} V is "
+                        f"{drop:.3g} V, over {pct:g}% of {rail:g} V "
+                        f"({limit:.3g} V). Feed the macro from more stripes",
+                        SCRIPT, net=net, drop_v=drop, limit_v=limit))
+            else:
+                # check_harden's signoff_metric_missing already fails the
+                # gate on the missing number
+                r["ir_v"] = "not judged: metrics.json has no ir__drop__worst"
+    return facts, violations
+
+
+def check_harden_gates() -> Path:
+    import check_harden
+    return check_harden.GATES_YAML
+
+
 def run(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--workspace", required=True, help="msde block workspace")
@@ -1706,6 +1841,7 @@ def run(argv=None):
             if m["instance"] in clock_nets:
                 m["clock_nets"] = clock_nets[m["instance"]]
         write_top_spec(top, spec)
+    loads = macro_supply_ma(ws, spec)
     # compared with the recorded top_harden, not the digital block's harden
     # (#340): gate.py replaces gate-top_harden.json only after this returns
     inner, _out = check_harden.run([
@@ -1745,6 +1881,16 @@ def run(argv=None):
             analog_pads=analog_pad_pins(macros))
         facts["drv_metrics"] = drv_table
         violations += drv_violations
+        odb = metrics_path.parent / "odb" / f"{ttlib.wrapper_name(spec)}.odb"
+        if not odb.is_file():
+            raise CheckError(f"the finished harden wrote no {odb.name} under "
+                             f"{odb.parent}: the macro's power feed can't be "
+                             "solved")
+        feed, feed_violations = feed_check(
+            odb, top / "harden" / "feed", spec, loads,
+            json.loads(metrics_path.read_text(encoding="utf-8")))
+        facts["power_feed"] = feed
+        violations += feed_violations
     final_nl = (top / "harden" / "runs" / check_harden.RUN_TAG / "final" / "nl"
                 / f"{ttlib.wrapper_name(spec)}.nl.v")
     if final_nl.is_file():
