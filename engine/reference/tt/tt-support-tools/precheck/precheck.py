@@ -54,6 +54,7 @@ def load_layers(tech: str, only_valid: bool = True):
 # Same patterns as LibreLane's MagicOutputProcessor
 MAGIC_READ_ERROR = re.compile(r"Error while reading cell(?!.*Warning:).*")
 MAGIC_LEF_READ_ERROR = re.compile(r"LEF read.*\(Error\).*")
+MAGIC_LEF_OUTSIDE_SIZE = re.compile(r"LEF shapes extend to .*")
 
 
 def run_magic(script: str, *args: str) -> subprocess.CompletedProcess[str]:
@@ -102,11 +103,14 @@ def magic_drc(gds: str, toplevel: str):
         raise PrecheckFailure("Magic DRC failed")
 
 
-def magic_lef_read(lef: str):
-    logging.info(f"Reading {lef} with magic")
+def magic_lef_read(lef: str, toplevel: str):
+    logging.info(f"Reading {lef} with magic (module={toplevel})")
 
     magic = run_magic(
-        "magic_lef_read.tcl", f"{PDK_ROOT}/{PDK_NAME}/{tech_lef[PDK_NAME]}", lef
+        "magic_lef_read.tcl",
+        f"{PDK_ROOT}/{PDK_NAME}/{tech_lef[PDK_NAME]}",
+        lef,
+        toplevel,
     )
 
     # Magic skips what it cannot parse (e.g. an unknown layer) and still exits 0,
@@ -114,6 +118,10 @@ def magic_lef_read(lef: str):
     read_errors = MAGIC_LEF_READ_ERROR.findall(magic.stdout)
     if read_errors:
         raise PrecheckFailure(f"Magic could not read the LEF: {'; '.join(read_errors)}")
+
+    outside_size = MAGIC_LEF_OUTSIDE_SIZE.search(magic.stdout)
+    if outside_size:
+        raise PrecheckFailure(outside_size.group(0))
 
     if magic.returncode != 0:
         raise PrecheckFailure("Magic LEF read failed")
@@ -404,6 +412,17 @@ def special_cl_check(gds: str, top_module: str):
     )
 
 
+def pin_label_check(gds: str, top_module: str, tech: str):
+    """Run a DRC check that pins and pin labels are over their metal (IHP and gf180mcuD)."""
+    extra_vars = {"thr": os.cpu_count(), "top_cell": top_module, "tech": tech}
+    klayout_drc(
+        gds=gds,
+        check="pin_label",
+        script="pin_label.drc",
+        extra_vars=extra_vars,
+    )
+
+
 def analog_pin_check(
     gds: str,
     tech: str,
@@ -448,7 +467,7 @@ def analog_pin_check(
 
             if connected and not expected_pc:
                 raise PrecheckFailure(
-                    f"Analog pin `ua[{pin}]` is connected to some metal but `analog_pins` is set to {analog_pins} in `info.yaml`. Either increase `analog_pins` to at least {pin+1}, or remove any metal or via adjacent to `ua[{pin}]`."
+                    f"Analog pin `ua[{pin}]` is connected to some metal but `analog_pins` is set to {analog_pins} in `info.yaml`. Either increase `analog_pins` to at least {pin + 1}, or remove any metal or via adjacent to `ua[{pin}]`."
                 )
             elif connected and not expected_pd:
                 raise PrecheckFailure(
@@ -579,7 +598,7 @@ def main():
         },
         {
             "name": "Magic LEF read",
-            "check": lambda: magic_lef_read(lef_file),
+            "check": lambda: magic_lef_read(lef_file, top_module),
             "techs": list(tech_lef),
         },
         {
@@ -604,6 +623,12 @@ def main():
                 "pin_label_purposes_overlapping_drawing",
                 "pin_label_purposes_overlapping_drawing.rb.drc",
             ),
+            "techs": ["sky130A"],
+        },
+        {
+            "name": "KLayout pin label overlapping drawing",
+            "check": lambda: pin_label_check(gds_file, top_module, tech),
+            "techs": ["ihp-sg13g2", "ihp-sg13cmos5l", "gf180mcuD"],
         },
         {
             "name": "KLayout SG13G2 DRC",

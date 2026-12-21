@@ -141,6 +141,12 @@
     }
    }
   },
+  "clock_monitor": {
+   "on": true,
+   "clock": "clk",
+   "period_ns": 20.0,
+   "slack_ps": 1
+  },
   "netlists": {
    "nl_sha256": "6a11eacfd10939b773522ab060efed3752109c4eaef3a4e14527cf55b04dfa7d",
    "pnl_sha256": "50e99ca912fdac5fa3110ca11c69705ceb059405f550c88607843c66cd7aa578"
@@ -153,6 +159,6 @@
   "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2"
  },
  "strength_at_start": 0,
- "recorded_ts": "2026-12-03T20:28:27",
- "attempts": 27
+ "recorded_ts": "2026-12-21T10:40:00",
+ "attempts": 28
 }
