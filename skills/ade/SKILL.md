@@ -221,7 +221,10 @@ On gate fail (exit 1, `failing` findings with `kind`/`file`/`module`):
 - **An LVS mismatch is fixed in the generator**, to match `netlist/` and
   `sizing/`, never the other way round.
 - **`pex_sim`'s `measure_out_of_bounds` is the layout's** (parasitics the
-  routing added); `measure_missing` is the pex bench's.
+  routing added); `measure_missing` is the pex bench's, and so are
+  `tran_step_unconverged` (a measure that moves when the bench's
+  transient max step is halved: a finer step, never a wider bound) and
+  `pex_step_unresolved`.
 - **`release`'s `gate_not_ready`** is attest.py's coverage refusal, not a
   defect: read which gate is missing or stale and re-enter its phase.
 - **A topology that cannot meet the spec at any size** (optimise tops out

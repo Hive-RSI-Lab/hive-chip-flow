@@ -407,6 +407,10 @@ FIXER_HINTS: dict[str, str] = {
     "measure_out_of_bounds": "layout",
     "measure_missing": "testbench",
     "pex_bench_not_corner_aware": "testbench",
+    # a measure that moves when the bench's step is halved (#707), and a
+    # step the gate cannot halve: the bench's tran line is what to fix
+    "tran_step_unconverged": "testbench",
+    "pex_step_unresolved": "testbench",
     # cosim's corner runs (check_cosim.py): the bench did not apply the
     # setup it was given. cosim_corner_no_result stays unmapped ("review"):
     # a build, a timeout or an extraction with no netlist are different fixes
