@@ -430,9 +430,10 @@ gate_inputs:
     # hash itself.
     macro_lib: [interface, analog_netlist, analog_sizing, analog_spec,
                 pdk_version, pdk_models, pdk_liberty]
-    # #700: it also runs the analog side's em_ir bench (analog_tb or
-    # analog_layout_ref, on the models) for the current each macro draws,
-    # and solves that through the final layout's power grid.
+    # #700: it also reads the analog side's em_ir record for the current
+    # each macro draws (refused unless fresh there) and solves that through
+    # the final layout's power grid; the bench it was run from (analog_tb or
+    # analog_layout_ref) is listed so a new bench stales the feed's verdict.
     top_harden: [digital_rtl, interface, digital_spec, analog_layout,
                  analog_netlist, analog_sizing, analog_spec, macro_lib, top_sdc,
                  digital_sdc, top_override, digital_override, analog_tb,

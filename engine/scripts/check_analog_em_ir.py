@@ -45,6 +45,14 @@ Each corner also records `supply_ma`, the current (mA) the bench's
 top-level voltage sources deliver into each pin they drive, and the report
 its `supply_ma_worst` per pin ({ma, corner}, the largest |mA|):
 check_top_harden loads the tile's power feed to the macro with it (#700).
+With a transient bench (below) each corner's `tran` also records the same
+currents over the window, `supply_ma` per pin as {mean, rms, peak} (of
+|mA|) and `supply_return_ma`, those of the current the sources put into the
+block at each timepoint (the sum of each pin's positive delivery: what the
+block's ground carries out), and the report its `supply_tran_worst` ({pins:
+{pin: {mean, rms, peak}}, return: {...}}, each the largest over corners):
+check_top_harden judges the feed's wires and vias at the pulsed rules'
+current of these and its drop at their peak.
 
 A block whose current is not DC also has `<block>_emir_tran_tb.cir` (same
 tokens and xdut, a `.tran` line, no .control): run through whole periods
@@ -585,6 +593,28 @@ GROUND_NODES = frozenset({"0", "gnd"})
 BRANCH_RE = re.compile(r"^\s*(\S+)#branch\s*=\s*([-+0-9.eE]+)\s*$", re.M)
 
 
+def _delivered(text: str, outer: list, ref_pins: list, branch_of) -> dict:
+    """{pin: A} (a number or a series) the bench's top-level voltage
+    sources deliver into each DUT pin whose outer node one of them drives.
+    ngspice's branch current is the current into the source's + node, so a
+    source delivers -branch out of its + node and +branch out of its -
+    node. `branch_of(source)` is its branch current, or None."""
+    by_node: dict = {}
+    for line in emirlib._logical_lines(text):
+        tok = line.split()
+        if len(tok) < 3 or not tok[0].lower().startswith("v"):
+            continue
+        branch = branch_of(tok[0].lower())
+        if branch is None:
+            continue
+        plus, minus = tok[1].lower(), tok[2].lower()
+        by_node[plus] = by_node.get(plus, 0.0) - branch
+        by_node[minus] = by_node.get(minus, 0.0) + branch
+    return {pin: by_node[node.lower()]
+            for pin, node in zip(ref_pins, outer)
+            if node.lower() not in GROUND_NODES and node.lower() in by_node}
+
+
 def supply_currents(text: str, outer: list, ref_pins: list, out: str) -> dict:
     """{pin: mA} the bench's top-level voltage sources deliver into each
     DUT pin whose outer node one of them drives (a pin on ground has
@@ -595,20 +625,29 @@ def supply_currents(text: str, outer: list, ref_pins: list, out: str) -> dict:
     lines `<v>#branch = ...`, which layoutlib's print parser skips."""
     op = {m.group(1).lower(): float(m.group(2))
           for m in BRANCH_RE.finditer(out)}
-    by_node: dict[str, float] = {}
-    for line in emirlib._logical_lines(text):
-        tok = line.split()
-        if len(tok) < 3 or not tok[0].lower().startswith("v"):
-            continue
-        branch = op.get(tok[0].lower())
-        if branch is None:
-            continue
-        plus, minus = tok[1].lower(), tok[2].lower()
-        by_node[plus] = by_node.get(plus, 0.0) - branch
-        by_node[minus] = by_node.get(minus, 0.0) + branch
-    return {pin: round(by_node[node.lower()] * 1e3, 9)
-            for pin, node in zip(ref_pins, outer)
-            if node.lower() not in GROUND_NODES and node.lower() in by_node}
+    return {pin: round(a * 1e3, 9) for pin, a in
+            _delivered(text, outer, ref_pins, op.get).items()}
+
+
+def supply_tran(text: str, outer: list, ref_pins: list, series: dict,
+                weights) -> tuple[dict, dict]:
+    """({pin: {mean, rms, peak}}, {mean, rms, peak}): supply_currents over
+    a transient's window (mA, of |I|, trapezoid-weighted), and the same of
+    the current the sources put into the block at each timepoint (the sum
+    of every pin's positive delivery), which the block's ground carries
+    out. `series` is _series_of's: a source's branch is `i(<source>)`."""
+    import numpy as np
+
+    pins = _delivered(text, outer, ref_pins,
+                      lambda v: series.get(f"i({v})"))
+
+    def stats(x):
+        m, r, pk = _stats(np.asarray(x, dtype=float) * 1e3, weights)
+        return {"mean": round(m, 9), "rms": round(r, 9), "peak": round(pk, 9)}
+
+    into = sum((np.maximum(np.asarray(a, dtype=float), 0.0)
+                for a in pins.values()), np.zeros(len(weights)))
+    return {pin: stats(a) for pin, a in pins.items()}, stats(into)
 
 
 def simulate(work_dir, name, text, cname, timeout) -> str:
@@ -765,6 +804,9 @@ def run(argv=None):
                     emirlib.trapezoid_weights(t))
                 violations += tv + trv
                 tfacts["resistors"] = trf
+                tfacts["supply_ma"], tfacts["supply_return_ma"] = supply_tran(
+                    ttext, touter, ref_pins, series,
+                    emirlib.trapezoid_weights(t))
                 facts["tran"] = tfacts
         except emirlib.EmirError as exc:
             raise CheckError(f"at corner {cname}: {exc}") from exc
@@ -777,6 +819,18 @@ def run(argv=None):
         for pin, ma in f["supply_ma"].items():
             if pin not in supply_worst or abs(ma) > abs(supply_worst[pin]["ma"]):
                 supply_worst[pin] = {"ma": ma, "corner": cname}
+    supply_tran_worst = None
+    if tran_tpl is not None:
+        supply_tran_worst = {"pins": {}, "return": {}}
+
+        def widen(into, row):
+            for k, v in row.items():
+                into[k] = max(into.get(k, 0.0), v)
+
+        for f in by_corner.values():
+            for pin, row in f["tran"]["supply_ma"].items():
+                widen(supply_tran_worst["pins"].setdefault(pin, {}), row)
+            widen(supply_tran_worst["return"], f["tran"]["supply_return_ma"])
     payload = checklib.report(
         SCRIPT, ws / "layout", violations, topcell=topcell, gds=rel_gds,
         bench=rel_bench, extracted=str(extracted.relative_to(ws)),
@@ -790,7 +844,7 @@ def run(argv=None):
         resistor_heads=len(heads), tran_bench=rel_tran,
         pulsed_checked=tran_tpl is not None,
         pulsed=limits["pulsed"] if tran_tpl is not None else None,
-        supply_ma_worst=supply_worst,
+        supply_ma_worst=supply_worst, supply_tran_worst=supply_tran_worst,
         corners=list(by_corner), by_corner=by_corner)
     return payload, args.out
 

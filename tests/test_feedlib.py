@@ -4,6 +4,7 @@ check_analog_em_ir's supply currents. No OpenROAD: the netlist is written
 the way write_pg_spice writes one."""
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -21,6 +22,7 @@ pytest.importorskip("scipy")
 DBU = 2000
 DIE_UM = (0.0, 0.0, 160.0, 220.0)
 SHEET = {"Metal3": 0.09, "Metal4": 0.09, "Metal5": 0.06}
+CUT_OHM = {f"Via{k}": 4.5 for k in range(1, 5)}   # the tech LEF's per cut
 STRIPE_UM = 1.6        # a PDN Metal4 stripe
 STEP_UM = 20.0         # PSM's node pitch along a stripe
 
@@ -63,13 +65,40 @@ def _facts(stripes_x: list[float], net: str = "VGND") -> dict:
               round((x + STRIPE_UM / 2) * DBU), round(DIE_UM[3] * DBU))
              for x in stripes_x]
     return {"dbu": DBU, "die": tuple(round(v * DBU) for v in DIE_UM),
-            "sheet": dict(SHEET), "ports": {net: ports},
+            "sheet": dict(SHEET), "cut_ohm": dict(CUT_OHM),
+            "ports": {net: ports},
             "netlists": {net: "\n".join(lines) + "\n"}}
 
 
-def _judge(facts, ma, net="VGND"):
+def _judge(facts, ma, net="VGND", ir_ma=None):
     return feedlib.judge(net, facts, ma * 1e-3, 10.0, emirlib.load_limits(),
-                         feedlib.cut_table())
+                         feedlib.cut_table(),
+                         None if ir_ma is None else ir_ma * 1e-3)
+
+
+def _two_stripes(wide_um: float, narrow_um: float) -> dict:
+    """Two full-height Metal4 stripes, at x = 40 and 120 um, of the widths
+    given, and the macro's pin tied (PSM's 1 mOhm ties) straight to both at
+    y = 110 um: no strap between them, so only the pin joins them."""
+    lines, k = [], 0
+    ys = [0.0, 110.0, 220.0]
+    tie = _name("Metal4", 80.0, 110.0, "ITermNode")
+    for x, w in ((40.0, wide_um), (120.0, narrow_um)):
+        for y0, y1 in zip(ys, ys[1:]):
+            lines.append(f"R{k} {_name('Metal4', x, y0)} "
+                         f"{_name('Metal4', x, y1)} "
+                         f"R={SHEET['Metal4'] * (y1 - y0) / w:.6e}")
+            k += 1
+        lines.append(f"R{k} {_name('Metal4', x, 110.0)} {tie} R=1.000000e-03")
+        k += 1
+    lines.append(f"I0 {tie} 0 DC 1.000e+00")
+    ports = [("Metal4", round((x - w / 2) * DBU), 0, round((x + w / 2) * DBU),
+              round(DIE_UM[3] * DBU))
+             for x, w in ((40.0, wide_um), (120.0, narrow_um))]
+    return {"dbu": DBU, "die": tuple(round(v * DBU) for v in DIE_UM),
+            "sheet": dict(SHEET), "cut_ohm": dict(CUT_OHM),
+            "ports": {"VGND": ports},
+            "netlists": {"VGND": "\n".join(lines) + "\n"}}
 
 
 def test_one_stripe_carrying_the_macro_is_over_its_em_limit():
@@ -137,6 +166,53 @@ def test_a_layer_em_limits_does_not_rate_is_refused():
         _judge(facts, 1.0)
 
 
+def test_the_pins_shapes_are_one_node_so_the_stiffer_stripe_carries_more():
+    # PSM joins every shape of the pin to its one pin node with no
+    # resistance: a stripe of twice the width takes twice the current (2/3
+    # of 3 mA, 1 mA each way, over 0.67 * 3.2 = 2.14 mA), not half of it,
+    # and the drop is the two in parallel
+    row = _judge(_two_stripes(3.2, 1.6), 3.0)
+    assert row["taps"] == 2
+    wide = SHEET["Metal4"] * 110.0 / 3.2 / 2      # each stripe, both ways
+    narrow = SHEET["Metal4"] * 110.0 / 1.6 / 2
+    assert row["drop_mv"] == pytest.approx(
+        3.0 * wide * narrow / (wide + narrow), rel=1e-6)
+    assert row["worst_wire"]["ratio"] == pytest.approx(
+        1.0 / (0.67 * 3.2), rel=1e-6)
+
+
+def test_the_drop_is_taken_at_the_ir_current_and_em_at_its_own():
+    em = _judge(_facts([80.0]), 1.0)
+    both = _judge(_facts([80.0]), 1.0, ir_ma=4.0)
+    assert both["worst_wire"] == em["worst_wire"]
+    assert both["drop_mv"] == pytest.approx(4.0 * em["drop_mv"])
+    assert both["ir_ma"] == pytest.approx(4.0)
+
+
+def test_a_segment_carrying_current_under_a_name_it_cant_read_is_refused():
+    facts = _facts([80.0])
+    a, b = _name("Metal4", 80.0, 100.0), _name("Metal4", 80.0, 110.0)
+    old = next(ln for ln in facts["netlists"]["VGND"].splitlines()
+               if f" {a} {b} " in ln)
+    ohm = float(old.split("R=")[1])
+    facts["netlists"]["VGND"] = facts["netlists"]["VGND"].replace(
+        old, f"R800 {a} mid_7 R={ohm / 2:.6e}\nR801 mid_7 {b} "
+        f"R={ohm / 2:.6e}")
+    with pytest.raises(feedlib.FeedError, match="can't be judged"):
+        _judge(facts, 3.0)
+
+
+def test_a_via_counts_its_cuts_from_the_odbs_cut_resistance():
+    facts = _facts([80.0])
+    # the same via resistance over a cut of twice the resistance: twice
+    # the cuts
+    facts["cut_ohm"]["Via4"] = 9.0
+    assert _judge(facts, 3.0)["worst_cut"]["cuts"] == 16
+    del facts["cut_ohm"]["Via4"]
+    with pytest.raises(feedlib.FeedError, match="Via4|via4"):
+        _judge(facts, 3.0)
+
+
 # -- check_top_harden.feed_check: the gate the issue asks for --
 
 SPEC = {"macros": [{"cell": "tile_analog", "instance": "u_analog",
@@ -154,6 +230,7 @@ def _gate(monkeypatch, tmp_path, stripes, loads, metrics=None, spec=SPEC):
         return facts
 
     monkeypatch.setattr(check_top_harden.feedlib, "probe", probe)
+    (tmp_path / "tile.odb").write_bytes(b"")
     return check_top_harden.feed_check(
         tmp_path / "tile.odb", tmp_path / "feed", spec,
         {"u_analog": {"corner": "ff", **loads}}, metrics or {})
@@ -217,7 +294,19 @@ def test_a_feed_the_solver_cannot_solve_is_a_refusal(monkeypatch, tmp_path):
         raise feedlib.FeedError("PSM did not write the power grid")
 
     monkeypatch.setattr(check_top_harden.feedlib, "probe", probe)
+    (tmp_path / "t.odb").write_bytes(b"")
     with pytest.raises(CheckError, match="power feed to u_analog"):
+        check_top_harden.feed_check(tmp_path / "t.odb", tmp_path, SPEC,
+                                    {"u_analog": {"corner": "tt",
+                                                  "VPWR": 1, "VGND": 1}},
+                                    {})
+
+
+def test_a_finished_harden_with_no_odb_is_a_refusal(tmp_path):
+    import check_top_harden
+    from checklib import CheckError
+
+    with pytest.raises(CheckError, match="wrote no t.odb"):
         check_top_harden.feed_check(tmp_path / "t.odb", tmp_path, SPEC,
                                     {"u_analog": {"corner": "tt",
                                                   "VPWR": 1, "VGND": 1}},
@@ -226,21 +315,93 @@ def test_a_feed_the_solver_cannot_solve_is_a_refusal(monkeypatch, tmp_path):
 
 def test_the_macro_load_is_its_benchs_worst_supply_current(monkeypatch,
                                                            tmp_path):
-    import check_analog_em_ir
     import check_top_harden
     from checklib import CheckError
 
     worst = {"vdd": {"ma": 0.6, "corner": "ff"},
              "bmsb": {"ma": 2.4, "corner": "ss"},
              "blsb": {"ma": -0.1, "corner": "tt"}}
-    monkeypatch.setattr(check_analog_em_ir, "run", lambda argv: (
-        {"status": "pass", "supply_ma_worst": worst}, None))
+    monkeypatch.setattr(check_top_harden, "em_ir_record", lambda a: (
+        {"status": "pass", "supply_ma_worst": worst}))
     loads = check_top_harden.macro_supply_ma(tmp_path, SPEC)
-    assert loads == {"u_analog": {"VPWR": 0.6, "VGND": pytest.approx(3.0),
-                                  "corner": "ff"}}
+    assert loads == {"u_analog": {
+        "VPWR": 0.6, "VGND": pytest.approx(3.0), "corner": "ff",
+        "ir": {"VPWR": 0.6, "VGND": pytest.approx(3.0)}, "tran": False}}
     del worst["vdd"]
     with pytest.raises(CheckError, match="supply pin vdd"):
         check_top_harden.macro_supply_ma(tmp_path, SPEC)
+
+
+def test_the_load_comes_only_from_a_fresh_passing_em_ir_record(monkeypatch,
+                                                              tmp_path):
+    import check_top_harden
+    import statelib
+    from checklib import CheckError
+
+    analog = tmp_path / "analog"
+    analog.mkdir()
+    with pytest.raises(CheckError, match="no recorded em_ir"):
+        check_top_harden.em_ir_record(analog)
+
+    def state(status):
+        (analog / "state.json").write_text(json.dumps({
+            "skill": "ade", "gates": {"em_ir": {
+                "status": status, "last": {"ts": "2026-01-02T03:04:05"}}}}))
+
+    verdict = {"fresh": False, "changed_inputs": ["analog_tb"]}
+    monkeypatch.setattr(statelib, "freshness_report",
+                        lambda data, ws: {"gates": {"em_ir": verdict}})
+    state("fail")
+    with pytest.raises(CheckError, match="not a pass"):
+        check_top_harden.em_ir_record(analog)
+    state("pass")
+    with pytest.raises(CheckError, match=r"stale \(analog_tb\)"):
+        check_top_harden.em_ir_record(analog)
+    verdict.update(fresh=True, changed_inputs=[])
+    with pytest.raises(CheckError, match="not the em_ir result"):
+        check_top_harden.em_ir_record(analog)
+    rec = analog / "reports" / "recorded" / "gate-em_ir.json"
+    rec.parent.mkdir(parents=True)
+    rec.write_text(json.dumps({"recorded_ts": "2026-01-02T03:04:05",
+                               "status": "pass"}))
+    with pytest.raises(CheckError, match="predates the supply currents"):
+        check_top_harden.em_ir_record(analog)
+    rec.write_text(json.dumps({"recorded_ts": "2026-01-02T03:04:05",
+                               "status": "pass", "supply_ma_worst": {}}))
+    assert check_top_harden.em_ir_record(analog)["supply_ma_worst"] == {}
+
+
+def test_a_transient_bench_loads_em_at_the_pulsed_current_and_ir_at_peak(
+        monkeypatch, tmp_path):
+    import check_top_harden
+
+    worst = {"vdd": {"ma": 0.6, "corner": "ff"}}
+    tran = {"pins": {"vdd": {"mean": 0.5, "rms": 0.9, "peak": 8.0}},
+            "return": {"mean": 0.7, "rms": 1.1, "peak": 9.0}}
+    monkeypatch.setattr(check_top_harden, "em_ir_record", lambda a: (
+        {"status": "pass", "supply_ma_worst": worst,
+         "supply_tran_worst": tran}))
+    load = check_top_harden.macro_supply_ma(tmp_path, SPEC)["u_analog"]
+    # em_limits.yaml: rms_factor 1.0, duty_floor 0.1
+    assert load["VPWR"] == pytest.approx(0.9)       # its rms
+    assert load["VGND"] == pytest.approx(1.1)
+    assert load["ir"] == {"VPWR": 8.0, "VGND": 9.0}
+    assert load["tran"] is True
+    del tran["pins"]["vdd"]
+    from checklib import CheckError
+    with pytest.raises(CheckError, match="transient"):
+        check_top_harden.macro_supply_ma(tmp_path, SPEC)
+
+
+def test_the_feed_drop_counts_the_transients_peak(monkeypatch, tmp_path):
+    # 0.3 mA on average passes the budget (see above); the same block
+    # peaking at 30 mA puts a hundred times the drop at the macro
+    metrics = {"ir__drop__worst": 0.01, "ir__voltage__worst": 1.5 - 0.01}
+    loads = {"VPWR": 0.3, "VGND": 0.3, "tran": True,
+             "ir": {"VPWR": 30.0, "VGND": 30.0}}
+    facts, violations = _gate(monkeypatch, tmp_path, [80.0], loads, metrics)
+    assert violations and all("peak" in v["msg"] for v in violations)
+    assert facts["u_analog"]["VGND"]["wires_over"] == 0
 
 
 # -- check_analog_em_ir.supply_currents --
@@ -256,3 +417,23 @@ def test_supply_currents_follow_each_sources_branch():
         ["bmsb", "blsb", "vout", "vdd", "vss"], out)
     assert got == {"bmsb": pytest.approx(0.02), "blsb": pytest.approx(-0.001),
                    "vdd": pytest.approx(0.3)}
+
+
+def test_supply_tran_follows_each_sources_branch_over_the_window():
+    import numpy as np
+
+    import check_analog_em_ir
+    bench = ("* tb\nvdd vdd 0 dc 1.8\nvb bmsb 0 pulse(0 1.8 0 1n 1n 5n 10n)\n"
+             "xdut bmsb vout vdd 0 tile\n")
+    t = np.array([0.0, 1.0, 2.0, 3.0])
+    series = {"i(vdd)": np.array([-1e-3, -3e-3, -1e-3, -1e-3]),
+              "i(vb)": np.array([0.0, -1e-3, 0.0, 0.0]), "vdd": t * 0}
+    pins, into = check_analog_em_ir.supply_tran(
+        bench, ["bmsb", "vout", "vdd", "0"], ["bmsb", "vout", "vdd", "vss"],
+        series, emirlib.trapezoid_weights(t))
+    assert set(pins) == {"bmsb", "vdd"}
+    assert pins["vdd"]["peak"] == pytest.approx(3.0)
+    assert pins["vdd"]["mean"] == pytest.approx(
+        (0.5 * 1 + 3 + 1 + 0.5 * 1) / 3)
+    assert into["peak"] == pytest.approx(4.0)
+    assert into["mean"] == pytest.approx((0.5 * 1 + 4 + 1 + 0.5 * 1) / 3)

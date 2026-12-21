@@ -6,17 +6,23 @@ analog macro: a macro that draws milliamps through one stripe passes. Here
 OpenROAD's PSM writes each supply net of the final ODB as a resistor
 netlist (write_pg_spice; no liberty is needed, the macro is marked with a
 power of its own and nothing else draws). The netlist is solved again
-here with the macro's supply current shared over the grid nodes its pin
-ties to, every full-height port of the net held at its rail at both ends,
-and each wire and via segment held to engine/reference/em_limits.yaml and
-the worst drop at the macro to the signoff IR budget.
+here with the macro's supply current drawn from the grid nodes its pin
+ties to, those nodes shorted together as PSM itself joins them (each
+through a zero-resistance link to the one pin node), every full-height
+port of the net held at its rail at both ends, and each wire and via
+segment held to engine/reference/em_limits.yaml and the drop at the macro
+to the signoff IR budget. VPWR and VGND are solved and judged each on its
+own; the caller adds the flow's own worst drop to each.
 
 A segment's width comes from its own resistance (W = sheet * L / R, the
-same number PSM made R from) and a via's cut count from its resistance
-over one cut's (em_limits.yaml's cut_ohm). Nothing here is a pass by
-default: a grid PSM can't write, a net with no full-height port, a macro
-pin no source reaches or a layer em_limits.yaml doesn't rate raises
-FeedError, and the caller refuses.
+same sheet resistance PSM made R from, read from the ODB) and a via's cut
+count from its resistance over one cut's (the ODB's cut layer resistance,
+which is what PSM used). Nothing here is a pass by default: a grid PSM
+can't write, a net with no full-height port, a macro pin no source
+reaches, a layer em_limits.yaml doesn't rate, a cut layer the ODB gives no
+resistance, or a segment carrying current that can't be judged (a node
+name PSM wrote in a form this module does not read, a wire of no length)
+raises FeedError, and the caller refuses.
 """
 from __future__ import annotations
 
@@ -30,6 +36,9 @@ PSM_TIMEOUT_S = 900.0
 NODE_RE = re.compile(r"^(Node|BPinNode|ITermNode)_([A-Za-z]+\d+)_(-?\d+)_(-?\d+)$")
 R_RE = re.compile(r"^R\S*\s+(\S+)\s+(\S+)\s+R=(\S+)\s*$", re.I)
 I_RE = re.compile(r"^I\S*\s+(\S+)\s+(\S+)\s+DC\s+(\S+)", re.I)
+# A segment carrying more than this share of the macro's current must be
+# judged: one that can't be is a refusal, not a skip.
+UNJUDGED_SHARE = 1e-3
 
 
 class FeedError(Exception):
@@ -73,8 +82,9 @@ def probe_tcl(odb: Path, instance: str, nets: list[str], out_dir: Path) -> str:
 
 
 def probe(odb: Path, instance: str, nets: list[str], out_dir: Path) -> dict:
-    """{dbu, die: (x0, y0, x1, y1), sheet: {layer: ohm/sq}, ports: {net:
-    [(layer, x0, y0, x1, y1)]}, netlists: {net: text}} of the final ODB."""
+    """{dbu, die: (x0, y0, x1, y1), sheet: {routing layer: ohm/sq},
+    cut_ohm: {cut layer: ohm per cut}, ports: {net: [(layer, x0, y0, x1,
+    y1)]}, netlists: {net: text}} of the final ODB."""
     out_dir.mkdir(parents=True, exist_ok=True)
     for net in nets:
         layoutlib.fresh(out_dir / f"{net}.sp")
@@ -94,7 +104,8 @@ def probe(odb: Path, instance: str, nets: list[str], out_dir: Path) -> dict:
     if proc.returncode != 0 or "FEED_END" not in out:
         raise FeedError(f"OpenROAD's PSM did not write the power grid of "
                         f"{odb.name} (exit {proc.returncode}): {out[-1500:]}")
-    facts: dict = {"sheet": {}, "ports": {n: [] for n in nets}, "netlists": {}}
+    facts: dict = {"sheet": {}, "cut_ohm": {}, "ports": {n: [] for n in nets},
+                   "netlists": {}}
     for line in out.splitlines():
         tok = line.split()
         if not tok:
@@ -104,7 +115,8 @@ def probe(odb: Path, instance: str, nets: list[str], out_dir: Path) -> dict:
         elif tok[0] == "FEED_DIE":
             facts["die"] = tuple(int(t) for t in tok[1:5])
         elif tok[0] == "FEED_LAYER" and len(tok) == 4:
-            facts["sheet"][tok[1]] = float(tok[3])
+            kind = "cut_ohm" if tok[2].upper() == "CUT" else "sheet"
+            facts[kind][tok[1]] = float(tok[3])
         elif tok[0] == "FEED_PORT" and len(tok) == 7:
             facts["ports"][tok[1]].append(
                 (tok[2], *(int(t) for t in tok[3:7])))
@@ -167,8 +179,12 @@ def source_nodes(names, ports) -> set[str]:
 
 def solve(edges, marks, sources: set[str], current_a: float):
     """(potential per node (V above the rail), current per edge (A),
-    taps): the macro's current shared equally over the nodes its pin ties
-    to, every source held at 0. A tap that reaches no source raises."""
+    taps): the macro's current drawn from the nodes its pin ties to, held
+    at one potential (PSM's zero-resistance links from the pin node), so
+    the stiffest path carries the most; every source held at 0. A pin
+    shape no wire or via reaches is left out (nothing can flow through
+    it); a pin with no shape on the grid, or one cut off from every
+    source, raises."""
     import numpy as np
     import scipy.sparse as sp
     import scipy.sparse.linalg as sla
@@ -184,17 +200,25 @@ def solve(edges, marks, sources: set[str], current_a: float):
         raise FeedError("the macro's pin ties to no grid node in PSM's "
                         "netlist")
     names = sorted({n for a, b, _r in grid for n in (a, b)})
-    index = {n: i for i, n in enumerate(names)}
-    # A pin shape PSM gave a node of its own that no wire or via reaches
-    # carries nothing; the shapes the grid does reach share the current.
-    taps = [t for t in taps if t in index]
+    # A pin shape PSM gave a node of its own that no wire or via reaches is
+    # joined to nothing but the pin: no current can flow through it.
+    taps = [t for t in taps if t in set(names)]
     if not taps:
         raise FeedError("no shape of the macro's pin is joined to the "
                         "net's grid")
+    # The taps are one node: PSM links each to the pin with no resistance.
+    tapset = set(taps)
+    index: dict[str, int] = {}
+    for name in names:
+        if name not in tapset:
+            index[name] = len(index)
+    pin = len(index)
+    for t in taps:
+        index[t] = pin
     a_i = np.array([index[a] for a, _b, _r in grid])
     b_i = np.array([index[b] for _a, b, _r in grid])
     g = 1.0 / np.maximum(np.array([r for _a, _b, r in grid]), 1e-9)
-    n = len(names)
+    n = pin + 1
     adj = sp.coo_matrix((np.ones(len(grid)), (a_i, b_i)), shape=(n, n))
     _k, comp = connected_components(adj, directed=False)
     fed = {comp[index[s]] for s in sources if s in index}
@@ -210,8 +234,7 @@ def solve(edges, marks, sources: set[str], current_a: float):
          (np.concatenate([a_i, b_i, a_i, b_i]),
           np.concatenate([a_i, b_i, b_i, a_i]))), shape=(n, n)).tocsr()
     inj = np.zeros(n)
-    for t in taps:
-        inj[index[t]] += current_a / len(taps)
+    inj[pin] = current_a
     free = np.flatnonzero(live & ~fixed)
     v = np.zeros(n)
     if len(free):
@@ -236,10 +259,13 @@ def cut_table(path=emirlib.REFERENCE) -> dict:
 
 
 def judge(net: str, facts: dict, current_a: float, edge_um: float,
-          limits: dict, cuts: dict) -> dict:
-    """The solved feed of one net: {current_ma, taps, sources, drop_mv,
-    wires_over, cuts_over, worst_wire, worst_cut} (each worst a dict with
-    `ratio`, its current over its limit)."""
+          limits: dict, cuts: dict, ir_a: float | None = None) -> dict:
+    """The solved feed of one net: {current_ma, ir_ma, taps, sources,
+    drop_mv, wires_over, cuts_over, worst_wire, worst_cut} (each worst a
+    dict with `ratio`, its current over its limit). `current_a` is the
+    current EM is judged at; `ir_a` (default the same) the one the drop is
+    taken at. The grid is linear, so one solve gives both."""
+    ir_a = current_a if ir_a is None else ir_a
     edges, marks = parse_netlist(facts["netlists"][net])
     if not marks:
         raise FeedError(f"PSM's {net} netlist has no current source: the "
@@ -256,15 +282,28 @@ def judge(net: str, facts: dict, current_a: float, edge_um: float,
     pot, flows, taps = solve(edges, marks, sources, current_a)
     worst_wire = worst_cut = None
     wires_over = cuts_over = 0
+    floor = UNJUDGED_SHARE * current_a
     for (a, b, r), amps in flows:
         pa, pb = node(a), node(b)
         if pa is None or pb is None:
+            if amps > floor:
+                raise FeedError(
+                    f"{net}'s segment {a} - {b} carries {amps * 1e3:.3g} mA "
+                    "and its node names don't read as PSM's "
+                    "<kind>_<layer>_<x>_<y>, so it can't be judged")
             continue
         la, lb = pa[1].lower(), pb[1].lower()
         x0, y0, x1, y1 = (pa[2] / dbu, pa[3] / dbu, pb[2] / dbu, pb[3] / dbu)
         if la == lb:
             length = abs(x1 - x0) + abs(y1 - y0)
-            if length <= 0 or amps <= 0:
+            if amps <= 0:
+                continue
+            if length <= 0:
+                if amps > floor:
+                    raise FeedError(
+                        f"{net}'s {pa[1]} segment at ({x0:.2f}, {y0:.2f}) um "
+                        f"has no length and carries {amps * 1e3:.3g} mA, so "
+                        "no width can be read from it")
                 continue
             rate = limits["layers"].get(la)
             sheet = facts["sheet"].get(pa[1])
@@ -287,7 +326,13 @@ def judge(net: str, facts: dict, current_a: float, edge_um: float,
             if cut is None:
                 raise FeedError(f"{net} has a via {pa[1]}-{pb[1]} "
                                 "em_limits.yaml rates no cut for")
-            count = max(1, round(cut["ohm"] / r))
+            ohm = {k.lower(): v for k, v in facts.get("cut_ohm", {}).items()
+                   }.get(cut["name"])
+            if not ohm or ohm <= 0:
+                raise FeedError(f"the ODB gives the cut layer {cut['name']} "
+                                "no resistance, so the cut count of "
+                                f"{net}'s {pa[1]}-{pb[1]} vias can't be read")
+            count = max(1, round(ohm / r))
             ratio = amps / count / cut["limit"]
             cuts_over += int(ratio > 1)
             if worst_cut is None or ratio > worst_cut["ratio"]:
@@ -296,7 +341,10 @@ def judge(net: str, facts: dict, current_a: float, edge_um: float,
                              "limit_ma": cut["limit"] * count * 1e3,
                              "ratio": ratio}
     drop = max(pot[t] for t in taps)
-    return {"current_ma": current_a * 1e3, "taps": len(taps),
+    if current_a > 0:
+        drop *= ir_a / current_a
+    return {"current_ma": current_a * 1e3, "ir_ma": ir_a * 1e3,
+            "taps": len(taps),
             "sources": len(sources), "drop_mv": drop * 1e3,
             "wires_over": wires_over, "cuts_over": cuts_over,
             "worst_wire": worst_wire, "worst_cut": worst_cut}
