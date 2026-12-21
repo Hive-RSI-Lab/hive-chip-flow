@@ -606,7 +606,9 @@ def test_clean_gds_gives_a_cell_with_no_pr_boundary_one(tmp_path):
     """The PLL's layout draws no PR boundary, and LibreLane's
     Magic.StreamOut stopped on it ("Failed to extract PR boundary from
     GDSII view of macro"): the cleaned cell gets one over what it draws,
-    from (0, 0); a cell that has one keeps it as it is."""
+    from (0, 0); a cell whose boundary is already that keeps it as it is,
+    and one whose boundary covers less (the R-2R DAC's std-cell rows, which
+    shifted the macro 183 um in magic's view) gets the whole extent."""
     layout = db.Layout()
     layout.dbu = 0.001
     cell = layout.create_cell("mac")
@@ -625,11 +627,19 @@ def test_clean_gds_gives_a_cell_with_no_pr_boundary_one(tmp_path):
     out.cell("mac").shapes(pr).insert(db.DBox(5, 5, 11, 22))
     out.write(str(dst))
     check_top_harden.clean_gds(dst, again, "mac")
+    grown = db.Layout()
+    grown.read(str(again))
+    pr = grown.find_layer(*check_top_harden.PR_BOUNDARY)
+    assert [s.dbox for s in grown.cell("mac").shapes(pr).each()] == [
+        db.DBox(0, 0, 11, 22)]
+
+    kept_gds = tmp_path / "kept.gds"
+    check_top_harden.clean_gds(again, kept_gds, "mac")
     kept = db.Layout()
-    kept.read(str(again))
+    kept.read(str(kept_gds))
     pr = kept.find_layer(*check_top_harden.PR_BOUNDARY)
     assert [s.dbox for s in kept.cell("mac").shapes(pr).each()] == [
-        db.DBox(5, 5, 11, 22)]
+        db.DBox(0, 0, 11, 22)]
 
 
 def test_clean_gds_moves_a_cell_drawn_below_its_origin_to_it(tmp_path):

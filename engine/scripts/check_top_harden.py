@@ -196,7 +196,13 @@ def clean_gds(src: Path, dst: Path, cell: str) -> None:
     vss strap below y=0, 12 LVS errors). A cell with no PR boundary gets
     one over what it draws: LibreLane's Magic.StreamOut reads the macro's
     size from it and stops without one ("Failed to extract PR boundary"),
-    and write_lef's abstract ignores it either way."""
+    and write_lef's abstract ignores it either way. A PR boundary that is not
+    the whole drawn extent is replaced by one that is: magic places the
+    macro by its boundary's lower-left at the DEF point while OpenROAD and
+    the LEF use the drawn extent, so a smaller one (the R-2R DAC's 8 rows of
+    std cells, each with its own PR_bndry) shifts the whole macro in
+    magic's view, and the top LEF magic writes has shapes outside its SIZE
+    (tt-support-tools' precheck LEF check)."""
     import klayout.db as db
     layout = db.Layout()
     layout.read(str(src))
@@ -207,9 +213,11 @@ def clean_gds(src: Path, dst: Path, cell: str) -> None:
     if not box.empty() and (box.left or box.bottom):
         top.transform(db.Trans(-box.left, -box.bottom))
     pr = layout.find_layer(*PR_BOUNDARY)
-    if not box.empty() and (pr is None or top.bbox_per_layer(pr).empty()):
+    whole = db.Box(0, 0, box.width(), box.height())
+    if not box.empty() and (pr is None or db.Region(top.shapes(pr)).bbox() != whole):
         pr = layout.layer(*PR_BOUNDARY) if pr is None else pr
-        top.shapes(pr).insert(db.Box(0, 0, box.width(), box.height()))
+        top.shapes(pr).clear()
+        top.shapes(pr).insert(whole)
     opts = db.SaveLayoutOptions()
     opts.write_context_info = False
     layout.write(str(dst), opts)

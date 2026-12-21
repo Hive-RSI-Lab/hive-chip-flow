@@ -3,6 +3,7 @@ import os
 from typing import Dict, List, Literal, Pattern, Protocol, Tuple, TypedDict, Union
 
 import yaml
+from git.repo import Repo
 
 TechName = Literal["sky130A", "ihp-sg13g2", "ihp-sg13cmos5l", "gf180mcuD", "fpgaUp5k"]
 
@@ -124,6 +125,7 @@ class Sky130Tech(Tech):
         "met3.drawing": (70, 20),
         "met3.pin": (70, 16),
         "met3.label": (70, 5),
+        "via2.drawing": (69, 44),
         "via3.drawing": (70, 44),
         "met4.drawing": (71, 20),
     }
@@ -205,6 +207,10 @@ class IHPG2Tech(Tech):
 
     def read_pdk_version(self, pdk_root: str) -> PDKVersionInfo:
         pdk_sources_file = os.path.join(pdk_root, self.pdk_name, "SOURCES")
+        if not os.path.exists(pdk_sources_file):
+            # The IHP shuttles use a git checkout of IHP-Open-PDK, which has no SOURCES
+            commit = Repo(pdk_root).head.commit.hexsha
+            return PDKVersionInfo(source="IHP-Open-PDK", version=commit)
         return parse_openpdks_pdk_version(pdk_sources_file, "IHP-Open-PDK")
 
     def load_cell_definitions(self) -> Dict[str, CellDefinition]:
@@ -243,6 +249,18 @@ class IHPCmos5lTech(IHPG2Tech):
         "PDN_HSPACING": 13.92,
         "PDN_HPITCH": 30.24,
         "PDN_HOFFSET": 7.56,
+    }
+    gds_layers = {
+        "Metal1.drawing": (8, 0),
+        "Metal2.drawing": (10, 0),
+        "Metal3.drawing": (30, 0),
+        "Metal3.pin": (30, 2),
+        # Net names go on Metal3.text (30/25), where KLayout's layer map and Magic put
+        # them; the PDK's actual Metal3.label (30/1) is unused.
+        "Metal3.label": (30, 25),
+        "Via2.drawing": (29, 0),
+        "Via3.drawing": (49, 0),
+        "Metal4.drawing": (50, 0),
     }
     label_layers = [
         (8, 1),  # Metal1.label
@@ -332,6 +350,7 @@ class GF180MCUDTech(Tech):
         # Magic writes pins and their labels on the label layer
         "Metal3.pin": (42, 10),
         "Metal3.label": (42, 10),
+        "Via2.drawing": (38, 0),
         "Via3.drawing": (40, 0),
         "Metal4.drawing": (46, 0),
     }
