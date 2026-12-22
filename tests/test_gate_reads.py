@@ -26,6 +26,7 @@ CORPUS = REPO / "corpus"
 sys.path.insert(0, str(REPO / "engine" / "scripts"))
 sys.path.insert(0, str(REPO / "engine" / "lib"))
 
+import check_top_harden  # noqa: E402
 import faults  # noqa: E402
 import gate as gate_mod  # noqa: E402
 import gatereads  # noqa: E402
@@ -240,6 +241,10 @@ SYNTH_ENTRY = ("vde", "synth", "spec/spec.md")
 def test_every_allowed_read_is_still_made(release_reads, imap, monkeypatch):
     runs = [(skill, "release", ws, reads)
             for skill, (ws, reads) in release_reads.items()]
+    ws = release_reads["msde"][0]
+    with gatereads.Recorder(ws) as rec:  # top_harden's own read, no harden
+        check_top_harden.nested(ws, "digital", "vde")
+    runs.append(("msde", "top_harden", ws, rec.reads))
     stale = [e[:3] for e in gatereads.ALLOWED if e[:3] != SYNTH_ENTRY
              and not _needed(e, runs, imap, monkeypatch)]
     assert not stale, f"no run needs these, drop them from ALLOWED: {stale}"

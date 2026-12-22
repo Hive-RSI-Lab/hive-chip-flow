@@ -274,10 +274,14 @@ PLANTED = {
         lambda ws: (lambda: _w(ws / "digital" / "harden" / "runs" / "run" /
                                "final" / "sdc" / "d.sdc", "D2")),
         {"cosim"}),
+    "top/spec/spec.yaml": (
+        lambda ws: (lambda: _w(ws / "top" / "spec" / "spec.yaml",
+                               "top: blk2\n")),
+        {"top_drc", "top_lvs", "top_erc", "top_stress", "precheck"}),
     "top powered netlist": (
         lambda ws: (lambda: _w(ws / "top" / "harden" / "runs" / "run" /
                                "final" / "pnl" / "t.v", "N2")),
-        {"top_lvs", "top_erc", "top_stress"}),
+        {"top_lvs", "top_erc", "top_stress", "precheck"}),
 }
 
 

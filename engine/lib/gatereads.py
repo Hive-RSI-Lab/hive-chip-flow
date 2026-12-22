@@ -180,6 +180,8 @@ ALLOWED = [
     ("*", "release", "reports", _RECORDS),
     ("msde", "release", "digital/state.json", _RECORDS),
     ("msde", "release", "digital/reports", _RECORDS),
+    ("msde", "top_harden", "digital/state.json", "it takes only the skill's "
+     "name, to refuse a side of the wrong kind"),
     ("msde", "*", "analog/state.json", "boundary, macro_lib and top_harden "
      "take only the block's name from it, which init writes once and which "
      "names the netlist file in their rows; for release, " + _RECORDS),

@@ -471,9 +471,10 @@ gate_inputs:
     # PDK's cell spice (#329). top_pnl first: the report is stamped with it.
     top_stress: [top_pnl, top_spef, top_spec, top_macros, analog_spec,
                  pdk_version]
-    # precheck: the GDS and the LEF it copies into its design dir (#164)
-    precheck: [top_gds, top_lef, interface, pdk_version, pdk_magic,
-               pdk_klayout]
+    # precheck: the GDS, the LEF (#164) and the powered netlist it copies
+    # into its design dir, and the top spec it writes info.yaml from (#400)
+    precheck: [top_gds, top_lef, top_pnl, top_spec, interface, pdk_version,
+               pdk_magic, pdk_klayout]
     # release stages the LEF into the shuttle tree and archives the SDF and
     # SPEF (manifestlib.ARCHIVE_VIEWS), #164. It reads the analog spec to
     # tell whether macro_lib applies (#400).
