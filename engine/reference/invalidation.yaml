@@ -91,6 +91,8 @@
 #                    out; LibreLane's logs and step dirs are not hashed. An
 #                    unchanged re-harden elsewhere reproduces it, so the
 #                    gates after harden, and waivers over them, stay fresh.
+#   harden_own       the same dir's own files alone, for a gate whose row
+#                    names the outputs under runs/ one by one.
 #   Harden outputs in a clone (#239): git ignores runs/, so a passing harden
 #   or top_harden commits harden/outputs.json, the hashes of the kinds here
 #   it writes under runs/ and of the harden dir's own files. With no runs/ at
@@ -231,6 +233,14 @@ artifact_kinds:
   # own top.sdc when there is one, else the digital side's design SDC with
   # each crossing port moved onto the macro's pin; both optional
   top_sdc:       {path: "top.sdc", norm: text_eol}
+  # top/harden's own files, not its runs: the wrapper netlist and info.yaml
+  # that release stages into the shuttle tree, and the config they go with
+  top_harden_own: {path: "top/harden", norm: harden_own}
+  # what a block may add for the shuttle repo release stages (ttship.stage):
+  # its datasheet page, its licence and msde's own copies of repo files
+  docs_info:     {path: "docs/info.md", norm: text_eol, optional: true}
+  license_file:  {path: "LICENSE", norm: text_eol, optional: true}
+  tt_files:      {path: "tt", norm: dir_text, optional: true}
   # the macro_lib gate's liberty and clock ceilings (engine/lib/macrolib.py)
   macro_lib:     {path: "macro_lib", norm: dir_text}
   digital_sdc:   {path: "digital/harden/constraints.sdc", norm: text_eol}
@@ -344,8 +354,10 @@ gate_inputs:
     precheck:  [harden, harden_info, spec_yaml_sans_formal, pdk_version,
                 pdk_magic, pdk_klayout]
     # release scores the spec's measures into the manifest and reads the pad
-    # reset opt-out from it (#400), so it takes the whole file.
-    release:   [rtl, harden, spec_yaml, pdk_version]
+    # reset opt-out from it (#400), so it takes the whole file. The shuttle
+    # tree it stages takes the tests, the datasheet page and the licence.
+    release:   [rtl, harden, spec_yaml, tb, docs_info, license_file,
+                pdk_version]
   ade:
     # kinds[0] is each script's own stamp path; the rest is what it reads
     # besides. spec_yaml: every gate below reads spec.yaml (top, supply,
@@ -477,11 +489,14 @@ gate_inputs:
                pdk_magic, pdk_klayout]
     # release stages the LEF into the shuttle tree and archives the SDF and
     # SPEF (manifestlib.ARCHIVE_VIEWS), #164. It reads the analog spec to
-    # tell whether macro_lib applies (#400).
+    # tell whether macro_lib applies (#400). The shuttle tree also takes the
+    # GDS, the wrapper and info.yaml (top_harden_own), the macros, the tests
+    # and the block's own repo files; the powered netlist is archived.
     release:  [interface, digital_rtl, analog_layout, digital_spec,
                analog_netlist, analog_sizing, digital_side_spec,
-               analog_side_spec, analog_spec, top_lef, top_sdf, top_spef,
-               pdk_version]
+               analog_side_spec, analog_spec, top_spec, top_harden_own,
+               top_macros, top_gds, top_pnl, top_lef, top_sdf, top_spef, tb,
+               docs_info, license_file, tt_files, pdk_version]
 
 # Kinds of a gate's row it reads only on some workspaces, by a named
 # predicate (statelib.INPUT_PREDICATES). Elsewhere the kind is not hashed, so
@@ -515,7 +530,7 @@ gate_writes:
   msde:
     macro_lib:  [macro_lib]
     top_harden: [top_gds, top_spec, top_macros, top_pnl, top_lef, top_sdf,
-                 top_spef]
+                 top_spef, top_harden_own]
 
 # Inputs a gate rebuilds itself before it reads them (#381): each ade layout
 # gate calls layout_gen.build(), which writes <block>.gds and
@@ -576,7 +591,7 @@ edit_classes:
     tb_edit:
       mutates: [tb]
       stale_artifacts: []
-      gates: [sim, mutate, cover, reset_indep]
+      gates: [sim, mutate, cover, reset_indep, release]
       human_hold: 1
     formal_edit:
       mutates: [formal]
