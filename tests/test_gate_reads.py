@@ -407,6 +407,9 @@ def test_every_allowed_read_is_still_made(release_reads, imap, monkeypatch):
         with gatereads.Recorder(ws) as rec:
             check_harden.recorded_run(record)
         runs.append((skill, gate, ws, rec.reads))
+        assert gatereads.unlisted(skill, gate, ws, rec.reads, imap) == []
+        other = {"reports/recorded/gate-lint.json": "opened"}
+        assert gatereads.unlisted(skill, gate, ws, other, imap)
     stale = [e[:3] for e in gatereads.ALLOWED if e[:3] != SYNTH_ENTRY
              and not _needed(e, runs, imap, monkeypatch)]
     assert not stale, f"no run needs these, drop them from ALLOWED: {stale}"
