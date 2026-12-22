@@ -27,6 +27,7 @@ CORPUS = REPO / "corpus"
 sys.path.insert(0, str(REPO / "engine" / "scripts"))
 sys.path.insert(0, str(REPO / "engine" / "lib"))
 
+import check_harden  # noqa: E402
 import check_macro_lib  # noqa: E402
 import check_top_harden  # noqa: E402
 import faults  # noqa: E402
@@ -398,6 +399,14 @@ def test_every_allowed_read_is_still_made(release_reads, imap, monkeypatch):
         with gatereads.Recorder(ws) as rec:
             read()
         runs.append(("msde", gate, ws, rec.reads))
+    # the harden gates' reader of the run before, which no corpus rung has
+    for skill, gate in (("vde", "harden"), ("msde", "top_harden")):
+        ws = release_reads[skill][0]
+        record = ws / "reports" / "recorded" / f"gate-{gate}.json"
+        assert record.is_file()
+        with gatereads.Recorder(ws) as rec:
+            check_harden.recorded_run(record)
+        runs.append((skill, gate, ws, rec.reads))
     stale = [e[:3] for e in gatereads.ALLOWED if e[:3] != SYNTH_ENTRY
              and not _needed(e, runs, imap, monkeypatch)]
     assert not stale, f"no run needs these, drop them from ALLOWED: {stale}"

@@ -255,6 +255,10 @@ ALLOWED = [
     ("msde", "release", "top/harden/runs/run/resolved.json", "it takes only "
      "the versions the run was made with, which pdk_version and the image "
      "decide"),
+    *((skill, gate, f"reports/recorded/gate-{gate}.json", "the run before this "
+       "one, whose QoR this run's is compared with: each pass rewrites it, so "
+       "a row that named it would be stale at once")
+      for skill, gate in (("vde", "harden"), ("msde", "top_harden"))),
     ("vde", "release", "synth", "synth makes it from the rtl, spec and PDK in "
      "this row, and release only asks it whether cdc applies"),
     ("msde", "release", "digital/synth", "as for vde release"),
