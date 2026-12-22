@@ -10,10 +10,19 @@ C with it one pair of nets at a time.
     prepared copy, kpex_runner's --fastercap-input-only). kpex's own solve is
     not used: it starts on a coarse mesh and stops when two passes agree,
     which can leave self C figures that are negative.
-  - solve: one FasterCap pass on one fixed mesh (SOLVE_ARGS).
+  - solve: one FasterCap pass on one fixed mesh, run twice: at SOLVE_ARGS'
+    mesh and at FINE_ARGS', half its size. The fine solve's figures are the
+    ones compared.
   - judge: a matrix is used only if a real layout could have it: no self C
-    at or below zero, no positive off-diagonal, each pair's two entries
-    alike, no net coupled to the others by more than its self C.
+    at or below zero, no positive off-diagonal, no pair (the substrate's
+    too) whose two entries are more than MAX_PAIR_GAP apart, no net coupled
+    to the others by more than its self C. Both solves must pass.
+  - unsteady: what judge accepts is then judged pair by pair, under the
+    names the pairs are compared by. One whose two entries in the fine solve
+    are more than MAX_MISMATCH apart, or whose figure moves by more than
+    MAX_MESH_MOVE between the two meshes, is set aside (listed not compared,
+    with the figures): the solve does not know it well enough. A matrix that
+    sets aside more than MAX_SET_ASIDE of its pairs is refused whole.
   - compare: magic's pairs against the solve's.
 
 Everything that stops short of an accepted matrix is an Unrun with its
@@ -34,19 +43,30 @@ import kpexlib
 import layoutlib
 
 # One pass (-ap gives the preconditioner, -f0.01 the solver's own tolerance)
-# at a mesh of 1e-4 of the layout's box.
+# at a mesh of 1e-4 of the layout's box, and one at 5e-5, whose figures are
+# compared.
 SOLVE_ARGS = ["-b", "-i", "-v", "-m0.0001", "-ap", "-f0.01"]
+FINE_ARGS = ["-b", "-i", "-v", "-m0.00005", "-ap", "-f0.01"]
 # -m is relative to the box, the layout with MARGIN_UM of substrate round it,
 # so a larger layout is meshed coarser for the same wires. The longest layout
-# solved is the longest one this mesh was compared with finer ones on:
-# r2r_dac, 37 um, where every pair over the floor is within 6 % of its figure
-# at 3e-5. At 45 um (dac_tile) the pairs move by up to 18 %, at 71 um
-# (sensor_counted) by up to 39 %, and `judge` refuses both, finer mesh or not.
-MAX_LAYOUT_UM = 37.0
+# solved is the longest one these meshes were compared with a finer one on
+# (docs/pex.md): dac_tile, 45.6 um, where every pair over the floor that
+# `unsteady` keeps is within 6.2 % at 5e-5 of its figure at 3e-5 (vdd-vout,
+# 0.07 fF between two large nets, is 21 % apart and set aside), and r2r_dac,
+# 37 um, which keeps every pair, each within 3.2 %. sensor_counted (71 um)
+# is refused by `judge` at both meshes and stays out.
+MAX_LAYOUT_UM = 46.0
 MARGIN_UM = 8.0
 EXPORT_TIMEOUT = 300.0
 SOLVE_TIMEOUT = 600.0
 MAX_MISMATCH = 0.10  # a pair's two entries, as a share of the larger
+# A pair's two entries this far apart, at either mesh and with the substrate
+# too, refuse the whole matrix: one net's row read wrong shows on every pair
+# of it, and setting those pairs aside would keep its substrate figure. The
+# widest gap in a good solve is 20.8 % (dac_tile's vdd-vout, docs/pex.md).
+MAX_PAIR_GAP = 0.25
+MAX_MESH_MOVE = 0.10  # a pair's figure at the two meshes, share of the larger
+MAX_SET_ASIDE = 1 / 3  # pairs a matrix may set aside before it is refused
 MAX_EXCESS = 0.10    # a net's couplings over its self C
 SUBSTRATE = "vsubs"  # kpex's name for it, lowercased
 
@@ -135,8 +155,10 @@ def export_input(work_dir, gds_path, topcell: str,
     return found[0]
 
 
-def solve(lst: Path, log: Path, timeout: float = SOLVE_TIMEOUT) -> str:
-    """FasterCap's output for `lst`, also written to `log`. The solver runs
+def solve(lst: Path, log: Path, timeout: float = SOLVE_TIMEOUT,
+          args: list[str] | None = None) -> str:
+    """FasterCap's output for `lst` on `args`' mesh (SOLVE_ARGS by default),
+    also written to `log`. The solver runs
     in the input's folder (the .lst names its panels relative to it), and
     its swap files (frc*.tmp) go in a folder that is removed with it."""
     layoutlib.fresh(log)
@@ -144,7 +166,8 @@ def solve(lst: Path, log: Path, timeout: float = SOLVE_TIMEOUT) -> str:
         env = dict(os.environ, TMPDIR=swap, TMP=swap, TEMP=swap)
         try:
             proc = checklib.run_tool(
-                [str(layoutlib.EDA_BIN), "FasterCap", lst.name, *SOLVE_ARGS],
+                [str(layoutlib.EDA_BIN), "FasterCap", lst.name,
+                 *(SOLVE_ARGS if args is None else args)],
                 timeout, cwd=str(lst.parent), env=env, capture_output=True,
                 text=True, encoding="utf-8", errors="replace",
                 stdin=subprocess.DEVNULL)
@@ -181,10 +204,14 @@ def matrix(text: str) -> tuple[list[str], list[list[float]]]:
     return [re.sub(r"^g\d+_", "", r[0]).lower() for r in rows], values
 
 
+def _gap(a: float, b: float) -> float:
+    """How far apart a pair's two entries are, as a share of the larger."""
+    return abs(a - b) / (max(abs(a), abs(b)) or 1.0)
+
+
 def judge(names: list[str], m: list[list[float]]) -> list[str]:
-    """Why this matrix cannot be a layout's; empty when it can. The
-    substrate is left out of the row/column test: its panels are the
-    coarsest and its entries differ by about 10 % in a good solve."""
+    """Why this matrix cannot be a layout's; empty when it can. A pair whose
+    two entries differ by less than MAX_PAIR_GAP is `unsteady`'s to judge."""
     n = range(len(names))
     floor = kpexlib.COUPLING_FLOOR_FF
     why = []
@@ -196,11 +223,9 @@ def judge(names: list[str], m: list[list[float]]) -> list[str]:
     if pos:
         why.append(f"{len(pos)} positive off-diagonals, the first "
                    f"{pos[0][0]}-{pos[0][1]}")
-    apart = [(abs(m[i][j] - m[j][i]) / max(abs(m[i][j]), abs(m[j][i])),
-              names[i], names[j]) for i in n for j in range(i)
-             if SUBSTRATE not in (names[i], names[j])
-             and max(abs(m[i][j]), abs(m[j][i])) > floor]
-    if apart and max(apart)[0] > MAX_MISMATCH:
+    apart = [(_gap(m[i][j], m[j][i]), names[i], names[j]) for i in n
+             for j in range(i) if max(abs(m[i][j]), abs(m[j][i])) > floor]
+    if apart and max(apart)[0] > MAX_PAIR_GAP:
         gap, a, b = max(apart)
         why.append(f"{a}-{b} and {b}-{a} are {gap:.0%} apart")
     over = [(-sum(m[i]) / m[i][i], names[i]) for i in n if m[i][i] > 0]
@@ -208,6 +233,66 @@ def judge(names: list[str], m: list[list[float]]) -> list[str]:
         why.append(f"{max(over)[1]}'s couplings add up to {max(over)[0]:.0%} "
                    "more than its self C")
     return why
+
+
+def unsteady(names: list[str], coarse: list[list[float]],
+             fine: list[list[float]], substrate: str = SUBSTRATE
+             ) -> tuple[dict[frozenset, str], list[str]]:
+    """({pair: why} for each pair over the floor that the solve does not know
+    well enough to compare, [why the whole matrix is refused]). `names` and
+    `substrate` are as in pair_caps, and so are the pairs: where magic's
+    substrate is a drawn net, a net's C to it and to VSUBS is one pair.
+
+    A pair is set aside when its two entries in the fine solve are more than
+    MAX_MISMATCH apart, or its figure (the mean of the two) moves by more
+    than MAX_MESH_MOVE between the meshes. VSUBS's own entries are left out
+    of the first test: its panels are the coarsest and they differ by about
+    10 % in a good solve. More than MAX_SET_ASIDE of the pairs set aside,
+    those with VSUBS alone left out of the count, refuses the matrix."""
+    floor = kpexlib.COUPLING_FLOOR_FF
+    nets = [substrate if x == SUBSTRATE else x for x in names]
+    # {pair: [first net, second, C both ways at each mesh, the same without
+    # VSUBS's part]}
+    pairs: dict[frozenset, list] = {}
+    for i, a in enumerate(nets):
+        for j in range(i):
+            if a == nets[j]:
+                continue
+            row = pairs.setdefault(frozenset((a, nets[j])),
+                                   [a, nets[j], [0.0] * 4, [0.0] * 4])
+            p, q = (i, j) if row[0] == a else (j, i)
+            part = (coarse[p][q], coarse[q][p], fine[p][q], fine[q][p])
+            drawn = SUBSTRATE not in (names[i], names[j])
+            for k, x in enumerate(part):
+                row[2][k] += x
+                row[3][k] += x * drawn
+    aside, counted, set_aside = {}, 0, []
+    for pair, (a, b, both, drawn) in pairs.items():
+        if max(map(abs, both)) <= floor:
+            continue
+        counts = max(map(abs, drawn)) > floor
+        counted += counts
+        gap = (abs(drawn[2] - drawn[3])
+               / (max(abs(both[2]), abs(both[3])) or 1.0))
+        cc, fc = -(both[0] + both[1]) / 2, -(both[2] + both[3]) / 2
+        move = _gap(cc, fc)
+        said = []
+        if gap > MAX_MISMATCH:
+            said.append(f"its two entries in the field solve are {gap:.0%} "
+                        "apart")
+        if move > MAX_MESH_MOVE:
+            said.append(f"it moves {move:.0%} between the solve's two meshes "
+                        f"({cc:.4g} fF, {fc:.4g} fF)")
+        if said:
+            aside[pair] = ("the field solve does not know this pair well "
+                           "enough: " + "; ".join(said))
+            if counts:
+                set_aside.append(f"{a}-{b} ({'; '.join(said)})")
+    why = []
+    if counted and len(set_aside) / counted > MAX_SET_ASIDE:
+        why.append(f"{len(set_aside)} of its {counted} pairs over the floor "
+                   f"are set aside, the first {set_aside[0]}")
+    return aside, why
 
 
 def match_names(names, *known) -> list[str]:
@@ -308,14 +393,25 @@ def compare(magic: dict, field: dict, nets, substrate: str, gated: set,
 
 
 def solve_layout(work_dir, gds_path, topcell: str):
-    """(names, matrix, log path) of the layout's accepted solve, or Unrun."""
+    """(names, coarse matrix, fine matrix, the fine solve's log path) of the
+    layout's two solves, each accepted by `judge`, or Unrun. Its pairs are
+    still to be judged one by one (`unsteady`)."""
     work_dir = Path(work_dir)
     lst = export_input(work_dir, gds_path, topcell)
     check_size(box_um(lst))
     log = work_dir / "fastercap.log"
-    names, m = matrix(solve(lst, log))
-    why = judge(names, m)
-    if why:
-        raise Unrun("FasterCap's matrix is not one a layout can have: "
-                    + "; ".join(why))
-    return names, m, log
+    solves = []
+    for args, path in ((SOLVE_ARGS, work_dir / "fastercap.coarse.log"),
+                       (FINE_ARGS, log)):
+        names, m = matrix(solve(lst, path, args=args))
+        why = judge(names, m)
+        if why:
+            mesh = next(a for a in args if a.startswith("-m"))[2:]
+            raise Unrun(f"FasterCap's matrix at {mesh} is not one a "
+                        "layout can have: " + "; ".join(why))
+        solves.append((names, m))
+    (names, coarse), (fine_names, fine) = solves
+    if fine_names != names:
+        raise Unrun("FasterCap named the nets differently at the two meshes: "
+                    f"{names} and {fine_names}")
+    return names, coarse, fine, log

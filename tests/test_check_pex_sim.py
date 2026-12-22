@@ -383,6 +383,15 @@ def _field_pairs(out):
             if v["kind"] == "pex_field_reference_disagree"}
 
 
+def _mirror_errors(out):
+    """A mirror run's errors, once its only other finding is the one the clean
+    mirror has: its field solve disagrees with magic on the fets' own pair."""
+    assert _field_pairs(out) == {("iout", "iref_node")}
+    errors = _errors(out)
+    assert len(out["violations"]) == len(errors) + 1, out["violations"]
+    return errors
+
+
 @pytest.mark.slow
 def test_clean_mirror_pex_sim_passes(tmp_path):
     ws = make_ws(tmp_path, "mirror")
@@ -405,7 +414,7 @@ def test_clean_r2r_dac_pex_sim_passes(tmp_path):
     ws = make_ws(tmp_path, "r2r_dac")
     code, out = run_json(["--workspace", str(ws)], tmp_path)
     assert code == 0, out
-    # 37 um, the longest layout the field solve covers (fieldref.py)
+    # 37 um, under the longest layout the field solve covers (fieldref.py)
     assert _field_pairs(out) == set()
     assert {tuple(r["nets"]) for r in out["field_reference"]["terms"]} == {
         ("0", "blsb"), ("0", "bmsb"), ("0", "vout")}
@@ -1115,13 +1124,13 @@ def test_line_passing_every_corner_fails_at_c_high_and_names_both(tmp_path):
     spec_path.write_text(with_knob.replace("pex_rc_knobs: [c_high]\n", "")
                          + "pex_corners: all\n", encoding="utf-8")
     code, out = run_json(["--workspace", str(ws)], tmp_path)
-    assert code == 0, out["violations"]
+    assert _mirror_errors(out) == []
     assert out["corners"] == ["tt", "ss", "ff", "sf", "fs"]
 
     spec_path.write_text(with_knob, encoding="utf-8")
     code, out = run_json(["--workspace", str(ws)], tmp_path)
     assert code == 1, out
-    [v] = out["violations"]
+    [v] = _mirror_errors(out)
     assert v["kind"] == "measure_out_of_bounds"
     assert set(v["refs"]) == {"f3db", "ss", "c_high"}
     assert "f3db @ ss / c_high (C x1.2, R x1)" in v["msg"]
@@ -1360,7 +1369,7 @@ def test_line_failing_only_at_hrhc_names_the_variant(tmp_path):
     _plant(ws, "plant_pex_line_fails_at_hrhc.py")
     code, out = run_json(["--workspace", str(ws)], tmp_path)
     assert code == 1, out
-    [v] = out["violations"]
+    [v] = _mirror_errors(out)
     assert v["kind"] == "measure_out_of_bounds"
     assert set(v["refs"]) == {"f3db", "ss", "hrhc"}
     assert "f3db @ ss / hrhc" in v["msg"]
@@ -1391,7 +1400,7 @@ def test_via_chain_that_r_high_misses_fails_at_hrhc_and_a_plain_line_does_not(
         "pex_rc_knobs: [c_high]\n", "pex_corners: [ss]\npex_rc_corners: [hrhc]\n"),
         encoding="utf-8")
     code, out = run_json(["--workspace", str(line)], tmp_path)
-    assert code == 0, out["violations"]
+    assert _mirror_errors(out) == []
     line_ss = out["measured_by_corner"]["ss"]["f3db"]
     assert abs(line_ss - chain_ss) < 2e6
     [run] = out["rc_variants"]
