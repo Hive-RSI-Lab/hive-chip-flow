@@ -336,7 +336,8 @@ def test_a_model_byte_stales_the_ade_sims_not_spec_lint(tmp_path, pdk):
                              "drc"))
     stale = stale_after(ws, lambda: _w(
         pdk / "libs.tech/ngspice/sm141064.ngspice", ".model nfet_03v3 pmos\n"))
-    assert stale == {"sim_tt", "mc"}
+    # netlist_lint loads the sized netlist into ngspice on the models
+    assert stale == {"netlist_lint", "sim_tt", "mc"}
 
 
 def test_a_liberty_byte_stales_synth_timing_harden_not_lint(tmp_path, pdk):

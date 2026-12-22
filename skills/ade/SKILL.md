@@ -186,11 +186,11 @@ On gate fail (exit 1, `failing` findings with `kind`/`file`/`module`):
 
    | fixer domain | files | declare | then re-run |
    |---|---|---|---|
-   | netlist | netlist/ | `netlist_edit` | every analog gate from netlist_lint |
-   | sizing | sizing/sizing.yaml | `sizing_edit` (or `netlist_edit` when the fixer moved a value in netlist/) | sim_tt, sim_pvt, bench_strength, mc; lvs, pex_sim once a layout exists |
-   | testbench | tb/ | nothing - ade has no bench edit class; the tb/ hash stales what reads it | spec_lint (its bench cross-check is not hashed), then the failed gate and every P4 gate after it |
-   | testbench | layout_ref/ | `layout_code_edit` (the hash stales pex_sim and em_ir too) | pex_sim, em_ir |
-   | layout | layout/gen_<block>.py | `layout_code_edit` | drc, lvs, erc, layout_match, pex_sim, em_ir |
+   | netlist | netlist/ | `netlist_edit` | every analog gate, spec_lint first |
+   | sizing | sizing/sizing.yaml | `sizing_edit` (or `netlist_edit` when the fixer moved a value in netlist/) | netlist_lint, sim_tt, sim_pvt, bench_strength, mc; drc, lvs, erc, layout_match, pex_sim, em_ir once a layout exists |
+   | testbench | tb/ | nothing - ade has no bench edit class; the tb/ hash stales what reads it | spec_lint and netlist_lint (both hash tb/), then the failed gate and every P4 gate after it |
+   | testbench | layout_ref/ | `layout_code_edit` (the hash stales spec_lint, pex_sim and em_ir too) | spec_lint, pex_sim, em_ir |
+   | layout | layout/gen_<block>.py | `layout_code_edit` | spec_lint, drc, lvs, erc, layout_match, pex_sim, em_ir |
 
    An edit to spec.yaml's `macro_timing:` block alone (the macro's clock
    figures, written for /msde) is `macro_timing_edit`, not `spec_edit`: it
@@ -347,14 +347,14 @@ layout-fixer read `netlist/` and `sizing/` and edit only `layout/`.
   nothing and gates nothing. A difference is a question about the bench
   (an ngspice-only default, a time-step-sensitive measure), not a verdict.
   docs/xsim.md has the translation and results.
-- **`spec_lint` checks `post_layout_bounds` against the pex sidecar, but
-  does not hash the sidecar.** Once `layout_ref/<block>_pex_tb.bounds.json`
+- **`spec_lint` goes stale each time a file it checks the spec against
+  appears.** It hashes netlist/, tb/ and layout_ref/ beside the spec, so a
+  pass recorded at P1 reads stale once the netlist, the benches or the pex
+  bench is written: re-run it then. Once `layout_ref/<block>_pex_tb.bounds.json`
   exists, spec_lint fails a measure on one side only, a bound whose min,
   max, pad or corner scope differs (`bench_bound_value_mismatch` and kin,
   naming the measure), and a sidecar with no `post_layout_bounds` at all.
-  `pex_sim` still reads only the sidecar. spec_lint's only input stays
-  `spec_yaml`, so a sidecar edit stales `pex_sim` but not a recorded
-  spec_lint pass: re-run spec_lint after the bench-writer's PEX mode.
+  `pex_sim` still reads only the sidecar.
 - **`optimise` has one objective.** `optimise.py start` accepts
   `--objective margin` only; power needs a power measure no rung has yet.
   `numeric` scores trials at typical and reports the winner's full-corner

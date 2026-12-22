@@ -343,7 +343,9 @@ gate_inputs:
     lec:       [harden, rtl, spec_yaml_sans_formal, pdk_version, pdk_liberty]
     precheck:  [harden, harden_info, spec_yaml_sans_formal, pdk_version,
                 pdk_magic, pdk_klayout]
-    release:   [rtl, harden, pdk_version]
+    # release scores the spec's measures into the manifest and reads the pad
+    # reset opt-out from it (#400), so it takes the whole file.
+    release:   [rtl, harden, spec_yaml, pdk_version]
   ade:
     # kinds[0] is each script's own stamp path; the rest is what it reads
     # besides. spec_yaml: every gate below reads spec.yaml (top, supply,
@@ -359,8 +361,14 @@ gate_inputs:
     # and release, which attests the sized design (netlist + sizing +
     # layout). pex_sim also reads the reference netlist for pins and its
     # bench from tb/ or layout_ref/.
-    spec_lint:      [spec_yaml]
-    netlist_lint:   [netlist, spec_yaml_sans_macro_timing]
+    # spec_lint (#400) also holds the spec against each bench's bounds.json
+    # in tb/, the pex bench's in layout_ref/, and the netlist's own pins;
+    # before those exist it records them as absent, so it reads stale once
+    # one is written. netlist_lint loads the tb/ bench and the sized netlist
+    # into ngspice with the PDK models.
+    spec_lint:      [spec_yaml, netlist, tb, layout_ref]
+    netlist_lint:   [netlist, tb, spec_yaml_sans_macro_timing, sizing,
+                     pdk_version, pdk_models]
     # pdk_* (#138): the sims read the ngspice models; drc/lvs/pex_sim build
     # the layout from the PDK's klayout pcells (layoutlib.gf180_cells) and
     # run magic/netgen/klayout decks; pex_sim simulates on the models.
@@ -372,8 +380,9 @@ gate_inputs:
                      sizing, pdk_version, pdk_models]
     mc:             [netlist, tb, mutant_rulings, spec_yaml_sans_macro_timing,
                      sizing, pdk_version, pdk_models]
-    drc:            [layout, spec_yaml_sans_macro_timing, sizing, pdk_version,
-                     pdk_magic, pdk_klayout]
+    # drc reads netlist/ for the port names its antenna check starts from
+    drc:            [layout, netlist, spec_yaml_sans_macro_timing, sizing,
+                     pdk_version, pdk_magic, pdk_klayout]
     lvs:            [layout, netlist, spec_yaml_sans_macro_timing, sizing,
                      pdk_version, pdk_magic, pdk_netgen, pdk_klayout]
     # erc reads netlist/ only to name a finding's schematic refdes
@@ -466,10 +475,12 @@ gate_inputs:
     precheck: [top_gds, top_lef, interface, pdk_version, pdk_magic,
                pdk_klayout]
     # release stages the LEF into the shuttle tree and archives the SDF and
-    # SPEF (manifestlib.ARCHIVE_VIEWS), #164
+    # SPEF (manifestlib.ARCHIVE_VIEWS), #164. It reads the analog spec to
+    # tell whether macro_lib applies (#400).
     release:  [interface, digital_rtl, analog_layout, digital_spec,
                analog_netlist, analog_sizing, digital_side_spec,
-               analog_side_spec, top_lef, top_sdf, top_spef, pdk_version]
+               analog_side_spec, analog_spec, top_lef, top_sdf, top_spef,
+               pdk_version]
 
 # Kinds of a gate's row it reads only on some workspaces, by a named
 # predicate (statelib.INPUT_PREDICATES). Elsewhere the kind is not hashed, so
@@ -577,7 +588,7 @@ edit_classes:
       # a spec_edit; the hash layer still stales every gate reading the rest.
       mutates: [spec_yaml]
       stale_artifacts: []
-      gates: [formal, cover, xprop, mutate]
+      gates: [formal, cover, xprop, mutate, release]
       human_hold: 1
     holdout_edit:
       # held-out tests are the check the designer never sees (section 2),
@@ -616,21 +627,22 @@ edit_classes:
       # code edit to the design itself, not a spec change.
       mutates: [netlist]
       stale_artifacts: []
-      gates: [netlist_lint, sim_tt, sim_pvt, bench_strength, mc, drc, lvs,
-              erc, layout_match, pex_sim, em_ir, release]
+      gates: [spec_lint, netlist_lint, sim_tt, sim_pvt, bench_strength, mc,
+              drc, lvs, erc, layout_match, pex_sim, em_ir, release]
       human_hold: 1
     sizing_edit:
       mutates: [sizing]
       stale_artifacts: []
-      gates: [sim_tt, sim_pvt, bench_strength, mc, drc, lvs, erc,
-              layout_match, pex_sim, em_ir, release]
+      gates: [netlist_lint, sim_tt, sim_pvt, bench_strength, mc, drc, lvs,
+              erc, layout_match, pex_sim, em_ir, release]
       human_hold: 1
     layout_code_edit:
       # layout_ref (the post-layout benches) rides here: pex_sim and em_ir
-      # are the gates reading it, and every gate this class names re-runs
+      # run them and spec_lint checks their bounds; every gate this class
+      # names re-runs
       mutates: [layout, layout_ref]
       stale_artifacts: []
-      gates: [drc, lvs, erc, layout_match, pex_sim, em_ir, release]
+      gates: [spec_lint, drc, lvs, erc, layout_match, pex_sim, em_ir, release]
       human_hold: 1
     erc_waiver_edit:
       # spec/erc_waivers.yaml: a waiver is a claim a device is safe, so it
