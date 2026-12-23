@@ -2256,7 +2256,8 @@ def test_a_half_step_run_past_its_limit_is_a_refusal(unlaunchable_eda,
     monkeypatch.setattr(layoutlib, "run_ngspice", sim)
     code, out = run_err(["--workspace", str(ws), "--timeout", "30"], capsys)
     assert code == 2, out
-    assert "2 times its 30 s limit" in out["remediation"]
+    assert ("2 times its 30 s limit, the one sim_timeout_s or --timeout sets"
+            in out["remediation"])
     assert "60 s limit" in out["remediation"]
     assert "sim_timeout_s: {pex_sim: <seconds>}" in out["remediation"]
 

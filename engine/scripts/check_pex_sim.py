@@ -1774,7 +1774,8 @@ def _run(argv, partial: dict):
             if isinstance(exc.__cause__, subprocess.TimeoutExpired):
                 scaled = "" if work == 1 else (
                     f"this run takes {work} times the bench's time points and "
-                    f"gets {work} times its {timeout:g} s limit; ")
+                    f"gets {work} times its {timeout:g} s limit, the one "
+                    "sim_timeout_s or --timeout sets; ")
                 raise CheckError(f"at corner {where}: {scaled}"
                                  + speclib.timeout_hint("pex_sim", limit)
                                  ) from exc
