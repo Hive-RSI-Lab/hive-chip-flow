@@ -259,6 +259,31 @@ def test_a_changed_input_reads_no_kept_sample_back(
     assert out["reused_samples"] == 0
 
 
+def test_a_measure_made_nominal_only_reads_no_kept_sample_back(
+        tmp_path, monkeypatch, capsys):
+    # Only spec.yaml changes: no file the samples read does, but the bounds
+    # they are scored on do, so a kept verdict would still count the old miss.
+    ws = make_ws(tmp_path, "mc: {enabled: true, runs: 6, yield_min: 0.1}\n")
+    (ws / "tb" / "mirror_tb.bounds.json").write_text(json.dumps(
+        [{"measure": "iout_ratio", "min": 1.8, "max": 2.2},
+         {"measure": "decision", "min": 2.5}]), encoding="utf-8")
+    spec_with(ws, "", "  - name: decision\n    bounds: {min: 2.5}\n")
+    monkeypatch.setattr(sim_run, "EDA_BIN", make_slow_eda(
+        tmp_path, passing(), {}))
+    run_mc(ws, capsys)
+    _, again = run_mc(ws, capsys)
+    assert again["reused_samples"] == again["samples"] and again["hits"] == 0
+    spec = ws / "spec" / "spec.yaml"
+    text = spec.read_text()
+    spec.write_text(text.replace(
+        "    bounds: {min: 2.5}\n", "    bounds: {min: 2.5}\n"
+        "    statistical: none\n    mc_waiver: a nominal 1 mV decision\n"))
+    assert spec.read_text() != text
+    _, out = run_mc(ws, capsys)
+    assert out["nominal_only"] == ["decision"], out
+    assert out["reused_samples"] == 0 and out["hits"] == out["samples"]
+
+
 def test_a_cut_off_line_and_a_failed_run_are_not_read_back(
         tmp_path, monkeypatch, capsys):
     ws = make_ws(tmp_path, "mc: {enabled: true, runs: 12, yield_min: 0.1}\n")
@@ -305,6 +330,7 @@ def test_yield_held_down_by_timeouts_alone_is_unscored_not_a_design_miss(
     assert kinds_of(out) == {"yield_unscored"}
     v = next(v for v in out["violations"] if v["kind"] == "yield_unscored")
     assert v["timed_out"] == 4 and "nothing about the design" in v["msg"]
+    assert v["severity"] == "error"     # a warning would let the gate pass
     assert all(g["timed_out"] == 4 and g["hits"] == 16 for g in out["groups"])
     # the next run simulates only those, and passes once they finish
     seeds_ran(tmp_path)
