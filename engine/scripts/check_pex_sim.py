@@ -202,8 +202,10 @@ checked. The bench still runs after a violation, so its findings join it.
 
 The bench run has a time limit: --timeout when given, else the spec's
 `sim_timeout_s: {pex_sim: N}` (speclib.sim_timeout; a large RC netlist can
-take minutes), else 120 s, per corner. A run past it is a refusal whose
-remediation names that knob and the corner, never a pass.
+take minutes), else 120 s, per corner. The half-step rerun takes twice the
+time points of the run it repeats, so it gets twice that limit. A run past
+its limit is a refusal whose remediation names that knob and the corner,
+never a pass.
 
 Device stress. A block with layout_ref/<block>_stress.yaml also runs that
 file's transient benches on the extracted netlist and scores every MOS
@@ -1746,10 +1748,14 @@ def _run(argv, partial: dict):
 
     def run_once(corner: dict, scored: list[dict], stem: str, where: str,
                  refs: list[str], netlist: Path = extracted,
-                 pad: bool = False, rewrite=lambda text: text) -> dict:
+                 pad: bool = False, rewrite=lambda text: text,
+                 work: int = 1) -> dict:
         """One ngspice run at `corner` (its deck through `rewrite` first), via
         the ua pad model when `pad`: the values of `scored`, and their
-        findings appended to `violations`, each naming `where`."""
+        findings appended to `violations`, each naming `where`. `work` is how
+        many times the time points of the bench as written the run takes: it
+        gets that many times the limit."""
+        limit = timeout * work
         bench_path = work_dir / f"{block}_pex_tb__{stem}.cir"
         layoutlib.fresh(bench_path)
         text = rewrite(deck(corner, netlist))
@@ -1762,12 +1768,16 @@ def _run(argv, partial: dict):
         never_met: set[str] = set()
         try:
             sim_out = layoutlib.run_ngspice(bench_path, cwd=work_dir,
-                                            timeout=timeout,
+                                            timeout=limit,
                                             failed_measures=never_met)
         except layoutlib.LayoutError as exc:
             if isinstance(exc.__cause__, subprocess.TimeoutExpired):
-                raise CheckError(f"at corner {where}: " + speclib.timeout_hint(
-                    "pex_sim", timeout)) from exc
+                scaled = "" if work == 1 else (
+                    f"this run takes {work} times the bench's time points and "
+                    f"gets {work} times its {timeout:g} s limit; ")
+                raise CheckError(f"at corner {where}: {scaled}"
+                                 + speclib.timeout_hint("pex_sim", limit)
+                                 ) from exc
             raise CheckError(f"at corner {where}: {exc}") from exc
         values = layoutlib.parse_ngspice_prints(sim_out)
         if not values:
@@ -1968,7 +1978,8 @@ def _run(argv, partial: dict):
                 corner, mine, f"{cname}__half_step" + "__pad" * pad,
                 f"{cname} / half step" + " / pad" * pad,
                 [cname, "half_step", *tag], pad=pad,
-                rewrite=lambda t: halve_tran_step(t, bench_tpl.name)[0])
+                rewrite=lambda t: halve_tran_step(t, bench_tpl.name)[0],
+                work=2)
             del violations[kept:]  # its bound findings are the first run's
             # the other corners ran at the same step: a move that is noise
             # here can still carry a value near its bound there
