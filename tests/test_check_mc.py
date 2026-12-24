@@ -281,6 +281,10 @@ CHANGES = {
         ".end", "* another bench\n.end", 1)),
     "bounds": lambda f: f["bounds"].write_text(
         f["bounds"].read_text().replace("1.8", "1.81")),
+    # the two values the check fills into the deck from the workspace
+    "supply": lambda f: f["spec"].write_text(
+        f["spec"].read_text().replace("vdd: 3.3", "vdd: 3.0")),
+    "sizing": lambda f: f["sizing"].write_text("w_ref: {value: 2.0}\n"),
     "netlist_dir": lambda f: (f["net"].parent / "part.inc").write_text(
         "* two\n.include ../../a.inc\n"),
     # two includes away from the netlist
@@ -327,7 +331,10 @@ def test_a_changed_input_reads_no_kept_sample_back(
     f = {"net": sim_run.find_netlist(ws), "bench": bench, "bounds": bounds,
          "top": ws.parent, "pdk": toolchain / "pdks" / "gf180mcuD",
          "ngspice": toolchain / "tools" / "ngspice" / "bin",
-         "engine": tmp_path / "engine"}
+         "engine": tmp_path / "engine", "spec": ws / "spec" / "spec.yaml",
+         "sizing": ws / "sizing" / "sizing.yaml"}
+    f["sizing"].parent.mkdir()
+    f["sizing"].write_text("w_ref: {value: 1.0}\n")
     for folder in (f["top"] / "x", f["top"] / "y", f["top"] / "my models",
                    f["ngspice"], f["engine"], f["pdk"] / "libs.ref",
                    f["pdk"] / "libs.tech" / "ngspice"):
@@ -427,6 +434,11 @@ def test_a_shared_file_that_turns_unwritable_later_is_not_used(
         tmp_path, passing(), {}))
     code, _ = run_mc(ws, capsys)
     assert code == 0 and (ws / check_mc.SAMPLES_REL).is_file()
+    # the workspace's file is read back, and --fresh drops that one too
+    _, out = run_mc(ws, capsys)
+    assert out["reused_samples"] > 0
+    check_mc.main(["--workspace", str(ws), "--fresh"])
+    assert json.loads(capsys.readouterr().out)["reused_samples"] == 0
 
 
 def test_a_deck_whose_include_is_not_found_keeps_no_sample(

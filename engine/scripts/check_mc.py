@@ -1885,6 +1885,8 @@ def run(argv=None):
             raise
         print(f"check_mc: can't write {samples_path} ({exc}): this run keeps "
               "its samples in the workspace", file=sys.stderr, flush=True)
+        if args.fresh:
+            (ws / SAMPLES_REL).unlink(missing_ok=True)
         kept = KeptSamples(ws / SAMPLES_REL)
     key_base = key_inputs(ws, netlist_path, mc_net, t_root)
     # {(bench, condition, corner): included_files}: no seed changes them
