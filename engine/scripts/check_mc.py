@@ -87,6 +87,13 @@ When `mc.enabled: true`:
    `yield_unscored`, not `yield_below_spec`: still a refusal, but about the
    run and not the design.
 
+8. How fast it goes. Every simulation, the nominal sweep's too, runs in one
+   pool of `--jobs` workers, each held to one thread. `auto` takes the cores
+   the 1-minute load leaves free, but never fewer than a quarter of them
+   (auto_floor), so a loaded box slows the gate instead of stalling it.
+   stderr says how many runs there are, how many workers, and the estimated
+   end once the first runs are in and when the worker count changes (Pace).
+
 Refusals a caller cannot talk this gate out of (CheckError, exit 2):
 `mc.runs` 0 or negative; yield_min outside (0, 1) - no finite run proves
 1.0; and every sample of a group producing BIT-IDENTICAL measures (the
@@ -105,6 +112,7 @@ import shutil
 import statistics
 import sys
 import threading
+import time
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -891,6 +899,80 @@ class KeptSamples:
         self._write(self.used)
 
 
+def auto_floor(cores: int) -> int:
+    """The fewest runs --jobs auto keeps going: a quarter of the cores. A
+    full Monte Carlo is thousands of runs, so the one worker a loaded box
+    leaves (cores - load) would take days."""
+    return max(1, cores // 4)
+
+
+class Pace:
+    """What a pool of runs is doing, on stderr: how many runs, how many
+    workers and when they should end - at the start, once the first are in,
+    and when the worker count has changed (at most every SAY_EVERY_S). The
+    estimate is remaining runs x worker time per run / workers, so it
+    follows a change of workers at once. Kept samples cost no time and are
+    left out of it."""
+
+    SAY_EVERY_S = 300.0
+
+    def __init__(self, what: str, total: int, *, clock=time.monotonic,
+                 now=time.time, say=None):
+        self.what, self.total = what, total
+        self.clock, self.now = clock, now
+        self.say = say or (lambda msg: print(f"[{SCRIPT}] {msg}",
+                                             file=sys.stderr, flush=True))
+        self.finished = self.simulated = 0
+        self.worker_s = 0.0
+        self.last = clock()
+        self.told: tuple[int, float] | None = None   # (workers, when)
+        self.estimated = False
+
+    def watch(self, cap: int, running: int, results: list[dict]) -> None:
+        t = self.clock()
+        cap = min(cap, self.total)
+        fresh = sum(1 for r in results if not r.get("reused"))
+        if running and (fresh or not results):
+            self.worker_s += running * (t - self.last)
+        self.last = t
+        self.finished += len(results)
+        self.simulated += fresh
+        left = self.total - self.finished
+        if self.told is None:
+            self._tell(cap, t, f"{self.total} runs, {_workers(cap)}; "
+                       "estimated end once the first are in")
+        elif left <= 0:
+            return
+        elif self.simulated >= cap and (
+                not self.estimated or (
+                    cap != self.told[0]
+                    and t - self.told[1] >= self.SAY_EVERY_S)):
+            secs = left * self.worker_s / self.simulated / cap
+            end = time.strftime("%Y-%m-%d %H:%M",
+                                time.localtime(self.now() + secs))
+            self.estimated = True
+            self._tell(cap, t, f"{self.finished} of {self.total} runs done, "
+                       f"{_workers(cap)}, estimated end {end} "
+                       f"(in {_duration(secs)})")
+
+    def _tell(self, cap: int, t: float, text: str) -> None:
+        self.told = (cap, t)
+        self.say(f"{self.what}: {text}")
+
+
+def _workers(n: int) -> str:
+    return f"{n} worker{'' if n == 1 else 's'}"
+
+
+def _duration(secs: float) -> str:
+    mins = math.ceil(secs / 60)
+    days, mins = divmod(mins, 24 * 60)
+    hours, mins = divmod(mins, 60)
+    if days:
+        return f"{days} d {hours} h"
+    return f"{hours} h {mins} min" if hours else f"{mins} min"
+
+
 def run(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--workspace", required=True, help="block workspace")
@@ -899,7 +981,8 @@ def run(argv=None):
                     f"sim_timeout_s.mc, else {DEFAULT_TIMEOUT:g} s)")
     ap.add_argument("--jobs", default=os.environ.get(JOBS_ENV, "auto"),
                     help="runs simulated at once: 'auto' (default; cores "
-                    "minus the 1-minute load, re-read as it goes) or a "
+                    "minus the 1-minute load, re-read as it goes, but "
+                    "never under a quarter of the cores) or a "
                     f"number; ${JOBS_ENV} sets the default")
     ap.add_argument("--fresh", action="store_true",
                     help="simulate every sample, ignoring results kept from "
@@ -996,10 +1079,19 @@ def run(argv=None):
     # The worst PVT corner: sim_pvt's own sweep (spec_sweep, the same
     # corner set, scope-outs pinned), run nominal - mismatch off - here,
     # so the pick is this run's and never a stale record's.
+    floor = auto_floor(bench_strength.box_cores())
+
+    def pooled(tasks: list, fn, pace: Pace) -> list[dict]:
+        pace.last = pace.clock()   # another pool may have run in between
+        return bench_strength.run_pool(tasks, fn, jobs, floor=floor,
+                                       watch=pace.watch)
+
     sweep, _ = sim_run.spec_sweep(ws)
     nominal = sim_run.run_workspace_benches(
         ws, eda_bin, corners=sweep, timeout=timeout, check="mc",
-        out_subdir=f"{OUT_SUBDIR}/pvt")
+        out_subdir=f"{OUT_SUBDIR}/pvt", threads=1,
+        pool=lambda sims, fn: pooled(
+            sims, fn, Pace("nominal sweep", len(sims))))
 
     subs_cache: dict[str, dict] = {}
 
@@ -1049,7 +1141,7 @@ def run(argv=None):
                         speclib.MAX_SIM_TIMEOUT_S)
         r = sim_run.run_bench_at_corner(
             eda_bin, name, text, b["bounds"], subs, corner, out_dir, limit,
-            check="mc", condition=b["condition"])
+            check="mc", condition=b["condition"], threads=1)
         # only a run ngspice ended itself, with no engine error, is kept: a
         # killed one would come back as a miss for ever
         if r["returncode"] == 0 and not r["engine_errors"]:
@@ -1063,14 +1155,15 @@ def run(argv=None):
         but not in a group most of which timed out: that bench hangs, or its
         limit is wrong, and waiting longer for each would take hours."""
         tasks = plan(groups_now, runs)
-        done = bench_strength.run_pool(tasks, one, jobs)
+        done = pooled(tasks, one, pace)
         late: dict[tuple, list[int]] = {}
         for k, o in enumerate(done):
             if o["timed_out"]:
                 late.setdefault((o["bench"], o["corner"]), []).append(k)
         again = [k for ks in late.values() if 2 * len(ks) <= runs for k in ks]
-        second = bench_strength.run_pool(
-            [tasks[k] for k in again], lambda t: one(t, RETRY_TIMES), jobs)
+        second = pooled([tasks[k] for k in again],
+                        lambda t: one(t, RETRY_TIMES),
+                        Pace("timed-out samples again", len(again)))
         for k, o in zip(again, second):
             done[k] = o
             retried.append({"bench": o["bench"], "corner": o["corner"],
@@ -1094,6 +1187,7 @@ def run(argv=None):
                                                       [*(x for x, _ in tt_groups),
                                                        *other]}))
     seeds = [cfg["seed"] + i for i in range(runs)]
+    pace = Pace("Monte Carlo samples", n_groups * runs)
     outcomes = sample(tt_groups)
 
     def group_stats(bname: str, corner: dict) -> dict:

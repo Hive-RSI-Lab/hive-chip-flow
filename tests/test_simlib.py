@@ -442,6 +442,18 @@ def test_run_ngspice_returns_stdout_stderr_returncode(monkeypatch, tmp_path):
     assert calls["cmd"][:3] == ["/bin/eda", "ngspice", "-b"]
 
 
+def test_run_ngspice_threads_caps_openmp_for_that_run_only(tmp_path, monkeypatch):
+    monkeypatch.delenv("OMP_THREAD_LIMIT", raising=False)
+    fake = tmp_path / "eda"
+    fake.write_text('#!/bin/sh\necho "limit=$OMP_THREAD_LIMIT"\n',
+                    encoding="utf-8")
+    fake.chmod(0o755)
+    deck = tmp_path / "d.cir"
+    assert simlib.run_ngspice(fake, deck, tmp_path, 10)[0] == "limit=\n"
+    assert simlib.run_ngspice(fake, deck, tmp_path, 10,
+                              threads=1)[0] == "limit=1\n"
+
+
 def test_run_ngspice_timeout_is_reported_not_raised(monkeypatch, tmp_path):
     import subprocess
 

@@ -1295,3 +1295,78 @@ def test_real_resistor_mismatch_matches_the_xyce_a_r(tmp_path, model):
     assert len(set(asis["a"])) == 1
     # with mismatch off the rewrite changes no resistance
     assert nom == volts(False, False)
+
+
+# --------------------------------------------------------------------- pace
+
+def _pace(total, **kw):
+    t, said = {"now": 0.0}, []
+    pace = check_mc.Pace("samples", total, clock=lambda: t["now"],
+                         now=lambda: 0.0, say=said.append, **kw)
+    return pace, t, said
+
+
+def test_pace_names_runs_workers_and_end_and_follows_the_worker_count():
+    pace, t, said = _pace(100)
+    pace.watch(5, 5, [])
+    assert "100 runs, 5 workers" in said[0]
+    t["now"] = 60.0                       # 5 runs took 5 workers 60 s each
+    pace.watch(5, 5, [{}] * 5)
+    assert "5 of 100 runs done, 5 workers, estimated end" in said[1]
+    assert "(in 19 min)" in said[1]       # 95 x 60 s / 5
+    pace.watch(1, 5, [])                  # too soon after the last line
+    assert len(said) == 2
+    t["now"] = 360.0                      # 25 more at the same pace
+    pace.watch(1, 5, [{}] * 25)
+    assert "30 of 100 runs done, 1 worker, " in said[2]
+    assert "(in 1 h 10 min)" in said[2]   # 70 x 60 s / 1
+    t["now"] = 1000.0
+    pace.watch(1, 1, [])                  # same workers: nothing to say
+    assert len(said) == 3
+
+
+def test_pace_leaves_kept_samples_out_of_the_estimate():
+    pace, t, said = _pace(100)
+    pace.watch(2, 2, [])
+    t["now"] = 1.0
+    pace.watch(2, 2, [{"reused": True}] * 50)
+    assert len(said) == 1                 # nothing simulated yet
+    t["now"] = 61.0
+    pace.watch(2, 2, [{"reused": False}] * 2)
+    assert "52 of 100 runs done" in said[1] and "(in 24 min)" in said[1]
+
+
+def test_a_loaded_box_keeps_the_floor_and_the_gate_says_its_pace(
+        tmp_path, monkeypatch, capsys):
+    """#740: 20 cores at load 65 left one worker, and nothing said so."""
+    ws = make_ws(tmp_path, "mc: {enabled: true, runs: 12, yield_min: 0.1}\n")
+    monkeypatch.setattr(sim_run, "EDA_BIN", make_fake_eda(tmp_path, passing()))
+    bs = check_mc.bench_strength
+    monkeypatch.setattr(bs.os, "cpu_count", lambda: 20)
+    monkeypatch.setattr(bs.os, "getloadavg", lambda: (65.0, 65.0, 65.0))
+    monkeypatch.delenv(check_mc.JOBS_ENV, raising=False)
+    # run_pool's defaults were bound at import; they read bs.os when called
+    limits = []
+    real = sim_run.simlib.run_ngspice
+
+    def recording(*a, **k):
+        limits.append(k.get("threads"))
+        return real(*a, **k)
+
+    monkeypatch.setattr(sim_run.simlib, "run_ngspice", recording)
+    code = check_mc.main(["--workspace", str(ws)])
+    got = capsys.readouterr()
+    out = json.loads(got.out)
+    assert code == 0, out
+    lines = got.err.splitlines()
+    nominal = [x for x in lines if "nominal sweep: " in x]
+    samples = [x for x in lines if "Monte Carlo samples: " in x]
+    assert "5 workers" in nominal[0]              # a quarter of 20 cores
+    assert f"{out['samples']} runs, 5 workers" in samples[0]
+    assert "5 workers, estimated end " in samples[1]
+    assert limits and set(limits) == {1}          # one thread per run
+    # the same report as one run at a time
+    (ws / check_mc.SAMPLES_REL).unlink()
+    check_mc.main(["--workspace", str(ws), "--jobs", "1"])
+    serial = json.loads(capsys.readouterr().out)
+    assert serial["groups"] == out["groups"]
