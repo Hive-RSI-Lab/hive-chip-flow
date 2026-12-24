@@ -228,7 +228,12 @@ def load_sizing_yaml(path: Path) -> dict:
 
 def drawable_rules(sizing: dict, path) -> None:
     """Refuse a malformed drawable rule (`grid`, `ratio_of`, `ratio_step`;
-    see snap) before a search spends a trial on it."""
+    see snap) before a search spends a trial on it, and a parameter the
+    search can move (min below max) that has neither rule: snap leaves it
+    as it is, so the search would propose sizes off the manufacturing grid
+    that only DRC or LVS on the drawn layout catches (sizing_grid_missing).
+    The rule is per parameter, not per w=/l= use, since netlists also pass
+    sizes through other names (r_length=)."""
     for name, spec in sizing.items():
         grid, of = spec.get("grid"), spec.get("ratio_of")
         if grid is not None and (isinstance(grid, bool) or not isinstance(
@@ -255,6 +260,16 @@ def drawable_rules(sizing: dict, path) -> None:
         if isinstance(step, bool) or not isinstance(step, int) or step < 1:
             raise CheckError(f"{path}: {name!r} ratio_step {step!r} must "
                              "be a whole number from 1")
+    missing = [name for name, spec in sizing.items()
+               if spec.get("grid") is None and spec.get("ratio_of") is None
+               and float(spec["min"]) < float(spec["max"])]
+    if missing:
+        raise CheckError(
+            f"sizing_grid_missing: {path}: {', '.join(map(repr, missing))} "
+            "can move (min below max) but declare neither grid nor ratio_of, "
+            "so a search would propose sizes the layout cannot draw - give "
+            "each `grid:` (5.0e-9 for a width or length in m, 1 for a count "
+            "such as m or nf) or `ratio_of:`, or set min equal to max")
 
 
 def _whole(lo: float, hi: float, unit: float, want: float,

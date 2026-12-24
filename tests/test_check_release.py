@@ -446,10 +446,12 @@ def test_ade_release_refuses_after_netlist_edit(tmp_path, capsys):
     assert code == 1, out
     # pex_sim and em_ir read the reference netlist for the extracted
     # cell's pins, erc for each finding's schematic refdes, layout_match
-    # for the matched devices' terminals
-    assert not_ready_gates(out) == {"netlist_lint", "sim_tt", "sim_pvt",
-                                    "bench_strength", "lvs", "pex_sim",
-                                    "em_ir", "erc", "layout_match"}, out
+    # for the matched devices' terminals, drc for the antenna check's port
+    # names, spec_lint for the pins the spec must name
+    assert not_ready_gates(out) == {"spec_lint", "netlist_lint", "sim_tt",
+                                    "sim_pvt", "bench_strength", "drc", "lvs",
+                                    "pex_sim", "em_ir", "erc",
+                                    "layout_match"}, out
 
 
 def test_ade_release_owes_mc_when_the_spec_asks_for_it(tmp_path, capsys):
@@ -516,12 +518,14 @@ def passed(skill: str, gate: str) -> dict:
     return {"status": "pass"}
 
 
-def make_msde_ws(tmp_path: Path) -> Path:
-    """An msde block whose top gates and both nested sides have all passed
-    and whose nested sides each hold a written, verifying checks.json."""
-    ws = tmp_path / "msde"
+def make_msde_ws(tmp_path: Path, ws: Path | None = None, version: int = 1,
+                 skip: tuple[str, ...] = ()) -> Path:
+    """An msde block whose top gates (all but `skip`) and both nested sides
+    have all passed and whose nested sides each hold a written, verifying
+    checks.json."""
+    ws = ws or tmp_path / "msde"
     state_mod.State.init(ws, "msde", "sensor_counted")
-    (ws / "interface.yaml").write_text("version: 1\nsignals: []\n",
+    (ws / "interface.yaml").write_text(f"version: {version}\nsignals: []\n",
                                       encoding="utf-8")
     for side, skill, kind in (("digital", "vde", "rtl"),
                               ("analog", "ade", "netlist")):
@@ -538,7 +542,8 @@ def make_msde_ws(tmp_path: Path) -> Path:
         attest_mod.write_attestation(sub, att)
     st = state_mod.State.load(ws / "state.json")
     for g in statelib.load_map()["gate_inputs"]["msde"]:
-        st.record_gate(g, passed("msde", g))
+        if g not in skip:
+            st.record_gate(g, passed("msde", g))
     st.save()
     return ws
 
@@ -549,6 +554,64 @@ def test_msde_release_passes_with_both_nested_sides_released(tmp_path, capsys):
     out = json.loads(capsys.readouterr().out)
     assert code == 0, out
     assert (ws / "reports" / "checks.json").is_file()
+
+
+# #481: the version-1 carve-out (attest.V1_LATER_GATES) holds day to day,
+# never at release.
+
+def test_release_refuses_a_v1_block_that_skipped_the_later_gates(
+        tmp_path, capsys):
+    ws = make_msde_ws(tmp_path, tmp_path / "blocks" / "pll",
+                      skip=attest_mod.V1_LATER_GATES)
+    att, problems = attest_mod.build(ws)
+    assert att is not None, problems    # day to day the carve-out holds
+    code = check_release.main(["--workspace", str(ws)])
+    out = json.loads(capsys.readouterr().out)
+    assert code == 1, out
+    carve = [v for v in out["violations"]
+             if v["kind"] == "v1_carve_out_at_release"]
+    assert len(carve) == 1, out["violations"]
+    assert "pll" in carve[0]["msg"]
+    for gate in ("boundary", "top_erc", "top_stress"):
+        assert gate in carve[0]["msg"]
+    assert not (ws / "reports" / "checks.json").is_file()
+
+
+def test_release_refuses_a_v1_block_even_with_the_later_gates_passed(
+        tmp_path, capsys):
+    ws = make_msde_ws(tmp_path, tmp_path / "blocks" / "pll")
+    code = check_release.main(["--workspace", str(ws)])
+    out = json.loads(capsys.readouterr().out)
+    assert code == 1, out
+    assert "v1_carve_out_at_release" in {v["kind"] for v in out["violations"]}
+
+
+@pytest.mark.parametrize("name, version", [("pll", 2), ("sensor", 1)])
+def test_carve_out_refusal_is_only_for_a_v1_block_on_version_1(
+        tmp_path, capsys, name, version):
+    ws = make_msde_ws(tmp_path, tmp_path / "blocks" / name, version=version,
+                      skip=attest_mod.V1_LATER_GATES)
+    code = check_release.main(["--workspace", str(ws)])
+    out = json.loads(capsys.readouterr().out)
+    assert code == 1, out    # the later gates never ran
+    kinds = {v["kind"] for v in out["violations"]}
+    assert "v1_carve_out_at_release" not in kinds
+    # boundary is not applicable with no crossing pin (signals: [])
+    assert {"top_erc", "top_stress"} <= not_ready_gates(out)
+
+
+def test_owed_gates_at_release_drop_the_carve_out(tmp_path):
+    ws = tmp_path / "blocks" / "pll"
+    ws.mkdir(parents=True)
+    (ws / "interface.yaml").write_text("version: 1\nsignals: []\n",
+                                      encoding="utf-8")
+    everyday = attest_mod.owed_gates(ws, "msde")
+    at_release = attest_mod.owed_gates(ws, "msde", release=True)
+    assert not set(attest_mod.V1_LATER_GATES) & set(everyday)
+    assert set(at_release) - set(everyday) == set(attest_mod.V1_LATER_GATES)
+    assert "v1_carve_out_at_release" in attest_mod.v1_carve_out_problem(
+        ws, "msde")
+    assert attest_mod.v1_carve_out_problem(ws, "ade") is None
 
 
 def test_msde_release_refuses_a_stale_nested_release(tmp_path, capsys):

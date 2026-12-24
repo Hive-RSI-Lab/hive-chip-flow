@@ -7,6 +7,8 @@ it and the gates after those (#147), and leaves the others fresh. The expected
 sets are written out here from what each check script opens, not read back
 from invalidation.yaml, so a row that drops an input fails this test.
 
+#700: top_harden also reads the analog side's em_ir bench.
+
 #164: the LEF precheck copies in and release stages, and the SDF and SPEF
 release archives, are inputs of the gates that read them, so a swapped view
 stales those gates and no others.
@@ -100,6 +102,8 @@ def msde_block(ws: Path) -> state_mod.State:
        ".subckt blk_analog ctrl vout\nM1 vout ctrl 0 0 nfet_03v3 W=w1\n.ends\n")
     _y(ws / "analog" / "sizing" / "sizing.yaml", {"w1": {"value": "2u"}})
     _w(ws / "analog" / "layout" / "gen_blk_analog.py", "def build(): pass\n")
+    _w(ws / "analog" / "layout_ref" / "blk_analog_emir_tb.cir",
+       "vdd vdd 0 3.3\nxdut ctrl vout vdd 0 blk_analog\n")
     _w(ws / "tb" / "test_blk.py", "async def test(dut): pass\n")
     _w(ws / "tb" / "cosim_bench.json", json.dumps(
         {"analog_kind": "transistor", "corners": {"list": ["tt_27c"]}}))
@@ -201,10 +205,26 @@ PLANTED = {
         lambda ws: (lambda: _w(ws / "analog" / "layout" / "gen_blk_analog.py",
                                "def build(): return 1\n")),
         {"top_harden", "release"} | AFTER_TOP_HARDEN),
+    # #700: top_harden runs the analog side's em_ir bench for the current
+    # it loads each macro's power feed with
+    "analog em_ir bench in layout_ref": (
+        lambda ws: (lambda: _w(ws / "analog" / "layout_ref" /
+                               "blk_analog_emir_tb.cir",
+                               "vdd vdd 0 1.8\nxdut ctrl vout vdd 0 blk_analog\n")),
+        {"top_harden"} | AFTER_TOP_HARDEN),
+    # ... and the em_ir result recorded from that bench, when the analog
+    # side has one: a block recorded with none (as here) stays fresh until
+    # an em_ir run records one, which stales the feed's verdict
+    "analog em_ir record": (
+        lambda ws: (lambda: _w(ws / "analog" / "reports" / "recorded" /
+                               "gate-em_ir.json", json.dumps(
+                                   {"status": "pass", "supply_ma_worst": {
+                                       "vdd": {"ma": 0.6, "corner": "ss"}}}))),
+        {"top_harden"} | AFTER_TOP_HARDEN),
     "top/macros .subckt": (
         lambda ws: (lambda: _w(ws / "top" / "macros" / "blk_analog.spice",
                                ".subckt blk_analog x\n.ends\n")),
-        {"top_lvs", "top_erc", "top_stress"}),
+        {"top_lvs", "top_erc", "top_stress", "release"}),
     # #164: precheck copies the LEF into its design dir and release stages
     # it; release archives the SDF and SPEF, and top_stress loads each
     # output from the SPEF (#329)
@@ -254,10 +274,28 @@ PLANTED = {
         lambda ws: (lambda: _w(ws / "digital" / "harden" / "runs" / "run" /
                                "final" / "sdc" / "d.sdc", "D2")),
         {"cosim"}),
+    "top/spec/spec.yaml": (
+        lambda ws: (lambda: _w(ws / "top" / "spec" / "spec.yaml",
+                               "top: blk2\n")),
+        {"top_drc", "top_lvs", "top_erc", "top_stress", "precheck",
+         "release"}),
     "top powered netlist": (
         lambda ws: (lambda: _w(ws / "top" / "harden" / "runs" / "run" /
                                "final" / "pnl" / "t.v", "N2")),
-        {"top_lvs", "top_erc", "top_stress"}),
+        {"top_lvs", "top_erc", "top_stress", "precheck", "release"}),
+    # #400: the rest of what release stages into the shuttle tree
+    "top/harden/info.yaml": (
+        lambda ws: (lambda: _w(ws / "top" / "harden" / "info.yaml", "a: 1\n")),
+        {"release"}),
+    "docs/info.md": (
+        lambda ws: (lambda: _w(ws / "docs" / "info.md", "about\n")),
+        {"release"}),
+    "LICENSE": (
+        lambda ws: (lambda: _w(ws / "LICENSE", "terms\n")),
+        {"release"}),
+    "a file under tt/": (
+        lambda ws: (lambda: _w(ws / "tt" / "docs" / "info.md", "about\n")),
+        {"release"}),
 }
 
 
@@ -316,7 +354,8 @@ def test_a_model_byte_stales_the_ade_sims_not_spec_lint(tmp_path, pdk):
                              "drc"))
     stale = stale_after(ws, lambda: _w(
         pdk / "libs.tech/ngspice/sm141064.ngspice", ".model nfet_03v3 pmos\n"))
-    assert stale == {"sim_tt", "mc"}
+    # netlist_lint loads the sized netlist into ngspice on the models
+    assert stale == {"netlist_lint", "sim_tt", "mc"}
 
 
 def test_a_liberty_byte_stales_synth_timing_harden_not_lint(tmp_path, pdk):

@@ -55,7 +55,7 @@ verbs:
       - do: "scripts/state.py set-phase --workspace {ws} --phase P1"
         why: "enter P1 - split"
       - agent: splitter
-        tier: fable/high
+        tier: opus/xhigh
         why: "P1 - brief/ -> interface.yaml (every crossing signal with
               direction, level, domain, width, load), digital_spec.yaml and
               analog_spec.yaml carrying the same entries, and one brief per
@@ -142,7 +142,7 @@ verbs:
         why: "enter P4 - release; refuses unless every P3 gate has a
               recorded result, never forced"
       - agent: reviewer
-        tier: fable/high
+        tier: opus/xhigh
         why: "fresh context over both nested gate tables, the top gates and
               interface.yaml - what no single gate sees"
       - gate: release
@@ -176,7 +176,7 @@ verbs:
         why: "confirm phase and which nested workspaces exist before
               touching the interface"
       - agent: splitter
-        tier: fable/high
+        tier: opus/xhigh
         why: "fresh context; edits interface.yaml, digital_spec.yaml and
               analog_spec.yaml together, never one alone. No web tools."
       - do: "scripts/state.py edit --workspace {ws} --class interface_edit --note \"split\""

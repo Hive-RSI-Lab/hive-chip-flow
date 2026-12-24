@@ -148,11 +148,11 @@ measures:
     severity: warning
     pad: pad
   - name: glitch_peak_up
-    bounds: {max: 52e-3}
+    bounds: {max: 5.2e-2}
     severity: warning
     pad: pad
   - name: glitch_peak_down
-    bounds: {max: 52e-3}
+    bounds: {max: 5.2e-2}
     severity: warning
     pad: pad
   #    Same transitions with the MSB driver input skewed +200 ps (late)
@@ -197,23 +197,24 @@ measures:
   #    bound adds the 7 pF load's slew current through ~380 ohm (~9 mA) to
   #    the 15 mA static, rounded to 30 mA. [derived]
   - name: i_vdd_avg
-    bounds: {max: 15e-3}
+    bounds: {max: 1.5e-2}
     severity: warning
   - name: i_vdd_peak
-    bounds: {max: 30e-3}
+    bounds: {max: 3.0e-2}
     severity: warning
 
-# Post-layout (convention only - SKILL.md "Known limits": nothing cross-
-# checks this against layout_ref/*_pex_tb.bounds.json; the H2 reviewer
-# compares by hand). The brief: the PEX bench re-runs measures 5 and 6 at
-# tt/25 C at least, same bounds.
+# Post-layout: spec_lint holds this equal to the bench's sidecar,
+# layout_ref/r2r_dac_analog_pex_tb.bounds.json. The brief: the PEX bench
+# re-runs measures 5 and 6 at tt/25 C at least, same bounds.
 post_layout_bounds:
   t_settle_rise: {max: 1.5e-6}
   t_settle_fall: {max: 1.5e-6}
+  t_rise_10_90: {max: 0.53e-6}
+  t_fall_10_90: {max: 0.53e-6}
   glitch_energy_up: {max: 0.26e-9, pad: pad}
   glitch_energy_down: {max: 0.26e-9, pad: pad}
-  glitch_peak_up: {max: 52e-3, pad: pad}
-  glitch_peak_down: {max: 52e-3, pad: pad}
+  glitch_peak_up: {max: 5.2e-2, pad: pad}
+  glitch_peak_down: {max: 5.2e-2, pad: pad}
   glitch_energy_up_skew_p200p: {max: 0.5e-9, pad: pad}
   glitch_energy_up_skew_m200p: {max: 0.5e-9, pad: pad}
   glitch_energy_down_skew_p200p: {max: 0.5e-9, pad: pad}

@@ -488,6 +488,10 @@ gates:
       # 20% of the smaller, else pex_extractors_disagree (kpex is never
       # benched; wire R stays magic's). A dropped net label (extresist
       # loses its coupling C) is caught there even with lost_couplings off.
+      # A FasterCap field solve of the same GDS (fieldref) then holds magic's
+      # C pair by pair: past 20% is a pex_field_reference_disagree warning,
+      # which does not fail this row; the report's field_reference says when
+      # the solve did not run and which pairs it could not judge.
       # A block with layout_ref/<block>_stress.yaml also runs the stress stage
       # (stresslib): every MOS device's gate pairs in those transients against
       # DRM 14.1.4.2's 3.63 V and the flow's own allowance, junction pairs

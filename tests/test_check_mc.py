@@ -169,6 +169,201 @@ def test_yield_proven_passes_and_reports_stats(tmp_path, monkeypatch, capsys):
     assert "normal" in out["assumptions"].lower()
 
 
+def make_slow_eda(tmp_path: Path, ratios: list[str], slow: dict) -> Path:
+    """make_fake_eda, behind a wrapper that logs the seed of each Monte Carlo
+    deck and makes seed N stall `slow[N]` seconds before it answers."""
+    fake = make_fake_eda(tmp_path, ratios)
+    (tmp_path / "slow").mkdir(exist_ok=True)
+    for old in (tmp_path / "slow").iterdir():
+        old.unlink()
+    for seed, secs in slow.items():
+        (tmp_path / "slow" / str(seed)).write_text(str(secs), encoding="utf-8")
+    script = tmp_path / "slow_eda"
+    script.write_text(
+        "#!/bin/sh\n"
+        "for deck; do :; done\n"
+        "seed=$(sed -n 's/^[.]option seed=//p' \"$deck\" 2>/dev/null)\n"
+        f"[ -n \"$seed\" ] && echo \"$seed\" >> '{tmp_path}/ran'\n"
+        f"[ -n \"$seed\" ] && [ -f '{tmp_path}/slow/'\"$seed\" ] && "
+        f"sleep \"$(cat '{tmp_path}/slow/'\"$seed\")\"\n"
+        f"exec '{fake}' \"$@\"\n", encoding="utf-8")
+    script.chmod(script.stat().st_mode | stat.S_IEXEC)
+    return script
+
+
+def seeds_ran(tmp_path: Path) -> list[int]:
+    """The seeds make_slow_eda simulated since the last call."""
+    log = tmp_path / "ran"
+    seeds = sorted(map(int, log.read_text().split())) if log.exists() else []
+    log.unlink(missing_ok=True)
+    return seeds
+
+
+def judged(out: dict) -> dict:
+    """The parts of a report the verdict rests on."""
+    return {k: out[k] for k in ("violations", "hits", "yields", "groups",
+                                "results")}
+
+
+def test_finished_samples_are_kept_and_read_back(tmp_path, monkeypatch, capsys):
+    ws = make_ws(tmp_path, "mc: {enabled: true, runs: 12, yield_min: 0.1}\n")
+    monkeypatch.setattr(sim_run, "EDA_BIN", make_slow_eda(
+        tmp_path, passing(9) + ["9.0"], {}))    # a real miss is kept too
+    _, first = run_mc(ws, capsys)
+    assert first["reused_samples"] == 0
+    ran = len(seeds_ran(tmp_path))
+    assert ran == first["samples"]
+    _, second = run_mc(ws, capsys)
+    assert second["reused_samples"] == second["samples"] == ran
+    assert seeds_ran(tmp_path) == []
+    assert judged(second) == judged(first)
+    # more runs simulate only the new seeds; --fresh simulates every one
+    spec = ws / "spec" / "spec.yaml"
+    spec.write_text(spec.read_text().replace("runs: 12", "runs: 14"))
+    _, more = run_mc(ws, capsys)
+    assert set(seeds_ran(tmp_path)) == {13, 14}
+    assert more["reused_samples"] == ran
+    check_mc.main(["--workspace", str(ws), "--fresh"])
+    assert json.loads(capsys.readouterr().out)["reused_samples"] == 0
+    assert len(seeds_ran(tmp_path)) == more["samples"]
+
+
+@pytest.mark.parametrize("change", ["netlist", "bench", "bounds", "rules",
+                                    "pdk"])
+def test_a_changed_input_reads_no_kept_sample_back(
+        tmp_path, monkeypatch, capsys, change):
+    ws = make_ws(tmp_path, "mc: {enabled: true, runs: 6, yield_min: 0.1}\n")
+    monkeypatch.setattr(sim_run, "EDA_BIN", make_slow_eda(
+        tmp_path, passing(), {}))
+    run_mc(ws, capsys)
+    if change == "netlist":
+        net = sim_run.find_netlist(ws)
+        net.write_text("* another netlist\n" + net.read_text())
+    elif change == "bench":
+        bench = sim_run.find_benches(ws)[0][0]
+        bench.write_text(bench.read_text().replace(
+            ".end", "* another bench\n.end", 1))
+    elif change == "bounds":
+        path = sim_run.find_benches(ws)[0][1]
+        path.write_text(path.read_text().replace("1.8", "1.81"))
+        assert "1.81" in path.read_text()
+    elif change == "rules":
+        monkeypatch.setattr(check_mc, "SAMPLE_RULES",
+                            check_mc.SAMPLE_RULES + 1)
+    else:
+        models = (tmp_path / "fake_toolchain" / "foss" / "pdks" / "gf180mcuD"
+                  / "libs.tech" / "ngspice")
+        models.mkdir(parents=True)
+        (models / "design.ngspice").write_text("* another model\n")
+    _, out = run_mc(ws, capsys)
+    assert out["reused_samples"] == 0
+
+
+def test_a_measure_made_nominal_only_reads_no_kept_sample_back(
+        tmp_path, monkeypatch, capsys):
+    # Only spec.yaml changes: no file the samples read does, but the bounds
+    # they are scored on do, so a kept verdict would still count the old miss.
+    ws = make_ws(tmp_path, "mc: {enabled: true, runs: 6, yield_min: 0.1}\n")
+    (ws / "tb" / "mirror_tb.bounds.json").write_text(json.dumps(
+        [{"measure": "iout_ratio", "min": 1.8, "max": 2.2},
+         {"measure": "decision", "min": 2.5}]), encoding="utf-8")
+    spec_with(ws, "", "  - name: decision\n    bounds: {min: 2.5}\n")
+    monkeypatch.setattr(sim_run, "EDA_BIN", make_slow_eda(
+        tmp_path, passing(), {}))
+    run_mc(ws, capsys)
+    _, again = run_mc(ws, capsys)
+    assert again["reused_samples"] == again["samples"] and again["hits"] == 0
+    spec = ws / "spec" / "spec.yaml"
+    text = spec.read_text()
+    spec.write_text(text.replace(
+        "    bounds: {min: 2.5}\n", "    bounds: {min: 2.5}\n"
+        "    statistical: none\n    mc_waiver: a nominal 1 mV decision\n"))
+    assert spec.read_text() != text
+    _, out = run_mc(ws, capsys)
+    assert out["nominal_only"] == ["decision"], out
+    assert out["reused_samples"] == 0 and out["hits"] == out["samples"]
+
+
+def test_a_cut_off_line_and_a_failed_run_are_not_read_back(
+        tmp_path, monkeypatch, capsys):
+    ws = make_ws(tmp_path, "mc: {enabled: true, runs: 12, yield_min: 0.1}\n")
+    monkeypatch.setattr(sim_run, "EDA_BIN", make_slow_eda(
+        tmp_path, passing(), {}))
+    run_mc(ws, capsys)
+    path = ws / check_mc.SAMPLES_REL
+    path.write_text(path.read_text()[:-20])     # a kill mid-line
+    seeds_ran(tmp_path)
+    _, out = run_mc(ws, capsys)
+    assert out["reused_samples"] == out["samples"] - 1
+    assert len(seeds_ran(tmp_path)) == 1
+    # a run ngspice did not end itself (killed: rc != 0) is never kept
+    path.unlink()
+    real = sim_run.run_bench_at_corner
+    monkeypatch.setattr(sim_run, "run_bench_at_corner", lambda *a, **k: dict(
+        real(*a, **k), returncode=-9))
+    run_mc(ws, capsys)
+    assert path.read_text() == ""
+
+
+def test_a_timed_out_sample_runs_once_more_with_a_longer_limit(
+        tmp_path, monkeypatch, capsys):
+    ws = make_ws(tmp_path, "mc: {enabled: true, runs: 12, yield_min: 0.1}\n")
+    eda = make_slow_eda(tmp_path, passing(), {3: 4})
+    monkeypatch.setattr(sim_run, "EDA_BIN", eda)
+    check_mc.main(["--workspace", str(ws), "--timeout", "2"])
+    out = json.loads(capsys.readouterr().out)
+    assert {r["seed"] for r in out["retried_samples"]} == {3}
+    assert not any(r["timed_out"] for r in out["retried_samples"])
+    assert out["timed_out"] == 0 and out["hits"] == out["samples"]
+
+
+def test_yield_held_down_by_timeouts_alone_is_unscored_not_a_design_miss(
+        tmp_path, monkeypatch, capsys):
+    ws = make_ws(tmp_path, "mc: {enabled: true, runs: 20, yield_min: 0.8}\n")
+    slow = dict.fromkeys(range(1, 5), 30)
+    monkeypatch.setattr(check_mc, "RETRY_TIMES", 1.5)
+    monkeypatch.setattr(sim_run, "EDA_BIN", make_slow_eda(
+        tmp_path, passing(), slow))
+    argv = ["--workspace", str(ws), "--timeout", "2", "--jobs", "8"]
+    assert check_mc.main(argv) == 1
+    out = json.loads(capsys.readouterr().out)
+    assert kinds_of(out) == {"yield_unscored"}
+    v = next(v for v in out["violations"] if v["kind"] == "yield_unscored")
+    assert v["timed_out"] == 4 and "nothing about the design" in v["msg"]
+    assert v["severity"] == "error"     # a warning would let the gate pass
+    assert all(g["timed_out"] == 4 and g["hits"] == 16 for g in out["groups"])
+    # the next run simulates only those, and passes once they finish
+    seeds_ran(tmp_path)
+    monkeypatch.setattr(sim_run, "EDA_BIN", make_slow_eda(
+        tmp_path, passing(), {}))
+    code, again = run_mc(ws, capsys)
+    assert code == 0, again
+    assert set(seeds_ran(tmp_path)) == set(slow)
+
+
+def test_real_misses_stay_a_design_miss_beside_a_timeout(
+        tmp_path, monkeypatch, capsys):
+    ws = make_ws(tmp_path, "mc: {enabled: true, runs: 20, yield_min: 0.9}\n")
+    monkeypatch.setattr(check_mc, "RETRY_TIMES", 1.5)
+    monkeypatch.setattr(sim_run, "EDA_BIN", make_slow_eda(
+        tmp_path, ["2.0", "2.01", "2.02", "9.0"], {1: 30}))
+    check_mc.main(["--workspace", str(ws), "--timeout", "2", "--jobs", "4"])
+    out = json.loads(capsys.readouterr().out)
+    assert out["timed_out"] > 0
+    assert "yield_below_spec" in kinds_of(out)
+    assert "yield_unscored" not in kinds_of(out)
+
+
+def test_a_group_that_mostly_times_out_is_not_run_again(
+        tmp_path, monkeypatch, capsys):
+    ws = make_ws(tmp_path, "mc: {enabled: true, runs: 6, yield_min: 0.1}\n")
+    monkeypatch.setattr(sim_run, "EDA_BIN", make_slow_eda(
+        tmp_path, passing(), dict.fromkeys(range(1, 5), 30)))
+    check_mc.main(["--workspace", str(ws), "--timeout", "2", "--jobs", "6"])
+    out = json.loads(capsys.readouterr().out)
+    assert out["retried_samples"] == [] and out["timed_out"] > 0
+
+
 def test_yield_below_spec_fails(tmp_path, monkeypatch, capsys):
     ws = make_ws(tmp_path, "mc: {enabled: true, runs: 20, yield_min: 0.9}\n")
     monkeypatch.setattr(sim_run, "EDA_BIN", make_fake_eda(

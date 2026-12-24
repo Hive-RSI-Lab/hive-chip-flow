@@ -61,7 +61,8 @@ def make_ws(tmp_path: Path, start_value: float = -3.0) -> Path:
         encoding="utf-8")
     import yaml
     (ws / "sizing" / "sizing.yaml").write_text(yaml.safe_dump({
-        "x": {"value": start_value, "min": -5.0, "max": 5.0}}), encoding="utf-8")
+        "x": {"value": start_value, "min": -5.0, "max": 5.0,
+              "grid": 0.001}}), encoding="utf-8")
     return ws
 
 
@@ -502,6 +503,56 @@ def test_malformed_drawable_rule_is_refused(tmp_path, rules, words):
         "z": _spec(1.0, 0.0, 2.0, ratio_of="y")}), encoding="utf-8")
     with pytest.raises(CheckError, match=words):
         optimise.load_sizing_yaml(path)
+
+
+def _write_sizing(tmp_path, sizing):
+    import yaml
+    path = tmp_path / "sizing.yaml"
+    path.write_text(yaml.safe_dump(sizing), encoding="utf-8")
+    return path
+
+
+def test_movable_size_with_no_grid_is_refused(tmp_path):
+    # #706: snap leaves a parameter with neither grid nor ratio_of as it is,
+    # so a search over it proposes widths the layout cannot draw
+    path = _write_sizing(tmp_path, {"w_in": _spec(2e-6, 1e-6, 5e-6),
+                                    "l_in": _spec(1e-6, 5e-7, 2e-6,
+                                                  grid=5e-9)})
+    with pytest.raises(CheckError, match=r"sizing_grid_missing.*'w_in'") as e:
+        optimise.load_sizing_yaml(path)
+    assert "'l_in'" not in str(e.value)
+
+
+def test_movable_size_with_a_grid_or_fixed_range_is_accepted(tmp_path):
+    path = _write_sizing(tmp_path, {
+        "w_in": _spec(2e-6, 1e-6, 5e-6, grid=5e-9),
+        "w_t": _spec(4e-6, 2e-6, 8e-6, ratio_of="w_in"),
+        "m": _spec(2, 1, 4, grid=1),
+        "w_fixed": _spec(3e-6, 3e-6, 3e-6)})  # min = max: never moved
+    assert set(optimise.load_sizing_yaml(path)) == {"w_in", "w_t", "m",
+                                                    "w_fixed"}
+
+
+# A released block whose gates hash its sizing.yaml: adding grids there
+# un-releases it, so the grids land with its next re-release (#723).
+UNGRIDDED_UNTIL_RERELEASE = {
+    "blocks/r2r_dac/analog/sizing/sizing.yaml": "#723",
+}
+
+
+def test_every_shipped_sizing_file_declares_its_grids():
+    files = sorted(p for p in REPO.rglob("sizing.yaml")
+                   if ".git" not in p.parts)
+    assert len(files) >= 6, files
+    for path in files:
+        rel = path.relative_to(REPO).as_posix()
+        if rel in UNGRIDDED_UNTIL_RERELEASE:
+            # still refused, so a search on it never runs unsnapped; once
+            # its grids land this fails and the exception must go with them
+            with pytest.raises(CheckError, match="sizing_grid_missing"):
+                optimise.load_sizing_yaml(path)
+        else:
+            optimise.load_sizing_yaml(path)
 
 
 def test_numeric_scores_only_drawable_sizings(tmp_path, monkeypatch):

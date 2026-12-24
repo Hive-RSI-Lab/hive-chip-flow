@@ -47,7 +47,9 @@ sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(ENGINE / "lib"))
 import checklib  # noqa: E402
 import gate  # noqa: E402
+import gatereads  # noqa: E402
 import state as state_mod  # noqa: E402
+import statelib  # noqa: E402
 from charlib import Refused  # noqa: E402
 from checklib import CheckError  # noqa: E402
 
@@ -284,8 +286,9 @@ def rung_parts(rung_dir: Path, skill: str, gates: dict) -> list[str]:
 
 def run_rung(tmp_root: Path, rung_dir: Path, skill: str, gates: dict,
              only: set[str] | None = None) -> dict:
-    """Run a rung: its untouched reference through every gate, then each
-    planted fault. `only` (default: all) names the pieces to run
+    """Run a rung: its untouched reference through every gate, each held to
+    read only what its freshness row lists (gatereads), then each planted
+    fault. `only` (default: all) names the pieces to run
     (rung_parts), so one slow rung can be split across CI jobs that between
     them run every piece (tests/test_corpus_faults.py's SPLIT_RUNGS). The
     reference's gates still run in pipeline order in one workspace, only
@@ -310,14 +313,20 @@ def run_rung(tmp_root: Path, rung_dir: Path, skill: str, gates: dict,
     clean_ws = make_scratch_workspace(tmp_root, rung_dir, skill, rung)
     _progress(f"{rung}: untouched reference, macro_lib first")
     macro_lib_first(clean_ws, gate_names, gates, skill)
+    imap = statelib.load_map()
     for gname in gate_names:
         _progress(f"{rung}: untouched reference, gate {gname}")
         t0 = time.monotonic()
-        _report, result = run_gate(clean_ws, gname, gates, skill)
+        with gatereads.Recorder(clean_ws) as rec:
+            _report, result = run_gate(clean_ws, gname, gates, skill)
         gate_timings[gname] = round(time.monotonic() - t0, 2)
         if result["status"] != "pass":
             problems.append(f"{rung}: untouched reference fails gate "
                             f"{gname!r}: {result.get('failing')}")
+        # what it read must be in its freshness row, or an edit there would
+        # leave its recorded pass fresh (#400)
+        problems.extend(f"{rung}: {v['msg']}" for v in gatereads.unlisted(
+            skill, gname, clean_ws, rec.reads, imap))
     return _run_faults(tmp_root, rung_dir, skill, gates, manifest, only,
                        problems, gate_timings)
 

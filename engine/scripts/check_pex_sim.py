@@ -38,6 +38,22 @@ row's two values). The tolerance is not widened for it. A net over an N-well, an
 are not compared (kpex models no well); the report lists them, and every
 row, in `extractor_crosscheck`. kpex failing to run is a refusal.
 
+Both extractors work from the same kind of per-length table, so they can read
+one coupling wrong together, and a wrong coupling hides in a net's total. So
+magic's C is also held against a FasterCap field solve of the same GDS
+(engine/lib/fieldref.py), each pair of labelled nets apart, and a pair more
+than kpexlib.TOLERANCE apart, or that one of the two leaves out, is a
+`pex_field_reference_disagree` warning with both figures. The pairs the solve
+cannot judge are listed with the reason in `field_reference.not_compared`:
+nets over an N-well and the substrate of a block with one, a pair a capacitor
+or resistor joins, a gate's C to the substrate, and a pair the solve does not
+know well enough (its two entries apart, or its figure moving between the
+solve's two meshes; fieldref.unsteady). A solve that did not finish, or whose
+matrix no layout could have, or of a layout too large for the checked mesh
+(over 46 um), or that leaves no pair to compare, is
+`field_reference.status` "unrun" with its reason: it is no finding, and it is
+not a pass of this comparison.
+
 Then it runs the block's post-layout bench, `tb/<block>_pex_tb.cir` or
 `layout_ref/<block>_pex_tb.cir`, against the extracted netlist at each
 corner of its corner set (below), and checks every value the bench prints
@@ -186,8 +202,10 @@ checked. The bench still runs after a violation, so its findings join it.
 
 The bench run has a time limit: --timeout when given, else the spec's
 `sim_timeout_s: {pex_sim: N}` (speclib.sim_timeout; a large RC netlist can
-take minutes), else 120 s, per corner. A run past it is a refusal whose
-remediation names that knob and the corner, never a pass.
+take minutes), else 120 s, per corner. The half-step rerun takes twice the
+time points of the run it repeats, so it gets twice that limit. A run past
+its limit is a refusal whose remediation names that knob and the corner,
+never a pass.
 
 Device stress. A block with layout_ref/<block>_stress.yaml also runs that
 file's transient benches on the extracted netlist and scores every MOS
@@ -245,6 +263,7 @@ sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(ENGINE / "lib"))
 import checklib  # noqa: E402
 import corners as corners_mod  # noqa: E402
+import fieldref  # noqa: E402
 import filllib  # noqa: E402
 import kpexlib  # noqa: E402
 import layoutlib  # noqa: E402
@@ -685,6 +704,75 @@ def extractor_crosscheck(ws: Path, gds_path: Path, topcell: str,
 # ---- symmetric nets ----------------------------------------------------------
 def _net_of(node: str) -> str:
     return layoutlib._pex_net(node).lower()
+
+
+def field_reference(ws: Path, gds_path: Path, topcell: str, rel_gds: str,
+                    ref_text: str, magic_text: str, ext_path: Path
+                    ) -> tuple[list[dict], dict]:
+    """magic against a FasterCap solve (fieldref) of the same GDS, each pair
+    of labelled nets apart: a wrong coupling hides in a net's total, and
+    kpex 2.5D can read it wrong the same way magic does. Returns the
+    `pex_field_reference_disagree` warnings and the report's
+    `field_reference`. A solve that gives no usable matrix is `unrun` with
+    its reason: no finding, and not a pass."""
+    wdir = ws / "log" / "pex_sim" / "field"
+    ext_text = Path(ext_path).read_text(encoding="utf-8", errors="replace")
+    substrate = kpexlib.substrate_net(ext_text) or fieldref.SUBSTRATE
+    try:
+        names, coarse, fine, log = fieldref.solve_layout(
+            wdir, gds_path, topcell)
+    except fieldref.Unrun as exc:
+        return [], {"status": "unrun", "reason": str(exc)}
+    drawn = element_nodes(ref_text) - {topcell.lower()}
+    labelled = {n for n in drawn if not _auto_name(n)}
+    wells = kpexlib.well_nets(ext_text) - {substrate}
+    skip = {n: "an N-well net: the solve has no well" for n in wells}
+    if wells:
+        skip[substrate] = ("the substrate of a block with an N-well: the "
+                           "solve has no well")
+    gated, joined, fet_pairs = fieldref.device_nets(
+        netlistlib.parse_devices(magic_text), _net_of)
+    pm = net_parasitics(magic_text, labelled | {substrate})
+    # a net magic has no C and no device for is one it does not have
+    pm = {n: row for n, row in pm.items() if row["c_to"] or row["terminals"]}
+    # kpex joins a net's labels into one name, magic takes one of them
+    solved = fieldref.match_names(names, pm, labelled)
+    skip_pairs = {pair: f"a {model} joins them, and its model has the C "
+                  "between its ends" for pair, model in joined.items()}
+    aside, refused = fieldref.unsteady(solved, coarse, fine, substrate)
+    if refused:
+        return [], {"status": "unrun", "reason": "FasterCap's matrix is not "
+                    "one a layout can have: " + "; ".join(refused)}
+    skip_pairs = {**aside, **skip_pairs}
+    result = fieldref.compare(
+        pm, fieldref.pair_caps(solved, fine, substrate), labelled, substrate,
+        gated, skip, skip_pairs)
+    tol = result["tolerance"]
+    findings = []
+    for row in result.pop("disagree"):
+        a, b = row["nets"]
+        mc, fc = row["magic_ff"], row["field_ff"]
+        diff = ("one of them is zero" if row["off"] is None
+                else f"{row['off'] * 100:.0f}% apart")
+        gate = ("; they are the gate and the source or drain of a fet, and "
+                "the solve's figure includes the gate's side fringe to the "
+                "diffusion, part of which the model's overlap C may hold"
+                if frozenset((a, b)) in fet_pairs else "")
+        findings.append(checklib.violation(
+            "pex_sim", "warning", rel_gds, topcell,
+            "pex_field_reference_disagree", [a, b],
+            f"the coupling C between {a} and {b}: magic {mc} fF, a field "
+            f"solve of the same layout {fc} fF ({diff}; the tolerance is "
+            f"{tol * 100:.0f}% of the smaller{gate}) - the bench ran with "
+            "magic's figure", "FasterCap", magic_ff=mc, field_ff=fc))
+    ran = {"status": "run"}
+    if not result["terms"] and result["not_compared"]:
+        ran = {"status": "unrun", "reason": "no pair was compared: each net "
+               "or pair over the floor is in not_compared with its reason"}
+    return findings, {
+        **ran, **result, "substrate": substrate,
+        "unlabelled": sorted(n for n in names if _auto_name(n)),
+        "log": str(log.relative_to(ws))}
 
 
 def net_parasitics(pex_text: str, nets) -> dict[str, dict]:
@@ -1577,8 +1665,13 @@ def _run(argv, partial: dict):
         ws, gds_path, topcell, rel_gds, ref_text, ref_pins, bench_text,
         raw_text, work_dir / f"{topcell}.ext")
     violations += crossed
+    solved, field_ref = field_reference(ws, gds_path, topcell, rel_gds,
+                                        ref_text, raw_text,
+                                        work_dir / f"{topcell}.ext")
+    violations += solved
     partial.update(extracted=str(extracted.relative_to(ws)),
-                   parasitics=parasitics, extractor_crosscheck=crosscheck)
+                   parasitics=parasitics, extractor_crosscheck=crosscheck,
+                   field_reference=field_ref)
 
     corner_names = [c["name"] for c in corner_list]
     rel_bounds = str(bounds_path.relative_to(ws))
@@ -1628,7 +1721,8 @@ def _run(argv, partial: dict):
             gds=rel_gds,
             extracted=str(extracted.relative_to(ws)), parasitics=parasitics,
             measured={}, corners=corner_names, corner_source=source,
-            extractor_crosscheck=crosscheck, **corner_facts)
+            extractor_crosscheck=crosscheck, field_reference=field_ref,
+            **corner_facts)
         return payload, args.out
 
     pad_runs: list[dict] = []
@@ -1654,13 +1748,17 @@ def _run(argv, partial: dict):
 
     def run_once(corner: dict, scored: list[dict], stem: str, where: str,
                  refs: list[str], netlist: Path = extracted,
-                 pad: bool = False) -> dict:
-        """One ngspice run at `corner`, through the ua pad model when `pad`:
-        the values of `scored`, and their findings appended to
-        `violations`, each naming `where`."""
+                 pad: bool = False, rewrite=lambda text: text,
+                 work: int = 1) -> dict:
+        """One ngspice run at `corner` (its deck through `rewrite` first), via
+        the ua pad model when `pad`: the values of `scored`, and their
+        findings appended to `violations`, each naming `where`. `work` is how
+        many times the time points of the bench as written the run takes: it
+        gets that many times the limit."""
+        limit = timeout * work
         bench_path = work_dir / f"{block}_pex_tb__{stem}.cir"
         layoutlib.fresh(bench_path)
-        text = deck(corner, netlist)
+        text = rewrite(deck(corner, netlist))
         bench_path.write_text(pad_deck(text, corner) if pad else text,
                               encoding="utf-8")
 
@@ -1670,12 +1768,17 @@ def _run(argv, partial: dict):
         never_met: set[str] = set()
         try:
             sim_out = layoutlib.run_ngspice(bench_path, cwd=work_dir,
-                                            timeout=timeout,
+                                            timeout=limit,
                                             failed_measures=never_met)
         except layoutlib.LayoutError as exc:
             if isinstance(exc.__cause__, subprocess.TimeoutExpired):
-                raise CheckError(f"at corner {where}: " + speclib.timeout_hint(
-                    "pex_sim", timeout)) from exc
+                scaled = "" if work == 1 else (
+                    f"this run takes {work} times the bench's time points and "
+                    f"gets {work} times its {timeout:g} s limit, the one "
+                    "sim_timeout_s or --timeout sets; ")
+                raise CheckError(f"at corner {where}: {scaled}"
+                                 + speclib.timeout_hint("pex_sim", limit)
+                                 ) from exc
             raise CheckError(f"at corner {where}: {exc}") from exc
         values = layoutlib.parse_ngspice_prints(sim_out)
         if not values:
@@ -1838,6 +1941,78 @@ def _run(argv, partial: dict):
     typical = typical_corner(corner_list)["name"]
     measured = by_corner.get(typical) or next(iter(by_corner.values()))
 
+    def halving_stage(cname: str) -> dict:
+        """#707: the bench again at corner `cname` (the typical one it ran
+        at) with its transient max step halved, in each pad condition. A
+        bounded measure that moves (step_moves) is tran_step_unconverged; a
+        step it cannot halve is pex_step_unresolved. The second run's own
+        bound findings are not reported again: only the move is."""
+        corner = next(c for c in corner_list if c["name"] == cname)
+        facts: dict = {"bench": bench_tpl.name, "corner": cname,
+                       "tolerance": STEP_MOVE_TOL}
+        try:
+            _text, trans = halve_tran_step(deck(corner), bench_tpl.name)
+        except StepUnresolved as exc:
+            violations.append(checklib.violation(
+                "pex_sim", "error", rel_bench, topcell, "pex_step_unresolved",
+                [bench_tpl.name, cname], f"{exc}: the bench cannot be run "
+                "again at half its transient max step, so nothing shows its "
+                "measures are converged in the step - give the step as a "
+                "number, or a .control 'set' to a number", "ngspice"))
+            return {**facts, "unresolved": str(exc)}
+        if not trans:
+            return {**facts, "skipped": "the bench runs no transient analysis"}
+        facts["tran"] = trans
+        runs = []
+        scored = scored_at(corner)
+        for cond in conditions:
+            mine = [b for b in scored if padlib.scored_in(b, cond)]
+            if not mine:
+                continue
+            pad = cond == "pad"
+            first = (next((r["measured"] for r in pad_runs
+                           if r["run"] == cname), {}) if pad
+                     else by_corner[cname])
+            tag = ["pad"] if pad else []
+            kept = len(violations)
+            half = run_once(
+                corner, mine, f"{cname}__half_step" + "__pad" * pad,
+                f"{cname} / half step" + " / pad" * pad,
+                [cname, "half_step", *tag], pad=pad,
+                rewrite=lambda t: halve_tran_step(t, bench_tpl.name)[0],
+                work=2)
+            del violations[kept:]  # its bound findings are the first run's
+            # the other corners ran at the same step: a move that is noise
+            # here can still carry a value near its bound there
+            elsewhere = [
+                ((next((r["measured"] for r in pad_runs
+                        if r["run"] == other["name"]), {}) if pad
+                  else by_corner[other["name"]]),
+                 [b for b in scored_at(other) if padlib.scored_in(b, cond)])
+                for other in corner_list
+                if other["name"] != cname and other["name"] in by_corner]
+            moved = step_moves(first, half, mine, elsewhere)
+            for row in moved:
+                vh = row["value_half"]
+                violations.append(checklib.violation(
+                    "pex_sim", "error", rel_bench, topcell,
+                    "tran_step_unconverged", [row["measure"], cname, *tag],
+                    f"{bench_tpl.name}: {row['measure']} @ {cname}"
+                    + " / pad" * pad + f" = {row['value']:.6g} at the "
+                    "bench's transient max step and "
+                    + ("no value" if vh is None else f"{vh:.6g}")
+                    + f" at half of it ({row['why']}; a move over "
+                    f"{STEP_MOVE_TOL * 100:g}% that is not far from the bound, "
+                    "or one across it, is a step too coarse for this "
+                    "measure) - give the tran a finer max step (tmax) until "
+                    "halving it moves no measure", "ngspice"))
+            runs.append({"condition": cond or "bare", "measured": first,
+                         "measured_half": half, "moved": moved})
+        return {**facts, "runs": runs}
+
+    step_halving = halving_stage(typical if typical in by_corner
+                                 else next(iter(by_corner)))
+
     side = stresslib.find_sidecar(ws, block)
     stress = None if side is None else stress_stage(
         ws, side, block, work_dir, extracted, ref_text, ref_cell, topcell,
@@ -1850,14 +2025,264 @@ def _run(argv, partial: dict):
         parasitics=parasitics, measured=measured, corners=corner_names,
         corner_source=source, measured_by_corner=by_corner,
         not_scored=not_scored, extractor_crosscheck=crosscheck,
+        field_reference=field_ref,
         **corner_facts,
         **({"symmetry": symmetry} if symmetry else {}),
         **({"rc_knobs": rc_runs} if rc_runs else {}),
         **({"rc_variants": variant_rows} if variant_rows else {}),
         **({"fill": fill["facts"]} if fill is not None else {}),
         **({"stress": stress} if stress is not None else {}),
-        **({"pad_runs": pad_runs} if ua_pins else {}))
+        **({"pad_runs": pad_runs} if ua_pins else {}),
+        step_halving=step_halving)
     return payload, args.out
+
+
+# #707: the typical corner's bench runs again at half its transient max step,
+# and a bounded measure that moves by more than this fraction of its value
+# between the two runs, or crosses its bound, was read at a step too coarse
+# to trust - unless the move is also under this fraction of its distance to
+# the bound's nearer side, at this corner and the others run at that step
+# (_step_noise), where it cannot move the verdict
+STEP_MOVE_TOL = 0.005
+_TRAN_CMD_RE = re.compile(r"^(\s*)(\.?tran)(\s+)(.*)$", re.IGNORECASE)
+_SET_RE = re.compile(r"^\s*set\s+(\w+)\s*=\s*(.*?)\s*$", re.IGNORECASE)
+_LET_RE = re.compile(r"^\s*let\s+(\w+)\s*=", re.IGNORECASE)
+HALF_STEP_VEC = "pex_half_step"
+
+
+class StepUnresolved(ValueError):
+    """A transient analysis whose max step halve_tran_step cannot halve."""
+
+
+def _control_spans(lines: list[str]) -> list[bool]:
+    """For each line, whether it sits inside a .control ... .endc block."""
+    inside, out = False, []
+    for line in lines:
+        word = line.strip().lower()
+        if word.startswith(".control"):
+            inside = True
+            out.append(False)
+            continue
+        if word.startswith(".endc"):
+            inside = False
+            out.append(False)
+            continue
+        out.append(inside)
+    return out
+
+
+def halve_tran_step(text: str, what: str) -> tuple[str, list[dict]]:
+    """`text` with every transient analysis (a `.tran` line, or a `tran`
+    command inside `.control`) given half its effective max step: its tmax
+    when it has one, else ngspice's default, min(tstep, (tstop-tstart)/50).
+    A literal argument is halved here. A `$name` (from a `set`) or `$&vec`
+    (from a `let`) is halved by `let` lines put in just before the command,
+    so a bench that loops over several steps halves each one. Returns the
+    text and one {line, halved, step_s, half_step_s} per analysis (the step
+    None when it is a variable's). Raises StepUnresolved, naming `what` and
+    the line, on an argument that is a variable nothing sets, a `set` to
+    something that is not a number, or any other expression."""
+    lines = text.split("\n")
+    ctrl = _control_spans(lines)
+    sets: dict[str, list[str]] = {}
+    lets: set[str] = set()
+    for line, inside in zip(lines, ctrl):
+        if not inside:
+            continue
+        m = _SET_RE.match(line)
+        if m:
+            sets.setdefault(m.group(1).lower(), []).append(
+                m.group(2).strip().strip("\"'"))
+            continue
+        m = _LET_RE.match(line)
+        if m:
+            lets.add(m.group(1).lower())
+
+    out: list[str] = []
+    found: list[dict] = []
+    i = 0
+    while i < len(lines):
+        line, inside = lines[i], ctrl[i]
+        m = _TRAN_CMD_RE.match(line)
+        # a `.tran` card outside .control, a bare `tran` command inside it
+        if not m or (m.group(2).startswith(".") == inside):
+            out.append(line)
+            i += 1
+            continue
+        whole = line
+        j = i + 1
+        while j < len(lines) and lines[j].lstrip().startswith("+"):
+            whole += " " + lines[j].lstrip()[1:]
+            j += 1
+        m = _TRAN_CMD_RE.match(whole)
+        indent, word, sep = m.group(1), m.group(2), m.group(3)
+        shown = whole.strip()
+        toks: list[str] = []
+        for tok in m.group(4).split():
+            # an inline comment; outside .control a `$` always starts one
+            if tok.startswith(";") or (tok.startswith("$") and (
+                    not inside or tok == "$")):
+                break
+            toks.append(tok)
+        flags = [t for t in toks if t.lower() == "uic"]
+        args = [t for t in toks if t.lower() != "uic"]
+        if not 2 <= len(args) <= 4:
+            raise StepUnresolved(
+                f"{what}: '{shown}' does not read as tran tstep tstop "
+                "[tstart [tmax]]")
+
+        def value(tok: str) -> float | None:
+            v = netlistlib.spice_number(tok)
+            if v is not None:
+                return v
+            if tok.startswith("$&") and tok[2:].lower() in lets:
+                return None
+            if tok.startswith("$") and not tok.startswith("$&"):
+                vals = sets.get(tok[1:].lower())
+                if vals and all(netlistlib.spice_number(s) is not None
+                                for s in vals):
+                    return None
+                if vals:
+                    raise StepUnresolved(
+                        f"{what}: '{shown}' takes {tok}, which is set to "
+                        f"{sorted(set(vals))}, not all numbers")
+                raise StepUnresolved(
+                    f"{what}: '{shown}' takes {tok}, which no 'set' in the "
+                    ".control block gives a value")
+            if tok.startswith("$&"):
+                raise StepUnresolved(
+                    f"{what}: '{shown}' takes {tok}, which no 'let' in the "
+                    ".control block gives a value")
+            raise StepUnresolved(
+                f"{what}: '{shown}' takes {tok!r}, which is not a number or "
+                "a .control variable")
+
+        vals = [value(t) for t in args]
+        tstep, tstop = args[0], args[1]
+        tstart = args[2] if len(args) > 2 else "0"
+        if all(v is not None for v in vals):
+            step = (vals[3] if len(vals) == 4 else
+                    min(vals[0], (vals[1] - (vals[2] if len(vals) > 2
+                                             else 0.0)) / 50))
+            if not step > 0:
+                raise StepUnresolved(
+                    f"{what}: '{shown}' gives a max step of {step:g} s, "
+                    "not a positive time")
+            half = f"{step / 2:.6g}"
+            lets_in: list[str] = []
+            row = {"step_s": float(f"{step:.6g}"), "half_step_s": float(half)}
+        else:
+            half = f"$&{HALF_STEP_VEC}"
+            if len(args) == 4:
+                lets_in = [f"let {HALF_STEP_VEC} = ({args[3]})/2"]
+            else:
+                a, b = f"{HALF_STEP_VEC}_a", f"{HALF_STEP_VEC}_b"
+                lets_in = [f"let {a} = {tstep}",
+                           f"let {b} = (({tstop}) - ({tstart}))/50",
+                           f"let {HALF_STEP_VEC} = (({a} lt {b})*{a} "
+                           f"+ ({a} ge {b})*{b})/2"]
+            row = {"step_s": None, "half_step_s": None}
+        new = f"{indent}{word}{sep}" + " ".join(
+            [tstep, tstop, tstart, half, *flags])
+        out.extend(f"{indent}{ln}" for ln in lets_in)
+        out.append(new)
+        found.append({"line": shown,
+                      "halved": "\n".join([*lets_in, new.strip()]), **row})
+        i = j
+    return "\n".join(out), found
+
+
+def _sides(bound: dict) -> list[float]:
+    return [v for v in (bound.get("min"), bound.get("max"))
+            if v is not None and math.isfinite(v)]
+
+
+def _bound_margin(values, bound: dict) -> float:
+    """How far `values` sit from `bound`: the least distance from any of
+    them to a finite side, 0 with no finite side. A move far below it cannot
+    carry a value to the bound; a move near a side, however small that side
+    is, is never under it."""
+    return min((abs(x - s) for x in values for s in _sides(bound)),
+               default=0.0)
+
+
+def _step_noise(a: float, b: float, bound: dict, name: str,
+                elsewhere=()) -> bool:
+    """Whether the move a -> b of measure `name` is solver noise: under
+    STEP_MOVE_TOL of the two values' distance to the bound's nearer side,
+    and the same at every other run at the bench's step (`elsewhere`: pairs
+    of that run's values and its scored bounds). There the step error is
+    taken as the larger of the move itself and the same share of that run's
+    value (an error can scale with the value), against that run's own
+    distance to its bound; a run without the measure, or a bound with no
+    finite side, is skipped. The share is of the larger of the two values,
+    so jitter around zero is not blown up and a zero first value still
+    carries its move to the other runs."""
+    move = abs(b - a)
+    if move > STEP_MOVE_TOL * _bound_margin((a, b), bound):
+        return False
+    share = move / max(abs(a), abs(b)) if move else 0.0
+    for values, bounds in elsewhere:
+        v = values.get(name)
+        if v is None or not math.isfinite(v):
+            continue    # already a finding at that run
+        for other in bounds:
+            if other["measure"] != name or not _sides(other):
+                continue
+            if max(move, share * abs(v)) > (
+                    STEP_MOVE_TOL * _bound_margin((v,), other)):
+                return False
+    return True
+
+
+def _inside(value: float, bound: dict) -> bool:
+    lo, hi = bound.get("min"), bound.get("max")
+    return (math.isfinite(value) and (lo is None or value >= lo)
+            and (hi is None or value <= hi))
+
+
+def step_moves(first: dict, half: dict, scored: list[dict],
+               elsewhere=()) -> list[dict]:
+    """The bounded measures of `scored` that moved between the run at the
+    bench's own step (`first`) and the run at half of it (`half`): finite in
+    one and not the other, printed in only the first, inside the bound in
+    one run and outside it in the other, or by more than STEP_MOVE_TOL of
+    the first value, zero in one run only counting as such a move. A move
+    under STEP_MOVE_TOL of the values' distance to the bound's nearer side,
+    here and at the other corners run at the same step (`elsewhere`, see
+    _step_noise), is solver noise: it keeps 5e-6 moving to 2.5e-6 under a
+    max of 0.3 from reading as a coarse step, while a move toward a side
+    the value is close to, at this corner or another, or one that changes
+    the verdict, still counts."""
+    moved = []
+    for bound in scored:
+        name = bound["measure"]
+        if name not in first:
+            continue    # already measure_missing on the first run
+        a, b = first[name], half.get(name)
+        if b is None:
+            moved.append({"measure": name, "value": a, "value_half": None,
+                          "why": "printed at the bench's step, not at half"})
+            continue
+        if not (math.isfinite(a) and math.isfinite(b)):
+            if math.isfinite(a) != math.isfinite(b):
+                moved.append({"measure": name, "value": a, "value_half": b,
+                              "why": "finite in one run only"})
+            continue
+        if _inside(a, bound) != _inside(b, bound):
+            moved.append({"measure": name, "value": a, "value_half": b,
+                          "why": "inside the bound in one run only"})
+            continue
+        if _step_noise(a, b, bound, name, elsewhere):
+            continue    # too small to carry a value to its bound
+        if (a == 0) != (b == 0):
+            moved.append({"measure": name, "value": a, "value_half": b,
+                          "why": "zero in one run only"})
+        elif a != 0 and abs(b - a) > STEP_MOVE_TOL * abs(a):
+            moved.append({"measure": name, "value": a, "value_half": b,
+                          "why": f"moved {abs(b - a) / abs(a) * 100:.3g}%"})
+    return moved
+
 
 
 def main(argv=None) -> int:

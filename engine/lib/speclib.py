@@ -1093,7 +1093,7 @@ def lint_post_layout_vs_pex_bounds(spec: dict, pex: dict | None,
         if got is None:
             bad("bad_post_layout_bounds",
                 f"post_layout_bounds {name!r} must be a {{min?, max?, "
-                "corners?, pad?}} mapping or a non-empty list of them, each "
+                "corners?, pad?} mapping or a non-empty list of them, each "
                 "with a finite min or max", refs=[str(name)])
             continue
         spec_side[str(name)] = [_bound_key(b) for b in got]

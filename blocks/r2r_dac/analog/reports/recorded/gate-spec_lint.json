@@ -3,7 +3,7 @@
  "gate": "spec_lint",
  "phase": "P1",
  "tool": "spec_lint_ade",
- "input_digest": "json_canonical:bea97fb251ebda8c3059ca750c9247e051bdd64946a521b40eb21ee20fe77e64",
+ "input_digest": "json_canonical:81a27be9e42c68d2de12f78e6c5f926b7b0d1d418a6b0265881a970b88fcef47",
  "status": "pass",
  "criteria": {
   "fail_severities": [
@@ -32,9 +32,12 @@
   ]
  },
  "inputs_at_start": {
-  "spec_yaml": "json_canonical:bea97fb251ebda8c3059ca750c9247e051bdd64946a521b40eb21ee20fe77e64"
+  "spec_yaml": "json_canonical:81a27be9e42c68d2de12f78e6c5f926b7b0d1d418a6b0265881a970b88fcef47",
+  "netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
+  "tb": "dir_text:b0cefb3731f4b3ce1262e4a17578da18761c0bb9e4647f0ad11db73a345f8b0c",
+  "layout_ref": "dir_text:66fc2e14f47f6a8c8cccf61874b2661d3a783d7ef98028090f709998a05683f9"
  },
  "strength_at_start": 0,
- "recorded_ts": "2026-11-11T09:19:42",
- "attempts": 22
+ "recorded_ts": "2026-12-21T20:00:28",
+ "attempts": 24
 }

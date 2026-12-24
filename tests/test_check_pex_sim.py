@@ -35,9 +35,12 @@ REAL_CROSSCHECK = check_pex_sim.extractor_crosscheck
 def _no_kpex_outside_slow_tests(request, monkeypatch):
     """The fast tests stub magic, so there is no GDS for kpex to extract:
     they stub the cross-check too (its own tests below call
-    REAL_CROSSCHECK). The slow tests run the real one."""
+    REAL_CROSSCHECK), and the field solve, whose tests are in
+    test_fieldref.py. The slow tests run the real ones."""
     if request.node.get_closest_marker("slow") is None:
         monkeypatch.setattr(check_pex_sim, "extractor_crosscheck",
+                            lambda *a, **k: ([], {"stubbed": True}))
+        monkeypatch.setattr(check_pex_sim, "field_reference",
                             lambda *a, **k: ([], {"stubbed": True}))
 
 
@@ -366,12 +369,36 @@ def _crosscheck_agrees(out, nets):
     assert nets <= {r["net"] for r in out["extractor_crosscheck"]["nets"]}
 
 
+def _errors(out):
+    """The findings that fail the gate's row: all but the field solve's
+    warnings about a coupling magic reads wrong."""
+    return [v for v in out["violations"] if v["severity"] == "error"]
+
+
+def _field_pairs(out):
+    """The couplings pex_field_reference_disagree names, of a solve that
+    ran."""
+    assert out["field_reference"]["status"] == "run", out["field_reference"]
+    return {tuple(v["refs"]) for v in out["violations"]
+            if v["kind"] == "pex_field_reference_disagree"}
+
+
+def _mirror_errors(out):
+    """A mirror run's errors, once its only other finding is the one the clean
+    mirror has: its field solve disagrees with magic on the fets' own pair."""
+    assert _field_pairs(out) == {("iout", "iref_node")}
+    errors = _errors(out)
+    assert len(out["violations"]) == len(errors) + 1, out["violations"]
+    return errors
+
+
 @pytest.mark.slow
 def test_clean_mirror_pex_sim_passes(tmp_path):
     ws = make_ws(tmp_path, "mirror")
     code, out = run_json(["--workspace", str(ws)], tmp_path)
-    assert code == 0, out
-    assert out["violations"] == []
+    assert _errors(out) == [], out
+    assert _field_pairs(out) == {("iout", "iref_node")}
+    assert code == 1
     assert out["parasitics"]["r"] > 0 and out["parasitics"]["c"] > 0
     assert set(out["measured"]) == {"vdrop", "f3db"}
     # no sim_pvt record in a scratch ws: the whole sweep, and it passes
@@ -387,6 +414,10 @@ def test_clean_r2r_dac_pex_sim_passes(tmp_path):
     ws = make_ws(tmp_path, "r2r_dac")
     code, out = run_json(["--workspace", str(ws)], tmp_path)
     assert code == 0, out
+    # 37 um, under the longest layout the field solve covers (fieldref.py)
+    assert _field_pairs(out) == set()
+    assert {tuple(r["nets"]) for r in out["field_reference"]["terms"]} == {
+        ("0", "blsb"), ("0", "bmsb"), ("0", "vout")}
     assert out["parasitics"]["c"] > 0
     m = out["measured"]
     # the three codes of a 1:1 ladder, the rung's current sizing
@@ -428,8 +459,14 @@ def test_long_output_line_fails_pex_sim(tmp_path):
 def test_clean_comparator_symmetric_nets_pass(tmp_path):
     ws = make_ws(tmp_path, "comparator")
     code, out = run_json(["--workspace", str(ws)], tmp_path)
-    assert code == 0, out
-    assert not [v for v in out["violations"] if v["kind"] == "symmetry_violated"]
+    assert _errors(out) == [], out
+    # magic reads the clock's thin couplings and the two outputs' low
+    assert _field_pairs(out) == {
+        ("clk", "inn"), ("clk", "inp"), ("clk", "outn"), ("clk", "outp"),
+        ("outn", "outp")}
+    assert code == 1
+    assert gate.evaluate("pex_sim", _pex_sim_gate_row(), out)[
+        "status"] == "pass"
     pairs = {tuple(e["nets"]): e for e in out["symmetry"]}
     assert set(pairs) == {("outp", "outn"), ("inp", "inn")}
     for e in pairs.values():
@@ -1087,13 +1124,13 @@ def test_line_passing_every_corner_fails_at_c_high_and_names_both(tmp_path):
     spec_path.write_text(with_knob.replace("pex_rc_knobs: [c_high]\n", "")
                          + "pex_corners: all\n", encoding="utf-8")
     code, out = run_json(["--workspace", str(ws)], tmp_path)
-    assert code == 0, out["violations"]
+    assert _mirror_errors(out) == []
     assert out["corners"] == ["tt", "ss", "ff", "sf", "fs"]
 
     spec_path.write_text(with_knob, encoding="utf-8")
     code, out = run_json(["--workspace", str(ws)], tmp_path)
     assert code == 1, out
-    [v] = out["violations"]
+    [v] = _mirror_errors(out)
     assert v["kind"] == "measure_out_of_bounds"
     assert set(v["refs"]) == {"f3db", "ss", "c_high"}
     assert "f3db @ ss / c_high (C x1.2, R x1)" in v["msg"]
@@ -1332,7 +1369,7 @@ def test_line_failing_only_at_hrhc_names_the_variant(tmp_path):
     _plant(ws, "plant_pex_line_fails_at_hrhc.py")
     code, out = run_json(["--workspace", str(ws)], tmp_path)
     assert code == 1, out
-    [v] = out["violations"]
+    [v] = _mirror_errors(out)
     assert v["kind"] == "measure_out_of_bounds"
     assert set(v["refs"]) == {"f3db", "ss", "hrhc"}
     assert "f3db @ ss / hrhc" in v["msg"]
@@ -1349,7 +1386,7 @@ def test_via_chain_that_r_high_misses_fails_at_hrhc_and_a_plain_line_does_not(
     _plant(chain, "plant_pex_via_chain_fails_at_hrhc.py")
     code, out = run_json(["--workspace", str(chain)], tmp_path)
     assert code == 1, out
-    [v] = out["violations"]
+    [v] = _errors(out)
     assert set(v["refs"]) == {"f3db", "ss", "hrhc"}
     [knob] = out["rc_knobs"]
     assert (knob["knob"], knob["corner"]) == ("r_high", "ss")
@@ -1363,7 +1400,7 @@ def test_via_chain_that_r_high_misses_fails_at_hrhc_and_a_plain_line_does_not(
         "pex_rc_knobs: [c_high]\n", "pex_corners: [ss]\npex_rc_corners: [hrhc]\n"),
         encoding="utf-8")
     code, out = run_json(["--workspace", str(line)], tmp_path)
-    assert code == 0, out["violations"]
+    assert _mirror_errors(out) == []
     line_ss = out["measured_by_corner"]["ss"]["f3db"]
     assert abs(line_ss - chain_ss) < 2e6
     [run] = out["rc_variants"]
@@ -2080,3 +2117,300 @@ def test_mim_count_reads_m_as_a_spice_number():
             f"X1 a b cap_mim_2f0_m4m5_noshield m={m}\n", "pll") == 2
     assert check_pex_sim.mim_count(
         "X1 a b cap_mim_2f0_m4m5_noshield m={nm}\n", "pll") == 1
+
+
+# --- #707: the pex bench rerun at half its transient max step -------------
+
+def _tran_bench(ws, tran, bounds):
+    """An aware bench whose measure comes from a transient run."""
+    (ws / "layout_ref" / "blk_pex_tb.cir").write_text(
+        ".lib x {corner}\n.temp {temp_c}\nv1 a 0 {vdd}\n" + tran + ".end\n",
+        encoding="utf-8")
+    (ws / "layout_ref" / "blk_pex_tb.bounds.json").write_text(
+        json.dumps({"measures": bounds}), encoding="utf-8")
+
+
+def _blk(ws):
+    _spec(ws, "top: blk\nsupply: {vdd: 3.3}\n")
+    (ws / "netlist" / "blk.cir").write_text(
+        ".subckt blk a b\nR1 a b 1k\n.ends\n", encoding="utf-8")
+
+
+def test_halve_tran_step_writes_half_the_effective_max_step():
+    half = check_pex_sim.halve_tran_step
+    # tmax given: half of it
+    text, [row] = half("v1 a 0 1\n.tran 10p 20n 0 2p\n.end\n", "b")
+    assert ".tran 10p 20n 0 1e-12\n" in text and row["half_step_s"] == 1e-12
+    # no tmax: min(tstep, span/50), halved
+    text, [row] = half(".tran 0.1n 40n\n", "b")
+    assert text.splitlines()[0].split()[-1] == "5e-11"
+    text, [row] = half(".tran 1n 20n uic\n", "b")
+    assert text.split() == [".tran", "1n", "20n", "0", "2e-10", "uic"]
+    # `meas tran` is not a tran line
+    text, rows = half(".control\nmeas tran x avg v(a)\n.endc\n", "b")
+    assert rows == [] and "meas tran x avg v(a)" in text
+
+
+def test_halve_tran_step_halves_a_control_block_variable_through_a_let():
+    deck = (".control\nset tsx = \"20p\"\nset tex = \"45n\"\n"
+            "tran $tsx $tex 0 $tsx\nmeas tran f avg v(a)\n.endc\n")
+    text, [row] = check_pex_sim.halve_tran_step(deck, "pll_pex_tb.cir")
+    lines = text.splitlines()
+    i = lines.index("tran $tsx $tex 0 $&pex_half_step")
+    assert lines[i - 1] == "let pex_half_step = ($tsx)/2"
+    assert row["step_s"] is None
+
+
+@pytest.mark.parametrize("deck", [
+    ".control\ntran $ts 20n\n.endc\n",          # never set
+    ".control\nset ts = \"x\"\ntran $ts 20n\n.endc\n",   # not a number
+    ".tran {tstep} 20n\n",                      # a brace expression
+])
+def test_halve_tran_step_refuses_a_step_it_cannot_resolve(deck):
+    with pytest.raises(check_pex_sim.StepUnresolved):
+        check_pex_sim.halve_tran_step(deck, "b")
+
+
+def test_a_measure_that_moves_with_the_step_is_tran_step_unconverged(
+        unlaunchable_eda, tmp_path, monkeypatch):
+    """The planted bench: its measure is 2.0 at the bench's own step and
+    2.1 at half of it (5 %, ten times the tolerance) - what a ring
+    oscillator sampled at ~25 points a period does. The bound passes at
+    both steps, so only the step rerun catches it."""
+    import layoutlib
+    ws = unlaunchable_eda
+    _rc_extract(monkeypatch)
+    _blk(ws)
+    _tran_bench(ws, ".tran 40p 20n\n", {"f": {"min": 1, "max": 3}})
+    decks = {}
+
+    def sim(bench, cwd, timeout, failed_measures):
+        text = bench.read_text(encoding="utf-8")
+        decks[bench.name] = text
+        return "f = 2.1\n" if "__half_step" in bench.name else "f = 2.0\n"
+    monkeypatch.setattr(layoutlib, "run_ngspice", sim)
+    code, out = run_json(["--workspace", str(ws)], tmp_path)
+    assert code == 1, out
+    [v] = out["violations"]
+    assert v["kind"] == "tran_step_unconverged", v
+    assert "f" in v["refs"] and "tt" in v["refs"]
+    half = [t for n, t in decks.items() if "__half_step" in n]
+    assert half and ".tran 40p 20n 0 2e-11\n" in half[0]
+    [run] = out["step_halving"]["runs"]
+    assert run["measured"] == {"f": 2.0} and run["measured_half"] == {"f": 2.1}
+
+
+def test_a_measure_steady_under_the_half_step_passes_and_records_both_runs(
+        unlaunchable_eda, tmp_path, monkeypatch):
+    import layoutlib
+    ws = unlaunchable_eda
+    _rc_extract(monkeypatch)
+    _blk(ws)
+    _tran_bench(ws, ".tran 1p 20n\n", {"f": {"min": 1, "max": 3}})
+    # 0.1 % apart: inside the 0.5 % tolerance
+    monkeypatch.setattr(
+        layoutlib, "run_ngspice",
+        lambda bench, cwd, timeout, failed_measures:
+            "f = 2.002\n" if "__half_step" in bench.name else "f = 2.0\n")
+    code, out = run_json(["--workspace", str(ws)], tmp_path)
+    assert code == 0, out
+    sh = out["step_halving"]
+    assert sh["tolerance"] == 0.005 and sh["runs"][0]["moved"] == []
+
+
+def test_the_half_step_run_gets_twice_the_limit(unlaunchable_eda, tmp_path,
+                                                monkeypatch):
+    """Half the max step is twice the time points: a bench that fits the
+    limit at its own step must not be refused for the rerun's length."""
+    import layoutlib
+    ws = unlaunchable_eda
+    _rc_extract(monkeypatch)
+    _blk(ws)
+    _tran_bench(ws, ".tran 1p 20n\n", {"f": {"min": 1, "max": 3}})
+    limits = {}
+
+    def sim(bench, cwd, timeout, failed_measures):
+        limits["__half_step" in bench.name] = timeout
+        return "f = 2.0\n"
+    monkeypatch.setattr(layoutlib, "run_ngspice", sim)
+    code, out = run_json(["--workspace", str(ws), "--timeout", "30"], tmp_path)
+    assert code == 0, out
+    assert limits == {False: 30.0, True: 60.0}
+
+
+def test_a_half_step_run_past_its_limit_is_a_refusal(unlaunchable_eda,
+                                                     monkeypatch, capsys):
+    import subprocess
+
+    import layoutlib
+    ws = unlaunchable_eda
+    _rc_extract(monkeypatch)
+    _blk(ws)
+    _tran_bench(ws, ".tran 1p 20n\n", {"f": {"min": 1, "max": 3}})
+
+    def sim(bench, cwd, timeout, failed_measures):
+        if "__half_step" in bench.name:
+            raise layoutlib.LayoutError("timed out") from (
+                subprocess.TimeoutExpired("ngspice", timeout))
+        return "f = 2.0\n"
+    monkeypatch.setattr(layoutlib, "run_ngspice", sim)
+    code, out = run_err(["--workspace", str(ws), "--timeout", "30"], capsys)
+    assert code == 2, out
+    assert ("2 times its 30 s limit, the one sim_timeout_s or --timeout sets"
+            in out["remediation"])
+    assert "60 s limit" in out["remediation"]
+    assert "sim_timeout_s: {pex_sim: <seconds>}" in out["remediation"]
+
+
+def test_a_measure_zero_at_one_step_only_is_unconverged(
+        unlaunchable_eda, tmp_path, monkeypatch):
+    import layoutlib
+    ws = unlaunchable_eda
+    _rc_extract(monkeypatch)
+    _blk(ws)
+    _tran_bench(ws, ".tran 1p 20n\n", {"n": {"max": 5}})
+    monkeypatch.setattr(
+        layoutlib, "run_ngspice",
+        lambda bench, cwd, timeout, failed_measures:
+            "n = 1\n" if "__half_step" in bench.name else "n = 0\n")
+    code, out = run_json(["--workspace", str(ws)], tmp_path)
+    assert code == 1, out
+    assert [v["kind"] for v in out["violations"]] == ["tran_step_unconverged"]
+
+
+def test_solver_noise_far_inside_a_wide_bound_is_not_a_step_move(
+        unlaunchable_eda, tmp_path, monkeypatch):
+    """sensor_counted's vstop: 5.08e-6 at the bench's step, 2.51e-6 at
+    half (50 % of the value) against a max of 0.3 - noise sixty thousand
+    times below the bound, not a coarse step."""
+    import layoutlib
+    ws = unlaunchable_eda
+    _rc_extract(monkeypatch)
+    _blk(ws)
+    _tran_bench(ws, ".tran 1p 20n\n", {"vstop": {"max": 0.3}})
+    monkeypatch.setattr(
+        layoutlib, "run_ngspice",
+        lambda bench, cwd, timeout, failed_measures:
+            "vstop = 2.51e-6\n" if "__half_step" in bench.name
+            else "vstop = 5.08e-6\n")
+    code, out = run_json(["--workspace", str(ws)], tmp_path)
+    assert code == 0, out
+    assert out["step_halving"]["runs"][0]["moved"] == []
+
+
+def test_step_moves_floor_never_hides_a_move_across_or_toward_the_bound():
+    moves = check_pex_sim.step_moves
+    wide = [{"measure": "v", "min": 0.001, "max": 0.3}]
+    # out of the bound at half: counts, however small the move
+    [row] = moves({"v": 0.0011}, {"v": 0.0009}, wide)
+    assert row["why"] == "inside the bound in one run only"
+    # inside at both but closing on the small side of a lopsided bound:
+    # the floor is the distance to that side, not the bound's size
+    [row] = moves({"v": 0.0011}, {"v": 0.0012}, wide)
+    assert row["why"].startswith("moved")
+    [row] = moves({"v": 0.0012}, {"v": 0.00105}, wide)
+    assert row["why"].startswith("moved")
+    # a rise time closing on its 10 ps min under a 1 ns max
+    [row] = moves({"t": 12e-12}, {"t": 11e-12},
+                  [{"measure": "t", "min": 10e-12, "max": 1e-9}])
+    assert row["why"].startswith("moved")
+    # an oscillator several percent off, deep inside 1 MHz..1 GHz
+    [row] = moves({"f": 10e6}, {"f": 10.3e6},
+                  [{"measure": "f", "min": 1e6, "max": 1e9}])
+    assert row["why"].startswith("moved")
+    # zero at one step only, far below the max: noise; nearer it: a move
+    assert moves({"v": 0.0}, {"v": 1e-6}, [{"measure": "v", "max": 0.3}]) == []
+    [row] = moves({"v": 0.0}, {"v": 0.01}, [{"measure": "v", "max": 0.3}])
+    assert row["why"] == "zero in one run only"
+    # a bound with no finite side has no floor: 0.5 % of the value rules
+    [row] = moves({"v": 5e-6}, {"v": 2.5e-6}, [{"measure": "v"}])
+    assert row["why"].startswith("moved")
+    # over both the floor and 0.5 % of the value: a move
+    [row] = moves({"v": 0.10}, {"v": 0.11}, wide)
+    assert row["why"].startswith("moved")
+
+
+def test_step_moves_floor_counts_a_corner_near_its_bound():
+    """Every corner runs at the bench's step, so a move that is noise at the
+    typical corner still counts when another corner sits near its bound:
+    there the same move, or the same share of that corner's value, would
+    not be small against its distance to the bound."""
+    moves = check_pex_sim.step_moves
+    vmax = [{"measure": "v", "max": 0.3}]
+    first, half = {"v": 5.08e-6}, {"v": 2.51e-6}
+    assert moves(first, half, vmax) == []
+    # other corners far from 0.3, even at 1.6 mV (sensor_counted's fs): noise
+    assert moves(first, half, vmax,
+                 [({"v": 4.4e-4}, vmax), ({"v": 1.57e-3}, vmax)]) == []
+    # a corner at 0.29: half its value is far past 0.3 - a move
+    [row] = moves(first, half, vmax, [({"v": 0.29}, vmax)])
+    assert row["why"].startswith("moved")
+    # the share is of the larger value: jitter around zero is not blown up
+    # onto another corner, and a zero first value still carries its move
+    assert moves({"v": 1e-9}, {"v": 5e-9}, vmax, [({"v": 4.4e-4}, vmax)]) == []
+    assert moves({"v": 0.0}, {"v": 1e-6}, vmax, [({"v": 1e-4}, vmax)]) == []
+    [row] = moves({"v": 0.0}, {"v": 1e-5}, vmax, [({"v": 0.29}, vmax)])
+    assert row["why"] == "zero in one run only"
+    # that corner's own bound rules there; a run without the measure, or a
+    # bound there with no finite side, is skipped
+    assert moves(first, half, vmax,
+                 [({"v": 0.29}, [{"measure": "v", "max": 300.0}])]) == []
+    assert moves(first, half, vmax, [({}, vmax),
+                                     ({"v": 0.29}, [{"measure": "v"}]),
+                                     ({"v": float("nan")}, vmax)]) == []
+
+
+def test_a_step_move_counts_when_another_corner_is_near_the_bound(
+        unlaunchable_eda, tmp_path, monkeypatch):
+    """vstop's tt move is noise against 0.3 at tt, but fs reads 0.29 at the
+    same step: the move is a finding."""
+    import layoutlib
+    ws = unlaunchable_eda
+    _rc_extract(monkeypatch)
+    _blk(ws)
+    _tran_bench(ws, ".tran 1p 20n\n", {"vstop": {"max": 0.3}})
+    monkeypatch.setattr(
+        layoutlib, "run_ngspice",
+        lambda bench, cwd, timeout, failed_measures:
+            "vstop = 2.51e-6\n" if "__half_step" in bench.name
+            else "vstop = 0.29\n" if bench.name.endswith("__fs.cir")
+            else "vstop = 5.08e-6\n")
+    code, out = run_json(["--workspace", str(ws)], tmp_path)
+    assert code == 1, out
+    hits = [v for v in out["violations"]
+            if v["kind"] == "tran_step_unconverged"]
+    assert [set(h["refs"]) for h in hits] == [{"vstop", "tt"}], out
+
+
+def test_a_tran_step_that_cannot_be_resolved_is_pex_step_unresolved(
+        unlaunchable_eda, tmp_path, monkeypatch):
+    import layoutlib
+    ws = unlaunchable_eda
+    _rc_extract(monkeypatch)
+    _blk(ws)
+    _tran_bench(ws, ".control\ntran $ts 20n\n.endc\n",
+                {"f": {"min": 1, "max": 3}})
+    monkeypatch.setattr(layoutlib, "run_ngspice",
+                        lambda *a, **k: "f = 2.0\n")
+    code, out = run_json(["--workspace", str(ws)], tmp_path)
+    assert code == 1, out
+    assert [v["kind"] for v in out["violations"]] == ["pex_step_unresolved"]
+
+
+def test_a_bench_with_no_tran_runs_once(
+        unlaunchable_eda, tmp_path, monkeypatch):
+    import layoutlib
+    ws = unlaunchable_eda
+    _rc_extract(monkeypatch)
+    _blk(ws)
+    _aware_bench(ws, {"x": {"min": 1}})
+    names = []
+
+    def sim(bench, cwd, timeout, failed_measures):
+        names.append(bench.name)
+        return "x = 2.0\n"
+    monkeypatch.setattr(layoutlib, "run_ngspice", sim)
+    code, out = run_json(["--workspace", str(ws)], tmp_path)
+    assert code == 0, out
+    assert not any("__half_step" in n for n in names)
+    assert out["step_halving"].get("skipped")

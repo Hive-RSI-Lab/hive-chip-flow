@@ -382,6 +382,8 @@ FIXER_HINTS: dict[str, str] = {
     # says sizing; #386 hands the fixer the mismatch ranking)
     "sigma_above_spec": "sizing",
     "yield_all_failed": "sizing",
+    # yield_unscored stays unmapped ("review"): only samples cut off at the
+    # time limit hold the yield down, so there is no design file to fix
 
     # bench_strength (check_bench_strength.py, netlistlib.device_mutants)
     "survivor_size_doubled": "testbench",
@@ -404,9 +406,16 @@ FIXER_HINTS: dict[str, str] = {
     # read the same GDS differently, an extraction question before it is
     # the generator's; pex_extractors_disagree likewise (magic and kpex
     # read the same GDS's capacitance differently)
+    # magic against a field solve: the same question, so not CHECK_HINTS'
+    # layout-fixer, who cannot make an extractor read a layout right
+    "pex_field_reference_disagree": "review",
     "measure_out_of_bounds": "layout",
     "measure_missing": "testbench",
     "pex_bench_not_corner_aware": "testbench",
+    # a measure that moves when the bench's step is halved (#707), and a
+    # step the gate cannot halve: the bench's tran line is what to fix
+    "tran_step_unconverged": "testbench",
+    "pex_step_unresolved": "testbench",
     # cosim's corner runs (check_cosim.py): the bench did not apply the
     # setup it was given. cosim_corner_no_result stays unmapped ("review"):
     # a build, a timeout or an extraction with no netlist are different fixes

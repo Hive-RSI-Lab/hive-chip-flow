@@ -76,6 +76,17 @@ When `mc.enabled: true`:
    (chi-square, normal assumed) is `ruling_sigma_unmet`; a measure no tt
    bench gives is `ruling_sigma_unverified`.
 
+7. Samples with no result. Each finished sample is kept in
+   log/mc.samples.jsonl as it ends, under a digest of all that decides it
+   (sample_key), and a later run on the same inputs reads it back
+   (`reused_samples`; `--fresh` simulates every one). A sample whose
+   ngspice hit its time limit has measured nothing and is never kept: when
+   half its group or more did finish it runs once more at RETRY_TIMES the
+   limit (`retried_samples`). One that times out again still counts as a
+   miss (`timed_out`). A yield those misses alone hold under yield_min is
+   `yield_unscored`, not `yield_below_spec`: still a refusal, but about the
+   run and not the design.
+
 Refusals a caller cannot talk this gate out of (CheckError, exit 2):
 `mc.runs` 0 or negative; yield_min outside (0, 1) - no finite run proves
 1.0; and every sample of a group producing BIT-IDENTICAL measures (the
@@ -85,12 +96,15 @@ yield.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import math
 import os
 import re
 import shutil
 import statistics
 import sys
+import threading
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -106,6 +120,7 @@ import rulingslib  # noqa: E402
 import padlib  # noqa: E402
 import simlib  # noqa: E402
 import speclib  # noqa: E402
+import statelib  # noqa: E402
 from checklib import CheckError  # noqa: E402
 
 SCRIPT = "check_mc"
@@ -116,6 +131,15 @@ DEFAULT_CONFIDENCE = 0.95
 RUNS_MARGIN = 2
 OUT_SUBDIR = "log/mc"
 JOBS_ENV = "CHIP_FLOW_MC_JOBS"
+# beside OUT_SUBDIR, which every run wipes
+SAMPLES_REL = "log/mc.samples.jsonl"
+# Bumped when what a sample simulates or how it is scored changes in a way
+# its deck, bounds and inputs (sample_key) do not show, so none kept under
+# the old rule is read back.
+SAMPLE_RULES = 1
+# A timed-out sample's second and last run gets this many times the limit
+# (at most speclib.MAX_SIM_TIMEOUT_S).
+RETRY_TIMES = 4
 
 # The bench's own `.include '.../design.spice'` line - matched BEFORE
 # simlib.materialize() runs (so `{{PDK}}` is still a literal placeholder
@@ -809,6 +833,64 @@ def worst_corner(bench: str, bounds: list[dict], nominal: list[dict],
     return worst
 
 
+def sample_key(base: dict, bench: dict, text: str, subs: dict,
+               corner: dict) -> str:
+    """What one sample's result depends on: `base` (the run's shared inputs:
+    the MC netlist copy, tb/, the PDK), the deck text with its seed and pad,
+    the values put into it, the corner and the bounds it is scored on. The
+    time limit is not in it: a sample that finished is the same under any."""
+    doc = {"rules": SAMPLE_RULES, **base, "bench": bench["name"],
+           "condition": bench["condition"], "bounds": bench["bounds"],
+           "text": text, "subs": subs, "corner": corner}
+    return hashlib.sha256(json.dumps(doc, sort_keys=True, default=str)
+                          .encode("utf-8")).hexdigest()
+
+
+class KeptSamples:
+    """The finished samples of earlier runs, {sample_key: result}, in one
+    JSON-lines file a result joins as it ends, so a killed run loses only
+    what was still running. A last line a kill cut off is dropped."""
+
+    def __init__(self, path: Path):
+        self.path, self.kept, self.used = path, {}, {}
+        self.lock = threading.Lock()
+        if path.is_file():
+            for line in path.read_text(encoding="utf-8").splitlines():
+                try:
+                    entry = json.loads(line)
+                    self.kept[entry["key"]] = {
+                        k: entry[k] for k in ("measures", "violations")}
+                except (ValueError, KeyError, TypeError):
+                    continue
+        self._write(self.kept)
+
+    def _write(self, entries: dict) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_name(self.path.name + ".tmp")
+        with tmp.open("w", encoding="utf-8") as f:
+            for key, entry in entries.items():
+                f.write(json.dumps({"key": key, **entry}) + "\n")
+        tmp.replace(self.path)
+
+    def get(self, key: str) -> dict | None:
+        entry = self.kept.get(key)
+        if entry is not None:
+            with self.lock:
+                self.used[key] = entry
+        return entry
+
+    def add(self, key: str, measures: dict, violations: list) -> None:
+        entry = {"measures": measures, "violations": violations}
+        with self.lock:
+            self.used[key] = entry
+            with self.path.open("a", encoding="utf-8") as f:
+                f.write(json.dumps({"key": key, **entry}) + "\n")
+
+    def close(self) -> None:
+        """The run judged every sample: drop those it did not use."""
+        self._write(self.used)
+
+
 def run(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--workspace", required=True, help="block workspace")
@@ -819,6 +901,9 @@ def run(argv=None):
                     help="runs simulated at once: 'auto' (default; cores "
                     "minus the 1-minute load, re-read as it goes) or a "
                     f"number; ${JOBS_ENV} sets the default")
+    ap.add_argument("--fresh", action="store_true",
+                    help="simulate every sample, ignoring results kept from "
+                    "an earlier run on the same inputs")
     ap.add_argument("--out", help="write result JSON here instead of stdout")
     args = ap.parse_args(argv)
     jobs = bench_strength.parse_jobs(args.jobs)
@@ -928,7 +1013,19 @@ def run(argv=None):
         return [(b, c, i, cfg["seed"] + i) for b, c in groups_now
                 for i in range(n)]
 
-    def one(task) -> dict:
+    if args.fresh:
+        (ws / SAMPLES_REL).unlink(missing_ok=True)
+    kept = KeptSamples(ws / SAMPLES_REL)
+    pdk = sim_run.pdk_root(t_root)
+    key_base = {
+        "netlist": mc_net.read_text(encoding="utf-8"),
+        "tb": statelib.hash_artifact(ws / "tb", "dir_text"),
+        "pdk_version": statelib.hash_pdk(pdk / "SOURCES", "text_eol"),
+        "pdk_models": statelib.hash_pdk(pdk / "libs.tech" / "ngspice",
+                                        "dir_text")}
+    retried: list[dict] = []
+
+    def one(task, times: int = 1) -> dict:
         b, corner, i, seed = task
         at_tt = corner["name"] == tt_corner["name"]
         # global (process) variation only at tt: at ss/ff the corner IS
@@ -938,14 +1035,47 @@ def run(argv=None):
         if b["condition"] == "pad":
             text = sim_run.pad_bench(text, str(top), pad, corner,
                                      subs["VDD"])
+        out = {"bench": b["name"], "corner": corner["name"], "run": i,
+               "seed": seed}
+        key = sample_key(key_base, b, text, subs, corner)
+        r = kept.get(key) if times == 1 else None
+        if r is not None:
+            return {**out, "passed": not r["violations"], "reused": True,
+                    "timed_out": False, **r}
+        name = f"{b['stem']}__mc{i}"
+        limit = timeout
+        if times > 1:
+            limit = min(times * sim_run.bench_timeout(name, text, timeout),
+                        speclib.MAX_SIM_TIMEOUT_S)
         r = sim_run.run_bench_at_corner(
-            eda_bin, f"{b['stem']}__mc{i}", text, b["bounds"],
-            subs, corner, out_dir, timeout, check="mc",
-            condition=b["condition"])
-        r["bench"] = b["name"]
-        return {"bench": b["name"], "corner": corner["name"], "run": i,
-                "seed": seed, "passed": not r["violations"],
+            eda_bin, name, text, b["bounds"], subs, corner, out_dir, limit,
+            check="mc", condition=b["condition"])
+        # only a run ngspice ended itself, with no engine error, is kept: a
+        # killed one would come back as a miss for ever
+        if r["returncode"] == 0 and not r["engine_errors"]:
+            kept.add(key, r["measures"], r["violations"])
+        return {**out, "passed": not r["violations"], "reused": False,
+                "timed_out": "sim_timeout" in r["engine_errors"],
                 "measures": r["measures"], "violations": r["violations"]}
+
+    def sample(groups_now: list[tuple[dict, dict]]) -> list[dict]:
+        """Every sample of these groups, the timed-out ones run once more -
+        but not in a group most of which timed out: that bench hangs, or its
+        limit is wrong, and waiting longer for each would take hours."""
+        tasks = plan(groups_now, runs)
+        done = bench_strength.run_pool(tasks, one, jobs)
+        late: dict[tuple, list[int]] = {}
+        for k, o in enumerate(done):
+            if o["timed_out"]:
+                late.setdefault((o["bench"], o["corner"]), []).append(k)
+        again = [k for ks in late.values() if 2 * len(ks) <= runs for k in ks]
+        second = bench_strength.run_pool(
+            [tasks[k] for k in again], lambda t: one(t, RETRY_TIMES), jobs)
+        for k, o in zip(again, second):
+            done[k] = o
+            retried.append({"bench": o["bench"], "corner": o["corner"],
+                            "seed": o["seed"], "timed_out": o["timed_out"]})
+        return done
 
     # Stage 1: tt, every bench scored there. Stage 2: each bench at its
     # worst sweep corner, picked with stage 1's sigmas.
@@ -964,7 +1094,7 @@ def run(argv=None):
                                                       [*(x for x, _ in tt_groups),
                                                        *other]}))
     seeds = [cfg["seed"] + i for i in range(runs)]
-    outcomes = bench_strength.run_pool(plan(tt_groups, runs), one, jobs)
+    outcomes = sample(tt_groups)
 
     def group_stats(bname: str, corner: dict) -> dict:
         b = next(x for x in benches if x["name"] == bname)
@@ -984,7 +1114,8 @@ def run(argv=None):
         if w is not None:
             worst[b["name"]] = w
             worst_groups.append((b, sweep_by_name[w["corner"]]))
-    outcomes += bench_strength.run_pool(plan(worst_groups, runs), one, jobs)
+    outcomes += sample(worst_groups)
+    kept.close()
 
     no_term = sorted({f"{d['instance']} ({d['model']})"
                       for d in res_mismatch if "no_term" in d})
@@ -1015,6 +1146,7 @@ def run(argv=None):
                 "bench": b["name"], "corner": corner["name"], "role": role,
                 "global": cfg["global"] and role == "tt",
                 "runs": len(mine), "hits": hits,
+                "timed_out": sum(1 for o in mine if o["timed_out"]),
                 "stats": (tt_stats[b["name"]] if role == "tt"
                           else group_stats(b["name"], corner))})
 
@@ -1046,6 +1178,12 @@ def run(argv=None):
         yields[role] = {"yield_lower": lower, "yield_frac": point,
                         "groups": [f"{g['bench']}@{g['corner']}"
                                    for g in mine]}
+        # the bound had each timed-out sample passed: if even that is under
+        # yield_min, the samples that did finish are what misses
+        unscored = sum(g["timed_out"] for g in mine)
+        scored_lower = max(0.0, 1.0 - sum(
+            1.0 - cp_lower(g["hits"] + g["timed_out"], g["runs"], g_conf)
+            for g in mine))
         dead = [g for g in mine if g["hits"] == 0]
         if dead:
             violations.append(checklib.violation(
@@ -1053,6 +1191,19 @@ def run(argv=None):
                 [f"{g['bench']}@{g['corner']}" for g in dead],
                 f"every Monte Carlo sample failed at the {role} corner "
                 f"({where}) - regardless of yield_min", "sim_run"))
+        elif unscored and lower < cfg["yield_min"] <= scored_lower:
+            violations.append(checklib.violation(
+                "mc", "error", None, None, "yield_unscored",
+                [f"{g['bench']}@{g['corner']}" for g in mine
+                 if g["timed_out"]],
+                f"{unscored} Monte Carlo sample(s) at the {role} corner "
+                f"({where}) hit the time limit and measured nothing. They "
+                f"count as misses, which holds the yield under the spec's "
+                f"{cfg['yield_min']:.2%}; the samples that finished do not. "
+                "This says nothing about the design - run the gate again on "
+                "a quieter machine or with a longer --timeout: the finished "
+                "samples are kept and only these run", "sim_run",
+                timed_out=unscored))
         elif point < cfg["yield_min"]:
             violations.append(checklib.violation(
                 "mc", "error", None, None, "yield_below_spec",
@@ -1169,6 +1320,9 @@ def run(argv=None):
     payload = checklib.report(
         SCRIPT, ws / "netlist", violations, top=top, applicable=True,
         runs=runs, samples=total, hits=hits,
+        timed_out=sum(1 for o in outcomes if o["timed_out"]),
+        reused_samples=sum(1 for o in outcomes if o["reused"]),
+        retried_samples=retried,
         yield_frac=round(hits / total, 4) if total else 0.0,
         yield_min=cfg["yield_min"], confidence=cfg["confidence"],
         yields=yields, groups=groups,

@@ -455,7 +455,8 @@ def run(argv=None):
     args = ap.parse_args(argv)
 
     ws = Path(args.workspace)
-    att, problems = attest_mod.build(ws, max_report_age_h=args.max_report_age_h)
+    att, problems = attest_mod.build(ws, max_report_age_h=args.max_report_age_h,
+                                     release=True)
     skill = checklib.load_json(ws / "state.json", "state.json").get("skill")
     if skill == "msde":
         nested = attest_mod.nested_problems(ws)
@@ -539,6 +540,8 @@ def run(argv=None):
         checklib.violation("release", "error", None, p.split(":", 1)[0]
                            if ":" in p else None,
                            "nested_not_released" if p.startswith("nested_")
+                           else "v1_carve_out_at_release"
+                           if p.startswith("v1_carve_out_at_release")
                            else "tt_ship_mismatch" if p.startswith("tt_")
                            else "harden_output_changed"
                            if p.startswith("harden_output_changed")

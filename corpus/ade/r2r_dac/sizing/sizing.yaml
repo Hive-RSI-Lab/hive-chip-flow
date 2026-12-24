@@ -20,7 +20,9 @@ r_length:
   value: 1.0e-5
   min: 2.0e-6
   max: 2.0e-5
+  grid: 5.0e-9
 r2_length:
   value: 1.0e-5
   min: 2.0e-6
   max: 4.0e-5
+  grid: 5.0e-9

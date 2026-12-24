@@ -115,9 +115,8 @@ def measure_corner_names(field) -> set[str]:
     `tt`) of every corner sim_pvt could sweep for it - the spec's own
     corners plus the passive_corners a resistor or MIM netlist brings in
     (corners.spec_corners with every passive device). Read from the spec
-    alone, so this gate keeps spec_yaml as its only input; whether this
-    netlist really sweeps a passive corner is sim_pvt's to refuse
-    (sim_bound_not_swept). Raises CheckError on a bad field."""
+    alone; whether this netlist really sweeps a passive corner is sim_pvt's
+    to refuse (sim_bound_not_swept). Raises CheckError on a bad field."""
     sweep = corners_mod.spec_corners(corners_mod.load(), field,
                                      passives=corners_mod.PASSIVE_DEVICES)
     return set().union(*(corners_mod.names_of(c) for c in sweep))
@@ -229,9 +228,9 @@ def run(argv=None):
     bench_bounds = load_bench_bounds(ws)
     violations += speclib.lint_measures_vs_bench_bounds(
         spec, bench_bounds, rel_path=SPEC_REL)
-    # #159: post_layout_bounds against the sidecar pex_sim scores. Not an
-    # input in invalidation.yaml (spec_lint hashes spec_yaml only, as for
-    # the tb/ sidecars above), so an edited sidecar stales pex_sim, not this.
+    # #159: post_layout_bounds against the sidecar pex_sim scores. It and
+    # the tb/ sidecars above are inputs in invalidation.yaml (#400), so an
+    # edited one stales this gate too.
     violations += speclib.lint_post_layout_vs_pex_bounds(
         spec, load_pex_bounds(ws), rel_path=SPEC_REL)
     # stamp() hashes exactly this path as input_digest; gate.py's own

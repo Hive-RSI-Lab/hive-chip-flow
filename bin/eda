@@ -591,6 +591,13 @@ case "$TOOL" in
     run_elf "$T/foss/tools/fpga/bin/$TOOL" "$@"
     ;;
 
+  # ---- field solver (#702) --------------------------------------------------
+  # foss/tools/bin/FasterCap is an absolute /foss/... link too, and its target
+  # folder is missing on the host, so the fallback's readlink finds nothing.
+  FasterCap)
+    run_elf "$T/foss/tools/rftoolkit/bin/FasterCap" "$@"
+    ;;
+
   # ---- synthesis / formal --------------------------------------------------
   yosys)
     run_elf "$T/foss/tools/yosys/bin/yosys" "$@"
