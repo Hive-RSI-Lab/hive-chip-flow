@@ -33,7 +33,10 @@ pid once its status resolves to `dead`, best-effort: harmless if the
 process is already gone, and closes the gap where a dead-looking job (a
 corrupt or missing exit code) still has a lingering process a naive
 restart would then race. `state.py resume` lists jobs still `running`; a
-session that finds one `dead` restarts it.
+session that finds one `dead` reads its exit code first: 2 is a refusal
+whose `remediation`, in the job's report, has to be done before a restart
+can end otherwise (an untested toolchain refuses every run of the gate); any
+other is restarted.
 
 Exit: 0 ok, 2 error.
 """

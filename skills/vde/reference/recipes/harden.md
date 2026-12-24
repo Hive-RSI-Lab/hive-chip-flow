@@ -15,7 +15,8 @@ since a pid can be recycled onto an unrelated process once the real one
 has exited). A session that ends mid-job picks it back up on `resume` -
 `state.py resume` lists jobs still `running`. A `dead` job restarts with
 `jobs.py start`; LibreLane resumes from its own last completed step, not
-from scratch.
+from scratch. One that is `dead` with exit code 2 was refused: do its
+report's `remediation` first.
 
 ## Precondition
 

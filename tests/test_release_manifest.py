@@ -183,6 +183,19 @@ def test_manifest_records_versions_and_archive_views(tmp_path, capsys):
 PLANT = REPO / "tests" / "fixtures" / "precheck_drift" / "plant.json"
 
 
+def test_versions_come_from_the_recorded_harden_report(tmp_path):
+    """A refused rerun overwrites the gate's --out report with an error, so
+    the manifest reads the copy the gate kept when it recorded the pass."""
+    ws = tmp_path / "ws"
+    recorded = ws / "reports" / "recorded"
+    recorded.mkdir(parents=True)
+    (ws / "reports" / "gate-harden.json").write_text(
+        json.dumps({"status": "error"}), encoding="utf-8")
+    (recorded / "gate-harden.json").write_text(json.dumps(
+        {"qor": {"versions": {"yosys": "0.62"}}}), encoding="utf-8")
+    assert manifestlib.versions(ws, "vde", {})["yosys"] == "0.62"
+
+
 def refused_drift(ws: Path, capsys) -> str:
     code = check_release.main(["--workspace", str(ws)])
     out = json.loads(capsys.readouterr().out)

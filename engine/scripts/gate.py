@@ -4,6 +4,7 @@
     gate.py --gate <name> --workspace DIR [--skill vde|ade|msde]
             [--out FILE] [--commit MSG] [--no-record]
     gate.py --gate <name> --report <check-report.json> [--workspace DIR]
+            [--no-record]
     gate.py --list [--skill vde]
 
 A gate (defined in reference/gates.yaml, one table per skill) runs its
@@ -66,7 +67,9 @@ recorded result gets a stale mark (mark_gate_error, edit_class
 "gate_error"), so an older pass stops reading as fresh: a gate that did
 not run is a refusal, never a pass. A toolchain chip-flow was not tested
 with is refused before that (check_env.require_tested_tools), with the
-workspace and its records untouched. --no-record skips that too. A
+workspace and its records untouched. --no-record skips that too. A --report
+is judged and never recorded or committed (exit 2 without --no-record when
+--workspace is given): it does not say which tool versions made it. A
 REQUESTED-but-failed record is an operational error (exit 2),
 exactly like a requested-but-failed commit: a caller keying on exit 0 must
 not believe the evidence was preserved when it was not. With the record goes
@@ -588,6 +591,12 @@ def main(argv: list[str] | None = None) -> int:
         gate = rows[args.gate]
 
         if args.report:
+            if args.commit or (args.workspace and not args.no_record):
+                raise RuntimeError(
+                    "a --report is judged, never recorded or committed: it "
+                    "does not say which tool versions made it. Run the gate "
+                    "without --report to record it, or add --no-record (and "
+                    "drop --commit) to only judge the report")
             report = json.loads(Path(args.report).read_text(encoding="utf-8"))
             validate_report(args.gate, gate, report,
                             max_age_h=args.max_report_age_h)

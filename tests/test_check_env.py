@@ -13,6 +13,7 @@ import json
 import os
 import subprocess
 import sys
+from functools import lru_cache
 from pathlib import Path
 
 import pytest
@@ -35,11 +36,22 @@ BANNERS = {
     "eqy": "EQY v0.69-dirty",
     "kepler-formal": "kepler version 1\nnaja git hash: 1d33c24c",
     "verilator": "Verilator 5.052 2026-09-01 rev v5.052",
-    "iverilog": "Icarus Verilog version 14.0 (devel) (s20260301)",
-    "vvp": "Icarus Verilog runtime version 14.0 (devel) (s20260301)",
+    "iverilog": "Icarus Verilog version 14.0 (devel) "
+                "(s20260301-477-gd1982fc7-dirty) ()",
+    "vvp": "Icarus Verilog runtime version 14.0 (devel) "
+           "(s20260301-477-gd1982fc7-dirty) ()",
     "ngspice": "** ngspice-47 : Circuit level simulation program",
     "openroad": "26Q3-2443-g50432012f",
     "sta": "3.1.0",
+    "env-openroad": "26Q1-1024-gdcf36133a ",
+    "env-sta": "2.7.0",
+    "env-yices-smt2": "Yices 2.7.0\nCopyright SRI International.",
+    "slang": "slang version 11.0.497+31a29606",
+    "nextpnr-ice40": '"nextpnr-ice40" -- Next Generation Place and Route '
+                     "(Version nextpnr-0.11.1-31-g3edea68e)",
+    "FasterCap": "Running FasterCap version 6.0.7\nCopyright 2019",
+    "cvc_rv": "CVC: Circuit Validation Check  Version 1.1.7",
+    "kpex": "kpex 0.4.4",
     "klayout": "KLayout 0.30.12",
     "netgen": "Netgen 1.5.323 compiled on Tue Sep  1",
     "magic": "Magic 8.3 revision 684\nVersion 8.3 revision 684. Compiled on x",
@@ -55,8 +67,11 @@ case "$1" in
   python3)
     case "$3" in
       *__version__*) name="${3#import }"; name="${name%%;*}" ;;
+      *klayout-pex*) name=kpex ;;
       *) echo "Mutation Cover"; exit 0 ;;
     esac ;;
+  env) name="env-$2" ;;
+  cvc_rv) echo > default.cvcrc ;;
 esac
 cat "$STUB_DIR/$name" 2>/dev/null || { echo "$name: not found" >&2; exit 1; }
 """
@@ -72,7 +87,9 @@ def toolchain(tmp_path, monkeypatch):
         current = tree / check_env.PDK_CURRENT_REL
         current.parent.mkdir(parents=True)
         current.write_text(pdk + "\n")
-        (tree / check_env.PDK_LINK_REL).mkdir(parents=True)
+        commit = tree / check_env.PDK_VERSIONS_REL / pdk / "gf180mcuD"
+        commit.mkdir(parents=True)
+        (tree / check_env.PDK_LINK_REL).symlink_to(commit)
         (tree / check_env.MCY_REL).parent.mkdir(parents=True)
         (tree / check_env.MCY_REL).write_text("")
         for name, text in {**BANNERS, **banners}.items():
@@ -82,11 +99,14 @@ def toolchain(tmp_path, monkeypatch):
         eda.write_text(STUB)
         eda.chmod(0o755)
         monkeypatch.setenv("STUB_DIR", str(stub))
+        monkeypatch.delenv("PDK_ROOT", raising=False)
         monkeypatch.setattr(check_env, "EDA_BIN", eda)
-        check_env._require_tested_tools.cache_clear()
+        # a memory of its own: the real toolchain's pass, which other tests in
+        # this process lean on, stays remembered
+        monkeypatch.setattr(check_env, "_require_tested_tools", lru_cache(
+            check_env._require_tested_tools.__wrapped__))
         return stub
-    yield make
-    check_env._require_tested_tools.cache_clear()
+    return make
 
 
 def rows_of(payload: dict) -> dict:
@@ -130,6 +150,16 @@ def test_tested_toolchain_passes(toolchain):
      ["8.3 revision 68. ", "8.3 revision 684."]),
     ("yosys", {"yosys": "Yosys 0.71 (git sha1 0)"}, ["0.71", "0.69", "0.70"]),
     ("yosys", {"yosys": "Yosys 0.69+12 (git sha1 0)"}, ["0.69+12"]),
+    # every development build of Icarus says 14.0: the snapshot tells them apart
+    ("iverilog", {"iverilog": "Icarus Verilog version 14.0 (devel) "
+                              "(s20260301-1280-g587c0339-dirty)"},
+     ["1280-g587c0339", "477-gd1982fc7", "579-g15d870a5"]),
+    # LibreLane's own builds, apart from the ones `eda openroad|sta` start
+    ("openroad-librelane", {"env-openroad": "26Q4"}, ["26Q4", "26Q1-1024"]),
+    ("sta-librelane", {"env-sta": "3.1.0"}, ["3.1.0", "2.7.0"]),
+    ("kpex", {"kpex": "kpex 0.11.1"}, ["0.11.1", "0.4.4", "0.6.8"]),
+    ("FasterCap", {"FasterCap": "Running FasterCap version 6.4.0"},
+     ["6.4.0", "6.0.7"]),
     ("librelane", {"librelane": "3.1.0.dev6"}, ["dev6", "3.1.0.dev3"]),
     ("pdk-gf180mcuD", {"pdk": "0" * 40}, ["0" * 40, PDK]),
 ])
@@ -147,6 +177,34 @@ def test_an_untested_version_fails_its_row_and_every_gate(
     for text in says:
         assert text in row["detail"]
         assert text in str(exc.value)
+
+
+def test_the_pdk_link_must_lead_to_the_named_commit(toolchain):
+    link = toolchain() / "tree" / check_env.PDK_LINK_REL
+    link.unlink()
+    link.mkdir()
+    payload = check_env.build_report(None, 30)
+    assert payload["failing"] == ["pdk-gf180mcuD"]
+    assert "not to the ciel commit" in rows_of(payload)["pdk-gf180mcuD"]["detail"]
+
+
+def test_another_pdk_root_is_refused(toolchain, tmp_path, monkeypatch):
+    """bin/eda hands a set PDK_ROOT to magic, netgen and LibreLane."""
+    stub = toolchain()
+    monkeypatch.setenv("PDK_ROOT", str(stub / "tree" / "foss" / "pdks"))
+    check_env.require_tested_tools()
+    monkeypatch.setenv("PDK_ROOT", str(tmp_path))
+    with pytest.raises(CheckError, match="unset PDK_ROOT"):
+        check_env.require_tested_tools()
+
+
+def test_asking_leaves_no_file_where_it_runs(toolchain, tmp_path, monkeypatch):
+    toolchain()
+    here = tmp_path / "here"
+    here.mkdir()
+    monkeypatch.chdir(here)
+    check_env.require_tested_tools()
+    assert list(here.iterdir()) == []
 
 
 def test_check_env_exits_1_on_an_untested_version(toolchain, capsys):
