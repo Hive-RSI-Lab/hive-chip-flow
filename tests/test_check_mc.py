@@ -1376,6 +1376,12 @@ def test_pace_corrects_a_wrong_prior_at_a_steady_worker_count():
     ends, real = _replay(pace, t, said, runs, 5)
     assert ends[1][0] <= 2 * pace.SAY_EVERY_S
     assert _off(ends[1:], real) < 0.1, (ends, real)
+    # the sweep ran A at tt_25c only, its samples run at tt (r2r_dac)
+    pace, t, said = _pace({("a.cir", "tt_25c"): 3.0, B: 180.0})
+    pace.plan(Counter(k for k, _ in runs))
+    ends, real = _replay(pace, t, said, runs, 5)
+    assert ends[1][0] <= 2 * pace.SAY_EVERY_S
+    assert _off(ends[1:], real) < 0.1, (ends, real)
     # B alone is slower: seen once B runs
     runs = [(A, 3.0)] * 800 + [(B, 540.0)] * 800
     pace, t, said = _pace({A: 3.0, B: 180.0})

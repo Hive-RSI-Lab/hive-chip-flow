@@ -984,19 +984,24 @@ class Pace:
     def _estimate(self, cap: int, t: float) -> tuple[float | None, int]:
         """(seconds left, benches whose time is a guess)."""
         seen = self.times()
-        both = [k for k in seen if self.priors.get(k)]
-        scale = (sum(seen[k] for k in both)
-                 / sum(self.priors[k] for k in both)) if both else 1.0
 
         def of_bench(times: dict, kind: tuple) -> float | None:
             mine = [v for k, v in times.items() if k[0] == kind[0]]
             return statistics.fmean(mine) if mine else None
 
+        def prior_of(kind: tuple) -> float | None:
+            # the sweep may not have run this corner (tt_25c there, tt here)
+            return self.priors.get(kind) or of_bench(self.priors, kind)
+
+        both = [k for k in seen if prior_of(k)]
+        scale = (sum(seen[k] for k in both)
+                 / sum(prior_of(k) for k in both)) if both else 1.0
+
         per, guessed = {}, set()
         for kind in (k for k, n in self.left.items() if n > 0):
             secs = seen.get(kind)
             if secs is None:
-                prior = self.priors.get(kind, of_bench(self.priors, kind))
+                prior = prior_of(kind)
                 secs = (of_bench(seen, kind) if prior is None
                         else prior * scale)
             if secs is None:
