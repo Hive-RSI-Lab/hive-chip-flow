@@ -629,12 +629,13 @@ def verify_tree(repo: Path, rev: str = "HEAD") -> dict:
         root = Path(tmp) / "blocks"
         for st in sorted(root.glob("*/state.json")):
             name = st.parent.name
-            stale = KNOWN_STALE.get(name)
-            ended = expiry_problem(stale.get("expires")) if stale else None
+            stale = KNOWN_STALE.get(name) or {}
+            ended = (expiry_problem(stale.get("expires"))
+                     if name in KNOWN_STALE else None)
             if stale and not ended:
                 blocks[name] = {
                     "valid": None, "known_stale": stale.get("reason"),
-                    "expires": stale["expires"],
+                    "expires": str(stale["expires"]),
                     "has_checks": (st.parent / CHECKS_PATH).is_file()}
                 continue
             v = verify(st.parent)
@@ -642,6 +643,7 @@ def verify_tree(repo: Path, rev: str = "HEAD") -> dict:
             if not row["valid"]:
                 row["reason"] = v.get("reason")
                 if ended:
+                    row["kind"] = "known_stale_expired"
                     row["reason"] = (f"known_stale_expired ({ended}): "
                                      f"{row['reason']}")
                 row["stale_gates"] = v.get("stale_gates", [])

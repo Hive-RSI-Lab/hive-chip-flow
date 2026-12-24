@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -94,7 +94,9 @@ def test_a_gate_rerun_committed_without_release_goes_red(tmp_path, capsys):
 
 
 def _day(offset: int) -> str:
-    return (date.today() + timedelta(days=offset)).isoformat()
+    """A UTC day, as the end of an exception is read."""
+    today = datetime.now(timezone.utc).date()
+    return (today + timedelta(days=offset)).isoformat()
 
 
 @pytest.fixture
@@ -111,7 +113,9 @@ def unreleased(tmp_path):
 
 @pytest.mark.parametrize("entry, why", [
     ({"reason": "r", "expires": _day(-2)}, "expired " + _day(-2)),
+    ({"reason": "r", "expires": _day(0)}, "expired " + _day(0)),
     ({"reason": "r"}, "no expires date"),
+    (None, "no expires date"),
     ({"reason": "r", "expires": "soon"}, "unparsable expires 'soon'"),
 ])
 def test_an_exception_past_its_date_is_checked_again(
@@ -120,6 +124,7 @@ def test_an_exception_past_its_date_is_checked_again(
     code, out = _tree(unreleased, capsys)
     assert code == 1
     assert out["invalid"] == ["old"]
+    assert out["blocks"]["old"]["kind"] == "known_stale_expired"
     assert out["blocks"]["old"]["reason"] == (
         f"known_stale_expired ({why}): no reports/checks.json")
     assert "known_stale_expired" in out["problems"][0]
@@ -134,6 +139,15 @@ def test_an_exception_in_date_is_skipped_and_says_what_is_missing(
     assert out["blocks"]["old"] == {
         "valid": None, "known_stale": "r", "expires": _day(2),
         "has_checks": False}
+
+
+def test_an_exception_in_date_says_when_the_record_is_there(
+        tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(attest, "KNOWN_STALE", {
+        "counter": {"reason": "r", "expires": _day(2)}})
+    code, out = _tree(_counter_repo(tmp_path), capsys)
+    assert code == 0
+    assert out["blocks"]["counter"]["has_checks"] is True
 
 
 def test_an_expired_exception_passes_once_the_block_verifies(
