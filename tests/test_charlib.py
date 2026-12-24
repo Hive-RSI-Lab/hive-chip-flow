@@ -1146,6 +1146,15 @@ def test_a_shipped_zero_is_named_not_divided_by():
     assert got["drift"] == [] and any("input_cap" in w for w in got["skipped"])
 
 
+def test_a_shipped_cell_that_does_not_parse_is_named(tmp_path, monkeypatch, capsys):
+    """icgtn_1's statetable: a reason to skip, not to fail a good cell."""
+    _, cell = _shipped_cell()
+    report, facts = _drift_run(cell, tmp_path, monkeypatch, capsys,
+                               name=f"{LIB}__icgtn_1")
+    assert not report.get("findings")
+    assert facts["compared"] == 0 and "stray word" in facts["skipped"][0]
+
+
 def test_a_few_ps_near_zero_delay_is_no_drift():
     """inv_4 falls in 39 ps there: 9.5 ps is the bench's own tolerance."""
     _, cell = _shipped_cell("inv_4")

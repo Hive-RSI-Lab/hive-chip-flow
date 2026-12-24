@@ -2249,8 +2249,13 @@ def _absent(cell: Group, other: Group) -> list[str]:
                 if not g.name.endswith("_constraint"):
                     if not _same_arc(there, t, g.name):
                         out.append(f"{_arc_name(pin, t)} {g.name}")
-                elif not any(st.sub(g.name) for st in there.sub("timing")
-                             if str(st.attr("timing_type", "")).strip('"') == kind):
+                    continue
+                width = there.attr("min_pulse_width_" + (
+                    "high" if g.name == "rise_constraint" else "low"))
+                if kind == "min_pulse_width" and width is not None:
+                    continue        # characterize writes the width, no table
+                if not any(st.sub(g.name) for st in there.sub("timing")
+                           if str(st.attr("timing_type", "")).strip('"') == kind):
                     out.append(f"{pin.args} {kind} {g.name}")
     have = _power_groups(other)
     out += [" ".join(filter(None, (f"{rel}->{pin}" if rel else pin, when, name)))
@@ -2286,7 +2291,10 @@ def shipped_drift(cell: Group, shipped_text: str, netlist_kind: str) -> dict:
     two cells has, and a comparison the shipped cell can't answer are named in
     `skipped`."""
     compared, drift, no_band = 0, {}, {}
-    shipped = parse_liberty(shipped_text)
+    try:
+        shipped = parse_liberty(shipped_text)
+    except Refused as exc:
+        return {"compared": 0, "drift": [], "skipped": [f"shipped cell: {exc}"]}
     skipped = [f"{len(gone)} not in the {which} cell: {', '.join(gone[:6])}"
                + (", ..." if len(gone) > 6 else "")
                for which, gone in (("shipped", _absent(cell, shipped)),
