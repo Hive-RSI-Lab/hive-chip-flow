@@ -37,8 +37,8 @@ When `mc.enabled: true`:
    instance (add_resistor_mismatch, RES_MISMATCH; listed in
    `res_mismatch`), and lists each resistor with no documented term
    (rm1-rm4, tm*, nwell, *_s, ppolyf_u_1k/2k/3k) as `no_term`.
-   Each of those, each npn (its PDK subckt has no mismatch term either) and
-   each resistor whose own `mis_r` is not random gets one
+   Each of those, each npn and nfet_06v0_nvt (no term in the PDK either) and
+   each resistor whose own `mis_r` reaches no random function gets one
    `mc_device_no_mismatch` warning by name: the sigma and yield reported
    leave its spread out (unvaried_devices). It never changes the verdict.
 
@@ -576,16 +576,41 @@ def add_resistor_mismatch(text: str) -> tuple[str, list[dict]]:
 # ngspice's random functions in a parameter expression.
 _RANDOM_RE = re.compile(r"(?<![\w.])(?:a?gauss|a?unif|limit)\s*\(",
                         re.IGNORECASE)
+# Transistors whose PDK subckt carries no mismatch term; every other fet and
+# pnp of _PAR_MODEL_RE does (sm141064.spice).
+_NO_TERM_BJT_FET_RE = re.compile(r"^(?:npn_\d\dp\d\dx\d\dp\d\d"
+                                 r"|nfet_06v0_nvt)$", re.IGNORECASE)
+
+
+def _reaches_random(expr: str, assigned: dict) -> bool:
+    """Whether `expr`, or any parameter it names (`assigned`: name -> every
+    value the text gives it, in any scope), calls a random function. Scopes
+    are not told apart: a name that is random anywhere counts."""
+    seen, todo = set(), [expr]
+    while todo:
+        value = todo.pop()
+        if _RANDOM_RE.search(value):
+            return True
+        for name in re.findall(r"(?<![\w.])[A-Za-z_]\w*", value.lower()):
+            if name not in seen:
+                seen.add(name)
+                todo += assigned.get(name, [])
+    return False
 
 
 def unvaried_devices(text: str) -> list[dict]:
-    """The PDK resistors and npns of one written MC text (what mc_rewrite
-    returns) that carry no mismatch term, so Monte Carlo runs them all at
+    """The PDK resistors and transistors of one written MC text (what
+    mc_rewrite returns) that carry no mismatch term, so Monte Carlo runs them all at
     nominal: [{instance, model, why}], with `subckt` for one inside a subckt
     definition. One row per written instance, whatever its multiplier and
-    however many times its subckt is called."""
+    however many times its subckt is called. A file the text includes is not
+    opened."""
     _, walk = _subckt_blocks(text)
     lines = text.split("\n")
+    assigned: dict[str, list[str]] = {}
+    for key, value in _ANY_PARAM_RE.findall(
+            "\n".join(_strip_comment(ln) for ln in lines)):
+        assigned.setdefault(key.lower(), []).append(value)
     rows = []
     for inside, group in walk:
         found = _instance(group, lines)
@@ -593,8 +618,8 @@ def unvaried_devices(text: str) -> list[dict]:
             continue
         name, model, _ = found
         own = _all_params(group, lines).get("mis_r")
-        if model.lower().startswith("npn_") and _PAR_MODEL_RE.match(model):
-            why = "the PDK's npn models carry no mismatch term"
+        if _NO_TERM_BJT_FET_RE.match(model):
+            why = "the PDK's model carries no mismatch term"
         elif _NO_TERM_RES_RE.match(model):
             why = "the PDK documents no mismatch term for this resistor"
         elif model.lower() not in RES_MISMATCH:
@@ -602,9 +627,9 @@ def unvaried_devices(text: str) -> list[dict]:
         elif own is None:
             why = ("it writes no r_length/r_width, which its mismatch term "
                    "is made from")
-        elif not _RANDOM_RE.search(own):
-            why = (f"it writes its own mis_r={own}, which is kept and calls "
-                   "no random function")
+        elif not _reaches_random(own, assigned):
+            why = (f"it writes its own mis_r={own}, which is kept, and no "
+                   "random function is found behind it in this file")
         else:
             continue
         rows.append({"instance": name, "model": model,

@@ -2075,10 +2075,17 @@ def test_unvaried_devices_are_one_row_per_written_instance():
      None),
     ("XR a 0 0 ppolyf_u r_width=2u r_length=9u mis_r=0.01", "mis_r=0.01"),
     ("XR a 0 0 ppolyf_u r_width=2u r_length=9u\n+ mis_r={my_agauss}",
-     "random"),
+     "no random function"),
+    (".param mm='agauss(0,0.01,1)' k={2*MM}\n"
+     "XR a 0 0 ppolyf_u r_width=2u r_length=9u mis_r={k+1}", None),
+    (".param mm=0.01 k={mm} mm2='agauss(0,1,1)'\n"
+     "XR a 0 0 ppolyf_u r_width=2u r_length=9u mis_r=k", "mis_r=k"),
+    (".param a={b} b={a}\n"
+     "XR a 0 0 ppolyf_u r_width=2u r_length=9u mis_r=a", "mis_r=a"),
     ("XR a 0 0 pplus_u w=1u l=1u", "r_length/r_width"),
     ("XR a 0 0 tm9k r_width=1u r_length=9u", "documents no mismatch"),
-    ("XQ c b e s npn_10p00x10p00", "npn"),
+    ("XQ c b e s npn_10p00x10p00", "carries no mismatch"),
+    ("XM d g s b nfet_06v0_nvt w=10u l=1.8u", "carries no mismatch"),
     ("XQ c b e s pnp_10p00x10p00", None),
     ("XM d g s b nfet_03v3 w=1u l=1u", None),
     ("XU a b my_npn_cell", None),
@@ -2097,6 +2104,33 @@ def test_unvaried_device_warning_goes_to_review_and_has_a_help_page():
     page = (Path(check_mc.__file__).resolve().parents[2] / "skills" / "ade"
             / "reference" / "remediations" / "mc_device_no_mismatch.md")
     assert page.is_file()
+
+
+def test_unvaried_transistor_list_matches_the_pdk():
+    # Every fet, npn and pnp subckt of the PDK file the benches load: named
+    # as unvaried exactly when no definition of it draws a mismatch term.
+    import re
+
+    import layoutlib
+    pdk = layoutlib.pdk_root()
+    text = (pdk / "libs.tech" / "ngspice" / "sm141064.spice").read_text(
+        encoding="utf-8", errors="replace")
+    draws, name = {}, None
+    for ln in text.splitlines():
+        low = ln.strip().lower()
+        if low.startswith(".subckt"):
+            name = low.split()[1]
+            draws.setdefault(name, False)
+        elif low.startswith(".ends"):
+            name = None
+        elif name and not low.startswith("*") and re.search(
+                r"\bmis_\w|sw_stat_mismatch", low):
+            draws[name] = True
+    models = {m: d for m, d in draws.items() if check_mc._PAR_MODEL_RE.match(m)
+              and m not in check_mc.RES_MISMATCH}
+    assert len(models) > 15 and set(models.values()) == {True, False}
+    for model, varies in models.items():
+        assert bool(_unvaried(f"X1 a b c d {model}\n")) == (not varies), model
 
 
 @pytest.mark.slow
