@@ -7,6 +7,7 @@ could otherwise "pass" a gate that is secretly running one sample over
 and over."""
 from __future__ import annotations
 
+import fcntl
 import itertools
 import json
 import re
@@ -233,16 +234,63 @@ def test_finished_samples_are_kept_and_read_back(tmp_path, monkeypatch, capsys):
     assert len(seeds_ran(tmp_path)) == more["samples"]
 
 
+def test_a_copy_of_the_block_reads_the_samples_of_a_shared_file(
+        tmp_path, monkeypatch, capsys):
+    # check-all runs the gate in a scratch copy it then deletes, another
+    # folder each time: nothing a sample is kept under may name the folder.
+    shared = tmp_path / "cache" / "mc.samples.jsonl"
+    monkeypatch.setenv(check_mc.SAMPLES_ENV, str(shared))
+    monkeypatch.setattr(sim_run, "EDA_BIN", make_slow_eda(
+        tmp_path, passing(), {}))
+    ws = make_ws(tmp_path, "mc: {enabled: true, runs: 12, yield_min: 0.1}\n")
+    net = sim_run.find_netlist(ws)
+    (net.parent / "part.inc").write_text("* a part\n")
+    (ws / "models.inc").write_text("* a model from outside netlist/\n")
+    net.write_text(".include part.inc\n.include ../models.inc\n"
+                   + net.read_text())
+    copies = [Path(shutil.copytree(ws, tmp_path / n / "ws"))
+              for n in ("one", "two", "three")]
+    _, first = run_mc(copies[0], capsys)
+    assert first["reused_samples"] == 0 and first["reused_cpu_s"] == 0
+    assert not (copies[0] / check_mc.SAMPLES_REL).exists()
+    lines = shared.read_text().splitlines()
+    assert len(lines) == first["samples"]
+    # a run killed after four samples, one of them half written
+    shared.write_text("\n".join(lines[:4])[:-9])
+    shutil.rmtree(copies[0])
+    seeds_ran(tmp_path)
+    _, second = run_mc(copies[1], capsys)
+    assert second["reused_samples"] == 3
+    assert len(seeds_ran(tmp_path)) == first["samples"] - 3
+    assert judged(second) == judged(first)
+    assert second["reused_cpu_s"] == pytest.approx(
+        sum(json.loads(x)["cpu_s"] for x in lines[:3]), abs=0.06)
+    # while another run has the file, this one keeps its own
+    before = shared.read_text()
+    with shared.with_name(shared.name + ".lock").open("w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        _, third = run_mc(copies[2], capsys)
+    assert third["reused_samples"] == 0 and shared.read_text() == before
+    assert (copies[2] / check_mc.SAMPLES_REL).is_file()
+
+
 @pytest.mark.parametrize("change", ["netlist", "bench", "bounds", "rules",
-                                    "pdk"])
+                                    "pdk", "netlist_dir", "outside",
+                                    "ngspice"])
 def test_a_changed_input_reads_no_kept_sample_back(
         tmp_path, monkeypatch, capsys, change):
     ws = make_ws(tmp_path, "mc: {enabled: true, runs: 6, yield_min: 0.1}\n")
     monkeypatch.setattr(sim_run, "EDA_BIN", make_slow_eda(
         tmp_path, passing(), {}))
+    net = sim_run.find_netlist(ws)
+    (net.parent / "part.inc").write_text(".include ../../a.inc\n")
+    (ws.parent / "a.inc").write_text(".include b.inc\n")
+    (ws.parent / "b.inc").write_text("* one\n")
+    net.write_text(".include part.inc\n" + net.read_text())
     run_mc(ws, capsys)
+    _, out = run_mc(ws, capsys)
+    assert out["reused_samples"] == out["samples"]
     if change == "netlist":
-        net = sim_run.find_netlist(ws)
         net.write_text("* another netlist\n" + net.read_text())
     elif change == "bench":
         bench = sim_run.find_benches(ws)[0][0]
@@ -255,6 +303,15 @@ def test_a_changed_input_reads_no_kept_sample_back(
     elif change == "rules":
         monkeypatch.setattr(check_mc, "SAMPLE_RULES",
                             check_mc.SAMPLE_RULES + 1)
+    elif change == "netlist_dir":
+        (net.parent / "part.inc").write_text(
+            "* two\n.include ../../a.inc\n")
+    elif change == "outside":       # two includes away from the netlist
+        (ws.parent / "b.inc").write_text("* two\n")
+    elif change == "ngspice":
+        tool = tmp_path / "fake_toolchain" / "foss" / "tools" / "ngspice"
+        (tool / "bin").mkdir(parents=True)
+        (tool / "bin" / "ngspice").write_text("another version\n")
     else:
         models = (tmp_path / "fake_toolchain" / "foss" / "pdks" / "gf180mcuD"
                   / "libs.tech" / "ngspice")
