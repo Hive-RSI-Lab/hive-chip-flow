@@ -20,8 +20,8 @@ the tool flow, with the instance and its subckt.
 changes the circuit. The multiplier is what the layout draws; `par` follows
 it.
 
-**What it does not see:** a wrapper the bench includes from a file of its own
-is not opened, so nothing under it is compared; keep the wrapper in the bench
-or the netlist. And ngspice lets an `m` on a subckt instance replace an `m`
+**What it does not see:** a file that the bench or the netlist includes is
+not opened, so nothing in it or under it is compared; write the subckt in the
+netlist or the bench itself. And ngspice lets an `m` on a subckt instance replace an `m`
 written on a device inside it, where this check multiplies the two (#747), so
 write the multiplier at one level only.

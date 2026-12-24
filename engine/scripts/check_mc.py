@@ -361,7 +361,9 @@ def _one_deck(texts: Iterable[str]) -> str:
 def _carriers(deck: str) -> tuple[set[str], dict]:
     """The subckts of one deck that must carry a multiplier down to their
     devices: those holding a par-reading device at any depth and sitting
-    under an `m=N` instance at any depth. Also returns the definitions."""
+    under an `m=N` instance at any depth. A subckt whose header declares `m`
+    ends the search: ngspice hands it the multiplier as that parameter. Also
+    returns the definitions."""
     defs, walk = _subckt_blocks(deck)
     lines = deck.split("\n")
     called = {inst[1].lower() for _, group in walk
@@ -377,13 +379,26 @@ def _carriers(deck: str) -> tuple[set[str], dict]:
                 todo.extend(edges(name))
         return seen
 
-    roots = {n for n in called & set(defs) if not defs[n]["own_m"]}
-    reached = closure(roots,
-                      lambda n: defs[n]["calls"] & set(defs))
-    holds_mos = {n for n in defs if any(
+    plain = {n for n in defs if not defs[n]["own_m"]}
+    reached = closure(called & plain, lambda n: defs[n]["calls"] & plain)
+    holds_mos = {n for n in plain if any(
         defs[c]["mos"] for c in closure(
-            {n}, lambda k: defs[k]["calls"] & set(defs)))}
+            {n}, lambda k: defs[k]["calls"] & plain))}
     return reached & holds_mos, defs
+
+
+_NAME_M_RE = re.compile(r"(?<![\w.])m(?![\w.])", re.IGNORECASE)
+
+
+def _carried_mult(own: str | None) -> str:
+    """The multiplier of an instance inside a carrier that writes `own` as
+    its m or par. In a subckt that declares no `m` that name is the carried
+    multiplier itself, so an expression naming it is not multiplied again."""
+    if not own:
+        return f"{{{MULT_PARAM}}}"
+    bare = _bare(own)
+    renamed = _NAME_M_RE.sub(MULT_PARAM, bare)
+    return f"{{{renamed}}}" if renamed != bare else f"{{{MULT_PARAM}*({bare})}}"
 
 
 def add_par_for_multiplier(text: str, others: Iterable[str] = ()
@@ -397,10 +412,11 @@ def add_par_for_multiplier(text: str, others: Iterable[str] = ()
     the inner devices' `m` but `par` stays 1, so a subckt holding such a
     device (a carrier, see _carriers) takes a MULT_PARAM parameter, the
     instance sets it to N, nested instances multiply it, and each inner one gets
-    par={MULT_PARAM*<own par or m>}. An instance that already writes `par`
-    is left as it is. A subckt whose header declares `m` gets the instance's
-    `m=N` as that parameter, unmultiplied, so its devices' own `m={m}` already
-    says it and no carrier is made of it.
+    par={MULT_PARAM*<own par or m>} (see _carried_mult). An instance that
+    already writes `par` is left as it is. A subckt whose header declares `m`
+    gets the instance's `m=N`, or that of the multiplied subckt it is called
+    in, as that parameter, so its devices' own `m={m}` already says it and no
+    carrier is made of it.
 
     `others` are the texts this one makes a deck with, one deck each (a
     netlist's benches, or a bench's netlist), read only to find what is
@@ -436,9 +452,7 @@ def add_par_for_multiplier(text: str, others: Iterable[str] = ()
         if _PAR_MODEL_RE.match(model):
             if carried:
                 own = params.get("par") or params.get("m")
-                par = (f"{{{MULT_PARAM}*({_bare(own)})}}" if own
-                       else f"{{{MULT_PARAM}}}")
-                _set_par(lines, group, par)
+                _set_par(lines, group, _carried_mult(own))
                 done.append({"instance": name, "model": model,
                              "m": own or "1", **where})
             elif mval is not None:
@@ -446,8 +460,7 @@ def add_par_for_multiplier(text: str, others: Iterable[str] = ()
                 done.append({"instance": name, "model": model, "m": mval})
         elif model.lower() in carriers:
             if carried:
-                mult = (f"{{{MULT_PARAM}*({_bare(mval)})}}" if mval
-                        else f"{{{MULT_PARAM}}}")
+                mult = _carried_mult(mval)
             elif mval is not None:
                 mult = mval
             else:
@@ -792,12 +805,15 @@ class _Scope:
     """The parameters visible at one level of the expanded deck: `values`
     are what the instance hands over, `exprs` the header defaults and
     `.param` lines, read on demand, and the rest is the caller's (ngspice
-    looks a name up through the enclosing instances)."""
+    looks a name up through the enclosing instances). `counted` are the names
+    in `values` that already hold the multiplier of the instances above."""
 
     def __init__(self, exprs: dict, values: dict | None = None,
-                 parent: _Scope | None = None):
+                 parent: _Scope | None = None, counted: Iterable[str] = ()):
         self.exprs, self.values = exprs, dict(values or {})
         self.parent, self.open = parent, set()
+        self.counted = dict.fromkeys(self.values, False)
+        self.counted.update(dict.fromkeys(counted, True))
 
     def name(self, name: str) -> _Value:
         if name in self.values:
@@ -812,6 +828,19 @@ class _Scope:
     def value(self, text: str) -> _Value:
         code = _TOKEN_RE.sub(r"token__\1", str(text))
         return _Expr(_bare(code).lower(), self.name).read()
+
+    def counts(self, text: str) -> bool:
+        """Whether an expression reads a `counted` name, however indirectly."""
+        return any(self._name_counts(n) for n in
+                   re.findall(r"(?<![\w.])[a-z_]\w*", str(text).lower()))
+
+    def _name_counts(self, name: str) -> bool:
+        if name not in self.counted and name in self.exprs:
+            self.counted[name] = False      # ends a definition in a circle
+            self.counted[name] = self.counts(self.exprs[name])
+        if name in self.counted:
+            return self.counted[name]
+        return self.parent._name_counts(name) if self.parent else False
 
 
 def _deck_tree(deck: str, sizing: dict | None = None) -> tuple[dict, dict]:
@@ -859,31 +888,52 @@ def par_mismatches(texts: Iterable[str], sizing: dict | None = None
 
     Only what the deck instantiates is read. A subckt defined outside these
     texts cannot be read: add_par_for_multiplier lists a multiplied one
-    `unhandled`, and a wrapper the deck includes from another file goes
-    unread with everything it instantiates. An `m` written both on an
-    instance and on a device inside it multiplies here, where ngspice lets
-    the instance's replace the device's (issue #747)."""
+    `unhandled`, and any other in a file the bench or the netlist includes
+    goes unread with everything it instantiates.
+
+    A subckt called with an `m` its header does not declare can still name
+    `m`: it reads the multiplier from above, which is then not counted twice.
+    ngspice also hands it to every instance inside, in place of the `m`
+    written there: a subckt that declares `m` gets it as that parameter. An
+    `m` written both on an instance and on a device inside it multiplies
+    here, where ngspice drops the device's (issue #747)."""
     subs, top = _deck_tree(_one_deck(texts), sizing)
+    multiplied = {model for level in (top, *subs.values())
+                  for _, model, params in level["calls"] if "m" in params}
 
     def times(a: _Value, b: _Value) -> _Value:
         return a[0] * b[0], a[1] and b[1]
 
     def walk(level: dict, where: str, scope: _Scope, mult: _Value,
              path: tuple, above: tuple):
+        # Whether ngspice hands this level's multiplier to its instances.
+        hands_on = where and "m" not in level["header"] and (
+            where in multiplied or mult != (1.0, True))
         for name, model, params in level["calls"]:
-            own = scope.value(params.get("m", "1"))
+            written = params.get("m", "1")
+            total = scope.value(written)
+            if not scope.counts(written):
+                total = times(mult, total)
             here = (*path, name)
             if _PAR_MODEL_RE.match(model):
                 if not model.startswith("npn_"):    # no mismatch term
-                    yield (where, here, model, params, times(mult, own),
+                    yield (where, here, model, params, total,
                            scope.value(params.get("par", "1")))
             elif model in subs and model not in above:
                 sub = subs[model]
-                yield from walk(
-                    sub, model, _Scope(sub["params"], {
-                        k: scope.value(v) for k, v in params.items()}, scope),
-                    mult if "m" in sub["header"] else times(mult, own),
-                    here, (*above, model))
+                given = {k: scope.value(v) for k, v in params.items()}
+                counted = {k for k, v in params.items() if scope.counts(v)}
+                if "m" in sub["header"]:
+                    if hands_on:
+                        given["m"] = mult
+                    counted.discard("m")
+                    total = (1.0, True)
+                elif model in multiplied:
+                    given["m"] = total
+                    counted.add("m")
+                yield from walk(sub, model,
+                                _Scope(sub["params"], given, scope, counted),
+                                total, here, (*above, model))
 
     found: dict[tuple, dict] = {}
     for where, here, model, params, total, par in walk(

@@ -1727,13 +1727,78 @@ def test_benches_that_each_define_a_subckt_of_one_name_are_judged_apart():
         assert check_mc.par_mismatches([copy, new + "XO a other\n"]) == []
 
 
-def test_subckt_that_declares_m_inside_a_carried_one():
-    # C is multiplied and carries; U takes its m=4 as a parameter
-    net = (".subckt U d m=1\nXM d d 0 0 nfet_03v3 w=2u m={m}\n.ends\n"
-           ".subckt C d\nXU d U m=4\n.ends\n")
-    assert _rows(net, "XC a C m=3\n") == [("xc.xu.xm", 12, 1)]
-    texts = _written(net, "XC a C m=3\n")
-    assert check_mc.par_mismatches(texts) == []
+# How an `m` reaches a device D through a cell A of a bench. `W` declares `m`
+# and multiplies its device by it, `U` declares it and does not. The number is
+# the device's own `m` in ngspice, which the test below asks.
+HANDED_M = {
+    "wrapper called without m": ("X1 d g W@", "m=4", 4),
+    "wrapper called with m={m}": ("X1 d g W@ m={m}", "m=4", 4),
+    # ngspice drops the 2, so its device is 4 in parallel, not 8 (#747)
+    "wrapper called with its own m": ("X1 d g W@ m=2", "m=4", 4),
+    "wrapper with a default": ("X1 d g V@", "m=4", 4),
+    "wrapper with a default, not multiplied": ("X1 d g V@", "", 2),
+    "wrapper with its own m, not multiplied": ("X1 d g W@ m=2", "", 2),
+    "wrapper that ignores its m": ("X1 d g U@", "m=4", 1),
+    "device names the cell's m": ("XM d g 0 0 nfet_03v3 m={m}", "m=4", 4),
+    "device in quotes": ("XM d g 0 0 nfet_03v3 m='m'", "m=4", 4),
+    "device without m": ("XM d g 0 0 nfet_03v3", "m=4", 4),
+    "nested cell names it": ("X1 d g N@ m={m}", "m=4", 4),
+}
+
+
+def _handed(i, cell, call):
+    """(netlist, bench line) of one HANDED_M form, its names ending in i."""
+    dev = "XM d g 0 0 nfet_03v3"
+    net = (f".subckt W@ d g m=1\n{dev} m={{m}}\n.ends\n"
+           f".subckt V@ d g m=2\n{dev} m={{m}}\n.ends\n"
+           f".subckt U@ d g m=1\n{dev}\n.ends\n"
+           f".subckt N@ d g\n{dev}\n.ends\n"
+           f".subckt A@ d g\n{cell}\n.ends\n")
+    return (net.replace("@", str(i)), f"XA{i} d{i} g{i} A{i} {call}\n")
+
+
+@pytest.mark.parametrize("form", HANDED_M)
+def test_m_handed_down_to_a_subckt_that_names_it(form):
+    cell, call, want = HANDED_M[form]
+    net, bench = _handed("", cell, call)
+    rows = check_mc.par_mismatches([net, bench])
+    assert [(r["multiplier"], r["par"]) for r in rows] == (
+        [(want, 1)] if want > 1 else [])
+    assert check_mc.par_mismatches(_written(net, bench)) == []
+
+
+def test_m_handed_down_is_what_ngspice_gives_the_device(tmp_path):
+    # a stand-in device that shows the par and m it was given as currents
+    deck = ["* handed", ".subckt nfet_03v3 d g s b par=1 m=1",
+            "B1 0 d I = {par}", "B2 0 g I = {m}", ".ends"]
+    for i, (cell, call, _) in enumerate(HANDED_M.values()):
+        deck += _written(*_handed(i, cell, call))
+        deck += [f"RD{i} d{i} 0 1", f"RG{i} g{i} 0 1"]
+    deck += [".control", "op"]
+    deck += [f"print v({n}{i})" for i in range(len(HANDED_M)) for n in "dg"]
+    deck += [".endc", ".end"]
+    cir = tmp_path / "handed.cir"
+    cir.write_text("\n".join(deck) + "\n", encoding="utf-8")
+    run = subprocess.run([str(REPO / "bin" / "eda"), "ngspice", "-b",
+                          str(cir)], capture_output=True, text=True,
+                         timeout=60)
+    got = dict(re.findall(r"v\(([dg]\d+)\) = (\S+)", run.stdout))
+    assert {f: tuple(float(got.get(f"{n}{i}", "nan")) for n in "dg")
+            for i, f in enumerate(HANDED_M)} == {
+        f: pytest.approx((want, want)) for f, (*_, want) in HANDED_M.items()}
+
+
+@pytest.mark.parametrize("body", [
+    ".param k={m}\nXM d d 0 0 nfet_03v3 m={k}",
+    ".param j={k} k={m}\nXM d d 0 0 nfet_03v3 m={j}",
+    "X1 d L k={m}",
+])
+def test_multiplier_counted_twice_through_another_name_is_reported(body):
+    # the rewriter sees `m={k}` and multiplies it by the 4 it already holds
+    net = (".subckt L d k=1\nXM d d 0 0 nfet_03v3 m={k}\n.ends\n"
+           f".subckt A d\n{body}\n.ends\n")
+    rows = check_mc.par_mismatches(_written(net, "XA a A m=4\n"))
+    assert [(r["multiplier"], r["par"]) for r in rows] == [(4, 16)]
 
 
 def test_sizing_lands_on_its_line_and_a_later_param_wins():
@@ -1744,6 +1809,13 @@ def test_sizing_lands_on_its_line_and_a_later_param_wins():
     assert _rows(net, "{{SIZING}}\n.param k=2\n", sizing) == [("xm", 2, 4)]
     # a bench that never takes the sizing leaves k unknown
     assert _rows(net, "", sizing) == [("xm", None, None)]
+
+
+def test_name_is_looked_up_through_the_enclosing_instances():
+    net = (".subckt B d\nXM d d 0 0 nfet_03v3 m={q} par=4\n.ends\n"
+           ".subckt A d q=4\nXB d B\n.ends\n")
+    assert _rows(net, "XA a A\n") == []
+    assert _rows(net, "XA a A q=2\n") == [("xa.xb.xm", 2, 4)]
 
 
 def test_netlist_stands_where_the_bench_includes_it():
@@ -1776,6 +1848,32 @@ def test_par_mismatch_fails_the_gate_before_anything_is_simulated(
     assert kinds_of(out) == {"mc_par_mismatch"}
     assert out["applicable"] is True and out["samples"] == 0
     assert "xdut.xq" in out["violations"][0]["msg"].lower()
+
+
+def test_par_mismatch_is_judged_on_every_bench_with_the_sizing(
+        tmp_path, monkeypatch, capsys):
+    # only the first of two benches reaches the device, and the sizing file
+    # says how many it is
+    ws = make_ws(tmp_path, "mc: {enabled: true, runs: 60, yield_min: 0.9}\n")
+    (ws / "netlist" / "mirror.cir").write_text(
+        ".subckt mirror d\nXM d d 0 0 nfet_03v3 m={k} par=4\n.ends\n",
+        encoding="utf-8")
+    (ws / "sizing").mkdir()
+    (ws / "sizing" / "sizing.yaml").write_text("k: {value: 2}\n",
+                                               encoding="utf-8")
+    tb = ws / "tb" / "mirror_tb.cir"
+    clean = tb.read_text(encoding="utf-8")
+    (ws / "tb" / "zz_tb.cir").write_text(clean, encoding="utf-8")
+    (ws / "tb" / "zz_tb.bounds.json").write_text(
+        (ws / "tb" / "mirror_tb.bounds.json").read_text(), encoding="utf-8")
+    tb.write_text(clean.replace("vdd vdd 0", "XDUT vdd mirror\nvdd vdd 0"),
+                  encoding="utf-8")
+    monkeypatch.setattr(sim_run, "EDA_BIN", make_fake_eda(tmp_path, passing()))
+    code, out = run_mc(ws, capsys)
+    assert code == 1, out
+    assert kinds_of(out) == {"mc_par_mismatch"}
+    assert "is 2 device(s) in parallel but carries par=4" in (
+        out["violations"][0]["msg"])
 
 
 def _shipped_workspaces():
