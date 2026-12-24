@@ -429,12 +429,13 @@ def test_vde_formal_key_only_edit_stales_only_its_readers(tmp_path):
     whole spec. Only formal, cover, xprop and mutate read it (mutate runs
     each test survivor as a bmc at formal.depth), so only they go stale -
     by hash, and by the declared class's marks.
-    spec_lint lints the whole file, so it re-runs too."""
+    spec_lint lints the whole file and release scores its measures, so both
+    re-run too."""
     ws = _vde_ws_with_passes(tmp_path)
     (ws / "spec" / "spec.yaml").write_text(
         VDE_SPEC.replace("depth: 20", "depth: 40\n  cover_depth: 60"),
         encoding="utf-8")
-    readers = {"spec_lint", "formal", "cover", "xprop", "mutate"}
+    readers = {"spec_lint", "formal", "cover", "xprop", "mutate", "release"}
     assert _not_fresh(ws) == readers
     state_mod.run(["edit", "--workspace", str(ws),
                    "--class", "spec_formal_edit"])
@@ -446,16 +447,17 @@ def test_vde_formal_key_only_edit_stales_only_its_readers(tmp_path):
     "description: A die.\n",
     "pin_names: {\"ui[0]\": ROLL_SW}\n",
 ])
-def test_vde_datasheet_word_edit_stales_only_spec_lint(tmp_path, extra):
+def test_vde_datasheet_word_edit_stales_only_spec_lint_and_release(
+        tmp_path, extra):
     """#664: title, description and pin_names feed only release's info.yaml.
     formal, mutate, cover and xprop read `formal:`, so they can't take
     sans_formal, but they take spec_yaml_sans_doc, which drops these words:
-    adding one to a signed-off block leaves every gate but spec_lint fresh
-    (spec_lint lints them, so it hashes the whole file)."""
+    adding one to a signed-off block leaves every gate fresh but the two
+    that read them: spec_lint lints them and release writes them out."""
     ws = _vde_ws_with_passes(tmp_path)
     (ws / "spec" / "spec.yaml").write_text(VDE_SPEC + extra,
                                            encoding="utf-8")
-    assert _not_fresh(ws) == {"spec_lint"}
+    assert _not_fresh(ws) == {"spec_lint", "release"}
 
 
 def test_vde_records_before_sans_doc_stay_fresh(tmp_path):
@@ -543,14 +545,16 @@ ADE_GATES = ["netlist_lint", "sim_tt", "sim_pvt", "bench_strength", "mc",
 
 
 def test_ade_sizing_edit_stales_every_gate_that_loads_sizing(tmp_path):
-    """sim_run.load_sizing() feeds sim_tt, sim_pvt, bench_strength, mc and
-    lvs; a sizing-only edit must stale them by hash. A generator with its
-    sizes typed in draws the same layout, so the other layout gates stay."""
+    """sim_run.load_sizing() feeds netlist_lint, sim_tt, sim_pvt,
+    bench_strength, mc and lvs; a sizing-only edit must stale them by hash.
+    A generator with its sizes typed in draws the same layout, so the other
+    layout gates stay."""
     ws = _ade_ws_with_passes(tmp_path, ADE_GATES)
     (ws / "sizing" / "sizing.yaml").write_text("w: {value: 2.0}\n",
                                                encoding="utf-8")
     assert _stale_by_hash(ws, "sizing") == {
-        "sim_tt", "sim_pvt", "bench_strength", "mc", "lvs", "release"}
+        "netlist_lint", "sim_tt", "sim_pvt", "bench_strength", "mc", "lvs",
+        "release"}
     state_mod.run(["edit", "--workspace", str(ws), "--class", "sizing_edit"])
     fresh, _ = state_mod.run(["freshness", "--workspace", str(ws)])
     assert fresh["gates"]["pex_sim"]["fresh"] is False
@@ -567,8 +571,8 @@ def test_ade_generator_reading_sizing_stales_every_layout_gate(tmp_path):
     (ws / "sizing" / "sizing.yaml").write_text("w: {value: 2.0}\n",
                                                encoding="utf-8")
     assert _stale_by_hash(ws, "sizing") == {
-        "sim_tt", "sim_pvt", "bench_strength", "mc", "drc", "lvs", "pex_sim",
-        "em_ir", "release"}
+        "netlist_lint", "sim_tt", "sim_pvt", "bench_strength", "mc", "drc",
+        "lvs", "pex_sim", "em_ir", "release"}
 
 
 @pytest.mark.parametrize("source,reads", [
@@ -1120,9 +1124,10 @@ def test_apply_edit_analog_skill_uses_ade_classes(tmp_path):
     state_mod.State.init(ws, "ade", "mirror")
     st = state_mod.State.load(ws / "state.json")
     rec = st.apply_edit("sizing_edit")
-    assert set(rec["gates"]) == {"sim_tt", "sim_pvt", "bench_strength", "mc",
-                                 "drc", "lvs", "erc", "layout_match",
-                                 "pex_sim", "em_ir", "release"}
+    assert set(rec["gates"]) == {"netlist_lint", "sim_tt", "sim_pvt",
+                                 "bench_strength", "mc", "drc", "lvs", "erc",
+                                 "layout_match", "pex_sim", "em_ir",
+                                 "release"}
 
 
 # --------------------------------------------------------------- snapshot

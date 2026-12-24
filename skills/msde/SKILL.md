@@ -146,7 +146,7 @@ Gates (`engine/reference/gates.yaml`, msde rows), in pipeline order:
 | cosim | P3 | every top-level measure inside its bound, the digital side toggled, the analog side ran; a transistor-level top again at the corners that bound the analog side, on the extracted netlist and the RTL or gate-level digital with that corner's SDF | `check_cosim.py`, cocotbext-ams |
 | boundary | P3 | every crossing pin on the sized schematic at the three STA corners, against its level in `engine/reference/levels.yaml`: a2d swing and 10-90% edge into the declared load, d2a switching point; owed for every macro with a crossing pin | `check_boundary.py` |
 | macro_lib | P3 | one liberty per STA corner for the macro's crossing pins, from the analog spec's `macro_timing` arc list; owed for every macro with a crossing pin, not applicable only with none | `check_macro_lib.py` |
-| top_harden | P3 | the assembled top hardens with the analog GDS as a macro: no failing step, GDS, LEF, netlist, SDF, metrics; in the final ODB no net lacks a driver, and none lacks a load unless it is a TT input or waived (a job) | `check_top_harden.py` |
+| top_harden | P3 | the assembled top hardens with the analog GDS as a macro: no failing step, GDS, LEF, netlist, SDF, metrics; in the final ODB no net lacks a driver, and none lacks a load unless it is a TT input or waived (a job); each macro's power feed within EM and IR at its em_ir bench's supply current | `check_top_harden.py` |
 | top_drc | P3 | 0 violations, magic and klayout, on the top's final GDS | `check_top_drc.py` |
 | top_lvs | P3 | the top's final GDS matches the powered netlist, the analog block compared device by device | `check_top_lvs.py` |
 | top_erc | P3 | CVC finds no floating gate, overvoltage, forward-biased junction or supply-to-supply leak on the flat top: powered, held in reset, and the macro alone | `check_top_erc.py` |
@@ -158,7 +158,11 @@ Gates (`engine/reference/gates.yaml`, msde rows), in pipeline order:
 `attest.py`'s `nested_problems()` on top of the usual attestation: each of `digital/` and `analog/` must
 hold a `state.json` of the right skill whose own `reports/checks.json`
 still verifies (`attest.py verify`). A nested edit after that side
-released fails here as `nested_not_released`.
+released fails here as `nested_not_released`. A release also owes every
+applicable gate: a block on `interface.yaml` version 1 may skip `boundary`,
+`top_erc` and `top_stress` day to day, but `release` refuses it as
+`v1_carve_out_at_release` until the interface moves to version 2 and those
+gates pass (#481).
 
 A hardened top's release also stages Tiny Tapeout's analog-project tree
 (`ttship.stage_analog`, at `release/tt/` or `--tt-repo DIR`): the signed-off
@@ -246,7 +250,8 @@ What differs:
   side's final netlist, SDF, SPEF and SDC, so a fix to any of them marks it
   stale.
 - **`release`'s findings are re-entry, not fixes.** `nested_not_released`
-  names the side; `gate_not_ready` names the msde gate.
+  names the side; `gate_not_ready` names the msde gate;
+  `v1_carve_out_at_release` names the gates a version-1 interface skipped.
 
 ## Digest discipline
 
@@ -277,8 +282,19 @@ Nobody at msde level gets `digital/holdout/`.
 
 | tier | roles |
 |---|---|
-| fable/high | splitter (the split is the hardest judgment in the run), reviewer (fresh context) |
+| opus/xhigh | splitter (the split is the hardest judgment in the run), reviewer (fresh context) |
 | opus/high | integrator, fixer |
+
+The opus/xhigh row was fable/high; opus/xhigh is the substitution the rule
+below gives that tier, not a separate Opus measurement. Fable is your call
+per spawn, not a tier. Give a spawn Fable when you judge it needs it (for
+example, an Opus attempt at the same step on this design fell short, or it
+is the design's hardest call) and say why in the ledger: `state.py spawn
+--workspace <ws> --role <r> --model fable --effort <e> --phase <p> --note
+"why"`. Fable one effort step below a row's Opus effort counts as that row
+(fable/high for an opus/xhigh role). No role requires Fable and none
+forbids it. Its per-token rate is well above Opus's: Fable given to every
+reviewer by habit spends a large share of a run's usage there.
 
 If a tier's model is unavailable, substitute the nearest one an effort
 step up and record it; never silently drop a tier.

@@ -14,12 +14,19 @@
 *   t_settle_rise/fall  0.5 LSB (VDD/512) settling, 0<->255
 *   t_rise_10_90 / t_fall_10_90
 *   glitch_energy_up/down, glitch_peak_up/down   mid-code 127<->128
+*   glitch_energy_up/down_skew_p200p/m200p, glitch_peak_skew_max   the same
+*     transitions, MSB input 200 ps late (p) or early (m) against the rest
 *
-* Timeline (ideal 0/VDD PWL sources, 100 ps edges, all bits aligned):
+* Timeline (ideal 0/VDD PWL sources, 100 ps edges, bits aligned but for the
+* four skewed windows, which are the glitch bench's):
 *   0..20n     code 127 (operating point first, no uic)
 *   20n        127 -> 128   (glitch up window 20n..80n)
 *   80n        128 -> 127   (glitch down window 80n..140n)
-*   200n       127 -> 0     (then 3 us to settle)
+*   140n       127 -> 128   MSB 200 ps late   (window 140n..200n)
+*   200n       128 -> 127   MSB 200 ps late   (window 200n..260n)
+*   260n       127 -> 128   MSB 200 ps early  (window 260n..320n)
+*   320n       128 -> 127   MSB 200 ps early  (window 320n..380n)
+*   440n       127 -> 0     (then 2.76 us, 17 tau, to settle)
 *   3.2u       0 -> 255     (rise window 3.2u..7.2u, 4 us > 2.5x the 1.5 us bound)
 *   7.2u       255 -> 0     (fall window 7.2u..11.2u)
 * No load of its own on vout: the spec lists vout in ua_pins, so every run is
@@ -38,14 +45,14 @@
 vdd vdd 0 {vdd}
 vss vss 0 0
 
-vb7 b7 0 pwl(0 0 19.95n 0 20.05n {vdd} 79.95n {vdd} 80.05n 0 3.1999u 0 3.2001u {vdd} 7.1999u {vdd} 7.2001u 0)
-vb6 b6 0 pwl(0 {vdd} 19.95n {vdd} 20.05n 0 79.95n 0 80.05n {vdd} 199.95n {vdd} 200.05n 0 3.1999u 0 3.2001u {vdd} 7.1999u {vdd} 7.2001u 0)
-vb5 b5 0 pwl(0 {vdd} 19.95n {vdd} 20.05n 0 79.95n 0 80.05n {vdd} 199.95n {vdd} 200.05n 0 3.1999u 0 3.2001u {vdd} 7.1999u {vdd} 7.2001u 0)
-vb4 b4 0 pwl(0 {vdd} 19.95n {vdd} 20.05n 0 79.95n 0 80.05n {vdd} 199.95n {vdd} 200.05n 0 3.1999u 0 3.2001u {vdd} 7.1999u {vdd} 7.2001u 0)
-vb3 b3 0 pwl(0 {vdd} 19.95n {vdd} 20.05n 0 79.95n 0 80.05n {vdd} 199.95n {vdd} 200.05n 0 3.1999u 0 3.2001u {vdd} 7.1999u {vdd} 7.2001u 0)
-vb2 b2 0 pwl(0 {vdd} 19.95n {vdd} 20.05n 0 79.95n 0 80.05n {vdd} 199.95n {vdd} 200.05n 0 3.1999u 0 3.2001u {vdd} 7.1999u {vdd} 7.2001u 0)
-vb1 b1 0 pwl(0 {vdd} 19.95n {vdd} 20.05n 0 79.95n 0 80.05n {vdd} 199.95n {vdd} 200.05n 0 3.1999u 0 3.2001u {vdd} 7.1999u {vdd} 7.2001u 0)
-vb0 b0 0 pwl(0 {vdd} 19.95n {vdd} 20.05n 0 79.95n 0 80.05n {vdd} 199.95n {vdd} 200.05n 0 3.1999u 0 3.2001u {vdd} 7.1999u {vdd} 7.2001u 0)
+vb7 b7 0 pwl(0 0 19.95n 0 20.05n {vdd} 79.95n {vdd} 80.05n 0 140.15n 0 140.25n {vdd} 200.15n {vdd} 200.25n 0 259.75n 0 259.85n {vdd} 319.75n {vdd} 319.85n 0 3.1999u 0 3.2001u {vdd} 7.1999u {vdd} 7.2001u 0)
+vb6 b6 0 pwl(0 {vdd} 19.95n {vdd} 20.05n 0 79.95n 0 80.05n {vdd} 139.95n {vdd} 140.05n 0 199.95n 0 200.05n {vdd} 259.95n {vdd} 260.05n 0 319.95n 0 320.05n {vdd} 439.95n {vdd} 440.05n 0 3.1999u 0 3.2001u {vdd} 7.1999u {vdd} 7.2001u 0)
+vb5 b5 0 pwl(0 {vdd} 19.95n {vdd} 20.05n 0 79.95n 0 80.05n {vdd} 139.95n {vdd} 140.05n 0 199.95n 0 200.05n {vdd} 259.95n {vdd} 260.05n 0 319.95n 0 320.05n {vdd} 439.95n {vdd} 440.05n 0 3.1999u 0 3.2001u {vdd} 7.1999u {vdd} 7.2001u 0)
+vb4 b4 0 pwl(0 {vdd} 19.95n {vdd} 20.05n 0 79.95n 0 80.05n {vdd} 139.95n {vdd} 140.05n 0 199.95n 0 200.05n {vdd} 259.95n {vdd} 260.05n 0 319.95n 0 320.05n {vdd} 439.95n {vdd} 440.05n 0 3.1999u 0 3.2001u {vdd} 7.1999u {vdd} 7.2001u 0)
+vb3 b3 0 pwl(0 {vdd} 19.95n {vdd} 20.05n 0 79.95n 0 80.05n {vdd} 139.95n {vdd} 140.05n 0 199.95n 0 200.05n {vdd} 259.95n {vdd} 260.05n 0 319.95n 0 320.05n {vdd} 439.95n {vdd} 440.05n 0 3.1999u 0 3.2001u {vdd} 7.1999u {vdd} 7.2001u 0)
+vb2 b2 0 pwl(0 {vdd} 19.95n {vdd} 20.05n 0 79.95n 0 80.05n {vdd} 139.95n {vdd} 140.05n 0 199.95n 0 200.05n {vdd} 259.95n {vdd} 260.05n 0 319.95n 0 320.05n {vdd} 439.95n {vdd} 440.05n 0 3.1999u 0 3.2001u {vdd} 7.1999u {vdd} 7.2001u 0)
+vb1 b1 0 pwl(0 {vdd} 19.95n {vdd} 20.05n 0 79.95n 0 80.05n {vdd} 139.95n {vdd} 140.05n 0 199.95n 0 200.05n {vdd} 259.95n {vdd} 260.05n 0 319.95n 0 320.05n {vdd} 439.95n {vdd} 440.05n 0 3.1999u 0 3.2001u {vdd} 7.1999u {vdd} 7.2001u 0)
+vb0 b0 0 pwl(0 {vdd} 19.95n {vdd} 20.05n 0 79.95n 0 80.05n {vdd} 139.95n {vdd} 140.05n 0 199.95n 0 200.05n {vdd} 259.95n {vdd} 260.05n 0 319.95n 0 320.05n {vdd} 439.95n {vdd} 440.05n 0 3.1999u 0 3.2001u {vdd} 7.1999u {vdd} 7.2001u 0)
 
 xdut b7 b6 b5 b4 b3 b2 b1 b0 vout vdd vss r2r_dac_analog
 
@@ -77,6 +84,47 @@ let gwin = (tt ge 80n) * (tt le 140n)
 let exc = ((vo - ghi)*(vo gt ghi) + (glo - vo)*(vo lt glo)) * gwin
 meas tran glitch_energy_down integ exc from=80n to=140n
 let glitch_peak_down = vecmax(exc)
+
+* skewed glitches: MSB 200 ps late (140n up, 200n down) and early (260n up,
+* 320n down), each in its own 60 ns window
+meas tran gvi3 find v(vout) at=139.9n
+meas tran gvf3 find v(vout) at=199.9n
+let ghi = (gvi3 gt gvf3)*gvi3 + (gvi3 le gvf3)*gvf3
+let glo = (gvi3 gt gvf3)*gvf3 + (gvi3 le gvf3)*gvi3
+let gwin = (tt ge 140n) * (tt le 200n)
+let exc = ((vo - ghi)*(vo gt ghi) + (glo - vo)*(vo lt glo)) * gwin
+meas tran glitch_energy_up_skew_p200p integ exc from=140n to=200n
+let gpk3 = vecmax(exc)
+meas tran gvi4 find v(vout) at=199.9n
+meas tran gvf4 find v(vout) at=259.9n
+let ghi = (gvi4 gt gvf4)*gvi4 + (gvi4 le gvf4)*gvf4
+let glo = (gvi4 gt gvf4)*gvf4 + (gvi4 le gvf4)*gvi4
+let gwin = (tt ge 200n) * (tt le 260n)
+let exc = ((vo - ghi)*(vo gt ghi) + (glo - vo)*(vo lt glo)) * gwin
+meas tran glitch_energy_down_skew_p200p integ exc from=200n to=260n
+let gpk4 = vecmax(exc)
+meas tran gvi5 find v(vout) at=259.9n
+meas tran gvf5 find v(vout) at=319.9n
+let ghi = (gvi5 gt gvf5)*gvi5 + (gvi5 le gvf5)*gvf5
+let glo = (gvi5 gt gvf5)*gvf5 + (gvi5 le gvf5)*gvi5
+let gwin = (tt ge 260n) * (tt le 320n)
+let exc = ((vo - ghi)*(vo gt ghi) + (glo - vo)*(vo lt glo)) * gwin
+meas tran glitch_energy_up_skew_m200p integ exc from=260n to=320n
+let gpk5 = vecmax(exc)
+meas tran gvi6 find v(vout) at=319.9n
+meas tran gvf6 find v(vout) at=379.9n
+let ghi = (gvi6 gt gvf6)*gvi6 + (gvi6 le gvf6)*gvf6
+let glo = (gvi6 gt gvf6)*gvf6 + (gvi6 le gvf6)*gvi6
+let gwin = (tt ge 320n) * (tt le 380n)
+let exc = ((vo - ghi)*(vo gt ghi) + (glo - vo)*(vo lt glo)) * gwin
+meas tran glitch_energy_down_skew_m200p integ exc from=320n to=380n
+let gpk6 = vecmax(exc)
+let gpk = vector(4)
+let gpk[0] = gpk3
+let gpk[1] = gpk4
+let gpk[2] = gpk5
+let gpk[3] = gpk6
+let glitch_peak_skew_max = vecmax(gpk)
 
 * rise 0 -> 255 at 3.2u, window to 7.2u
 meas tran v0r find v(vout) at=3.1999u
@@ -117,6 +165,11 @@ echo "glitch_energy_up = $&glitch_energy_up"
 echo "glitch_energy_down = $&glitch_energy_down"
 echo "glitch_peak_up = $&glitch_peak_up"
 echo "glitch_peak_down = $&glitch_peak_down"
+echo "glitch_energy_up_skew_p200p = $&glitch_energy_up_skew_p200p"
+echo "glitch_energy_up_skew_m200p = $&glitch_energy_up_skew_m200p"
+echo "glitch_energy_down_skew_p200p = $&glitch_energy_down_skew_p200p"
+echo "glitch_energy_down_skew_m200p = $&glitch_energy_down_skew_m200p"
+echo "glitch_peak_skew_max = $&glitch_peak_skew_max"
 .endc
 
 .end

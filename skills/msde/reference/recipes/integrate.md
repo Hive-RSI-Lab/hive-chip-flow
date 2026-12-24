@@ -39,10 +39,9 @@ released sides.
 - The integrator edits only `{ws}/tb/`. A name mismatch or a defect inside
   either side goes back to that side's own router as a finding.
 - A side re-released after a fix needs nothing declared here:
-  `top_harden` hashes `digital/rtl` and `analog/layout`, and `top_drc` and
-  `top_lvs` hash its GDS, so the stale map re-runs them. A change to the
-  digital spec or the analog sizing alone is not hashed - re-run
-  `top_harden` by hand after one.
+  `top_harden` hashes the digital side's RTL and spec and the analog
+  side's layout, netlist, sizing and spec, and `top_drc` and `top_lvs`
+  hash its GDS, so the stale map re-runs them.
 
 ## Mechanics
 

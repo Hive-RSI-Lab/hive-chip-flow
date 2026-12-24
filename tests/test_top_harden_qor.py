@@ -40,6 +40,10 @@ def _msde_ws(tmp_path: Path, monkeypatch) -> Path:
     monkeypatch.setattr(check_top_harden, "assemble",
                         lambda w: (ws / "top", spec))
     monkeypatch.setattr(check_top_harden, "unpowered_supplies", lambda m: [])
+    # #700's em_ir bench and feed solve need real tools: tests/test_feedlib.py
+    monkeypatch.setattr(check_top_harden, "macro_supply_ma", lambda w, s: {})
+    monkeypatch.setattr(check_top_harden, "feed_check",
+                        lambda *a: ({}, []))
     return ws
 
 

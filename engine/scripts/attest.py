@@ -271,15 +271,19 @@ def _boundary_not_applicable(ws: Path) -> str | None:
 V1_LATER_GATES = ("boundary", "top_erc", "top_stress")
 
 
-def owed_gates(ws: Path, skill: str, imap: dict | None = None) -> list[str]:
+def owed_gates(ws: Path, skill: str, imap: dict | None = None,
+               release: bool = False) -> list[str]:
     """applicable_gates, less `boundary`, `top_erc` and `top_stress` for a
     released block that engine/lib/boundary.py's V1_BLOCKS names while it is
     still on interface version 1: all three came after those blocks were
     released.
     That list is two names a test pins, not a carve-out a block can opt
-    into: each block leaves it by moving to version 2."""
+    into: each block leaves it by moving to version 2.
+    With `release` (check_release, #481) the carve-out does not apply: a
+    new release owes every applicable gate, so a version-1 block cannot be
+    released again without being measured at the boundary."""
     gates = applicable_gates(skill, imap)
-    if skill != "msde" or not boundary.is_v1_block(ws):
+    if release or skill != "msde" or not boundary.is_v1_block(ws):
         return gates
     import yaml
     try:
@@ -400,7 +404,28 @@ def gate_check(ws: Path, skill: str, gate: str, data: dict,
     return result
 
 
-def build(ws: Path, max_report_age_h: float = 24.0) -> tuple[dict | None, list[str]]:
+def v1_carve_out_problem(ws: Path, skill: str,
+                         imap: dict | None = None) -> str | None:
+    """At release, the gates a version-1 block's carve-out drops from
+    owed_gates, as a problem naming the block and those gates (#481), or
+    None when the release list and the day-to-day list are the same."""
+    everyday = set(owed_gates(ws, skill, imap))
+    skipped = [g for g in owed_gates(ws, skill, imap, release=True)
+               if g not in everyday]
+    if not skipped:
+        return None
+    code = "v1_carve_out_at_release"
+    return (f"{code}: {Path(ws).name} is on interface version 1, which "
+            f"lets it skip {', '.join(skipped)}; move interface.yaml to "
+            f"version {boundary.TYPED_VERSION} and pass them before release")
+
+
+def build(ws: Path, max_report_age_h: float = 24.0,
+          release: bool = False) -> tuple[dict | None, list[str]]:
+    """The attestation body, or None and the problems. `release` (only
+    check_release sets it) owes the full gate list with no version-1
+    carve-out, and refuses `v1_carve_out_at_release` for a block that
+    used it (#481)."""
     state_path = ws / "state.json"
     data = checklib.load_json(state_path, "state.json")
     skill = data.get("skill")
@@ -415,8 +440,12 @@ def build(ws: Path, max_report_age_h: float = 24.0) -> tuple[dict | None, list[s
         return None, [str(exc)]
     checks = [gate_check(ws, skill, g, data, imap, fresh, waivers,
                          skill_rows.get(g))
-             for g in owed_gates(ws, skill, imap)]
+             for g in owed_gates(ws, skill, imap, release=release)]
     problems = []
+    if release:
+        carve_out = v1_carve_out_problem(ws, skill, imap)
+        if carve_out:
+            problems.append(carve_out)
     for c in checks:
         if c.get("ok"):
             continue

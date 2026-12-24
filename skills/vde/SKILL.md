@@ -238,7 +238,7 @@ On gate fail (exit 1, result JSON has `failing` with a `kind`/`file`/
    | testbench | tb_edit | tb/ moved - re-run sim, mutate, cover |
    | holdout_stimulus | holdout_stimulus_edit | holdout/ stimulus moved (re-run holdout, cover); `--baseline pre-fix-holdout-a<attempt>` is required, and the edit is refused if an assert, bound or expected value moved (check_holdout_edit.py) |
    | formal | formal_edit | formal/ moved - re-run formal, mutate |
-   | formal | spec_formal_edit | only spec.yaml's `formal:` key moved (depth, cover_depth) - re-run formal, cover, xprop, mutate; declare both classes when formal/ moved too |
+   | formal | spec_formal_edit | only spec.yaml's `formal:` key moved (depth, cover_depth) - re-run formal, cover, xprop, mutate, and release last; declare both classes when formal/ moved too |
    | synth | rtl_edit | a synth finding is almost always an RTL fix (fix_dispatch's own guidance) - the edit still lands in rtl/ |
    | cdc | rtl_edit, or cdc_waiver_edit for `spec/cdc.yaml` | add the synchroniser or fix the gate in rtl/; a waiver or a port's domain is a design claim for the person, hold 2 |
    | fpga | rtl_edit | pipeline or fix the RTL; a slower clock is a spec edit, the person's, hold 2 |
@@ -370,9 +370,20 @@ Spawn tiers (mirrors `/hwde`'s escalate-never-silently-downgrade rule):
 
 | tier | roles |
 |---|---|
-| fable/high | spec-writer, architect (novel-block judgment; no web tools) |
+| opus/xhigh | spec-writer, architect (novel-block judgment; no web tools) |
 | opus/high | tb-writer, property-writer (fresh context, spec only), rtl-writer, fixer, optimiser |
-| fable/high | reviewer (fresh context, gate table + disposition only) |
+| opus/xhigh | reviewer (fresh context, gate table + disposition only) |
+
+The opus/xhigh rows were fable/high; opus/xhigh is the substitution the
+rule below gives that tier, not a separate Opus measurement. Fable is your
+call per spawn, not a tier. Give a spawn Fable when you judge it needs it
+(for example, an Opus attempt at the same step on this block fell short, or
+it is the block's hardest call) and say why in the ledger: `state.py spawn
+--workspace <ws> --role <r> --model fable --effort <e> --phase <p> --note
+"why"`. Fable one effort step below a row's Opus effort counts as that row
+(fable/high for an opus/xhigh role). No role requires Fable and none
+forbids it. Its per-token rate is well above Opus's: Fable given to every
+reviewer by habit spends a large share of a run's usage there.
 
 If a tier's model is unavailable, substitute the nearest available model
 one effort step up and record the substitution in the spawn ledger. Never

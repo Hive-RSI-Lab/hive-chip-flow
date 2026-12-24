@@ -87,7 +87,13 @@ layout with a single MIM device it died on 29 of 30 runs of the same GDS.
 kpex's FasterCap writer lists the devices before removing them. On every
 release the 2.5D writer is handed a copy of the netlist with those capacitor
 devices already taken out, listed first, so its own walk finds none to
-remove. The netlist it writes is the same. A writer that is gone exits 3."""
+remove. The netlist it writes is the same. A writer that is gone exits 3.
+
+With FIELD_INPUT_FLAG (`--fastercap-input-only`, this runner's own) kpex
+writes the FasterCap input of the same layout and stops: no 2.5D, no solve
+(fieldref.py runs the solver itself). kpex has no such option, so the method
+that would run the solve is replaced; a kpex without it exits 3. The
+gate-poly share is not measured then, since the 2.5D hooks never fire."""
 import copy
 import json
 import os
@@ -95,6 +101,11 @@ import shutil
 import sys
 
 NONE = 1e-6  # kpex divides by a capacitance: a zero is "none" this way
+
+
+# this runner's own flag: write the FasterCap input and stop (docstring)
+FIELD_INPUT_FLAG = "--fastercap-input-only"
+FIELD_INPUT_ARGS = ["--fastercap", "--tool_version_checks", "off"]
 
 
 def fail(msg: str) -> None:
@@ -503,6 +514,30 @@ class GatePolyShare:
                 "pairs": pairs}
 
 
+def input_only(args: list[str]) -> tuple[list[str], bool]:
+    """kpex's arguments with FIELD_INPUT_FLAG turned into kpex's own, and
+    whether it was there."""
+    if FIELD_INPUT_FLAG not in args:
+        return args, False
+    return ([a for a in args if a != FIELD_INPUT_FLAG] + FIELD_INPUT_ARGS,
+            True)
+
+
+def skip_solve(cls) -> None:
+    """Make KpexCLI class `cls` stop once the FasterCap input is written.
+    It still checks that its solver is a file, so it is given this python;
+    nothing runs it."""
+    if not callable(getattr(cls, "run_fastercap_extraction", None)):
+        fail("kpex has no KpexCLI.run_fastercap_extraction to leave out: "
+             "a new release, whose FasterCap input step has to be re-read")
+    os.environ["KPEX_FASTERCAP_EXE"] = sys.executable
+
+    def written(self, args, pex_context, lst_file):
+        print(f"kpex_runner: FasterCap input at {lst_file}")
+
+    cls.run_fastercap_extraction = written
+
+
 def write_excluded(work: str, data: dict) -> None:
     os.makedirs(work, exist_ok=True)
     with open(os.path.join(work, EXCLUDED), "w", encoding="utf-8") as f:
@@ -523,9 +558,13 @@ def main() -> int:
     with open(cfg.tech_pb_json_path, encoding="utf-8") as f:
         tech = json.load(f)
     from klayout_pex.__main__ import main as kpex_main
+    kpex_args, field_input = input_only(sys.argv[2:])
+    if field_input:
+        from klayout_pex.kpex_cli import KpexCLI
+        skip_solve(KpexCLI)
     if release(lvs, tech) == "0.6":
         # upstream counts gate poly and files metal5 itself (docstring)
-        sys.argv = ["kpex", *upstream_args(sys.argv[2:])]
+        sys.argv = ["kpex", *upstream_args(kpex_args)]
         shutil.rmtree(work, ignore_errors=True)
         shutil.copytree(os.path.dirname(cfg.pex_lvs_script_path), work)
         for rel, old, new in DECK_EDITS_06:
@@ -537,6 +576,8 @@ def main() -> int:
         rc = kpex_main()
         if share.errors:
             fail("kpex 0.6 hook: " + "; ".join(share.errors[:5]))
+        if field_input:
+            return rc
         if rc in (0, None) and share.cells == 0:
             fail("kpex 0.6 hook: extract_cell never ran, so the gate-poly "
                  "share magic leaves out was not measured")
@@ -559,7 +600,7 @@ def main() -> int:
                           "rule": "none: the patched tech's PolyGate",
                           "pairs": []})
     whitebox_fix()
-    sys.argv = ["kpex", *sys.argv[2:]]
+    sys.argv = ["kpex", *kpex_args]
     return kpex_main()
 
 

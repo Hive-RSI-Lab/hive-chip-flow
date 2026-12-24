@@ -506,6 +506,11 @@ def _norm_harden_signoff(path: Path, with_runs: bool = True) -> bytes:
     return b"harden\0" + b"".join(h_parts)
 
 
+def _norm_harden_own(path: Path) -> bytes:
+    """A harden/ dir's own files alone: its runs have kinds of their own."""
+    return _norm_harden_signoff(path, with_runs=False)
+
+
 def _norm_dir_text(path: Path) -> bytes:
     """All files under a directory, name-sorted, each EOL-normalized. Only
     defined for directories (rtl/, tb/, holdout/, ...); a file input raises
@@ -570,6 +575,7 @@ NORMALIZERS = {
     "json_canonical_sans_macro_timing": _norm_json_canonical_sans_macro_timing,
     "json_canonical_sans_roots": _norm_json_canonical_sans_roots,
     "harden_signoff": _norm_harden_signoff,
+    "harden_own": _norm_harden_own,
     "dir_text": _norm_dir_text,
     "pex_netlists": _norm_pex_netlists,
 }

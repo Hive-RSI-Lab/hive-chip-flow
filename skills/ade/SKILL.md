@@ -120,7 +120,7 @@ P6 -> done and never visits P7/P8.
 | sim_tt | P4 | every `.measure` inside its bound at typical | netlist/, tb/, sizing |
 | sim_pvt | P4 | every measure inside its bound at every corner (the default five, never fewer, or the spec's own PVT grid) | netlist/, tb/, sizing |
 | bench_strength | P4 | every device mutant (size doubled, connection removed, type flipped, bias halved; a B source's output stuck and gain halved; a capacitor halved and removed) pushes a measure out; a declared device no mutant covers fails it, an undeclared one is a warning, and `devices_mutated` of `devices_total` says how much ran | netlist/, tb/, spec devices |
-| mc | P4 | Monte Carlo at tt and at each bench's worst sim_pvt corner, only when `mc.enabled: true`: the yield's Clopper-Pearson lower bound at `mc.confidence` (default 0.95) >= `mc.yield_min` (`runs` left out is sized from it), each measure's mean, sigma and Cpk reported, a measure's `sigma_max` (an offset sigma) held to the sample sigma and its chi-square upper bound, a measure marked `statistical: none` (a nominal check, with its `mc_waiver`) left out, and every `below_spread` ruling sigma met; an `m=N` MOS or bipolar gets `par=N` in the MC deck, or the PDK gives it one unit's mismatch, and an `m=N` on a user subckt carries down to the devices inside (a subckt defined elsewhere is listed `unhandled` in `par_added`); an nplus_u/pplus_u/npolyf_u/ppolyf_u resistor gets the PDK's Xyce mismatch term (0.7071*A_R/sqrt(W*L), listed in `res_mismatch`), and a resistor with no documented term (rm*, tm*, nwell, `*_s`, ppolyf_u_1k/2k/3k) is listed `no_term` and named when MC cannot move the result | netlist/, tb/, spec mc, spec/mutant_rulings.yaml |
+| mc | P4 | Monte Carlo at tt and at each bench's worst sim_pvt corner, only when `mc.enabled: true`: the yield's Clopper-Pearson lower bound at `mc.confidence` (default 0.95) >= `mc.yield_min` (`runs` left out is sized from it), each measure's mean, sigma and Cpk reported, a measure's `sigma_max` (an offset sigma) held to the sample sigma and its chi-square upper bound, a measure marked `statistical: none` (a nominal check, with its `mc_waiver`) left out, and every `below_spread` ruling sigma met; an `m=N` MOS or bipolar gets `par=N` in the MC deck, or the PDK gives it one unit's mismatch, and an `m=N` on a user subckt carries down to the devices inside (a subckt defined elsewhere is listed `unhandled` in `par_added`); an nplus_u/pplus_u/npolyf_u/ppolyf_u resistor gets the PDK's Xyce mismatch term (0.7071*A_R/sqrt(W*L), listed in `res_mismatch`), and a resistor with no documented term (rm*, tm*, nwell, `*_s`, ppolyf_u_1k/2k/3k) is listed `no_term` and named when MC cannot move the result; finished samples are kept in `log/mc.samples.jsonl` and read back on the same inputs (`--fresh` simulates all), one that hits the time limit runs once more at 4x it, and a yield only such time-outs hold down is `yield_unscored`, not a sizing miss | netlist/, tb/, spec mc, spec/mutant_rulings.yaml |
 | drc | P5 | 0 findings from klayout's GF180 signoff deck (magic DRC is not run) | layout/gen_<block>.py |
 | lvs | P5 | netgen: the generated layout matches `netlist/<block>.cir` at its sizing | layout/, netlist/, sizing |
 | erc | P5 | CVC on the extracted layout: no unwaived device over its rating (gate oxide, junctions), wrong well or bulk tie, floating gate or forward-biased diode; pins at `supply.vdd`, or `erc_nets`; waivers in `spec/erc_waivers.yaml` need a reason and an owner | layout/, spec/erc_waivers.yaml |
@@ -133,8 +133,8 @@ drc, lvs, erc, layout_match, pex_sim and em_ir each rebuild the GDS from the gen
 Every gate that runs ngspice cuts a run off at its default limit (60 s;
 30 s for netlist_lint, 120 s for pex_sim and em_ir). A block whose benches are slow, such
 as a pex bench on a large RC netlist, sets `sim_timeout_s: {<gate>: <seconds>}`
-in spec.yaml, up to 3600; spec_lint checks it and the gate reads it. A run past
-the limit is never a pass.
+in spec.yaml, up to 3600; spec_lint checks it and the gate reads it. pex_sim's
+half-step rerun gets twice the limit. A run past the limit is never a pass.
 
 ## Run start / resume
 
@@ -186,11 +186,11 @@ On gate fail (exit 1, `failing` findings with `kind`/`file`/`module`):
 
    | fixer domain | files | declare | then re-run |
    |---|---|---|---|
-   | netlist | netlist/ | `netlist_edit` | every analog gate from netlist_lint |
-   | sizing | sizing/sizing.yaml | `sizing_edit` (or `netlist_edit` when the fixer moved a value in netlist/) | sim_tt, sim_pvt, bench_strength, mc; lvs, pex_sim once a layout exists |
-   | testbench | tb/ | nothing - ade has no bench edit class; the tb/ hash stales what reads it | spec_lint (its bench cross-check is not hashed), then the failed gate and every P4 gate after it |
-   | testbench | layout_ref/ | `layout_code_edit` (the hash stales pex_sim and em_ir too) | pex_sim, em_ir |
-   | layout | layout/gen_<block>.py | `layout_code_edit` | drc, lvs, erc, layout_match, pex_sim, em_ir |
+   | netlist | netlist/ | `netlist_edit` | every analog gate, spec_lint first |
+   | sizing | sizing/sizing.yaml | `sizing_edit` (or `netlist_edit` when the fixer moved a value in netlist/) | netlist_lint, sim_tt, sim_pvt, bench_strength, mc; drc, lvs, erc, layout_match, pex_sim, em_ir once a layout exists |
+   | testbench | tb/ | nothing - ade has no bench edit class; the tb/ hash stales what reads it | spec_lint and netlist_lint (both hash tb/), then the failed gate and every P4 gate after it |
+   | testbench | layout_ref/ | `layout_code_edit` (the hash stales spec_lint, pex_sim and em_ir too) | spec_lint, pex_sim, em_ir |
+   | layout | layout/gen_<block>.py | `layout_code_edit` | spec_lint, drc, lvs, erc, layout_match, pex_sim, em_ir |
 
    An edit to spec.yaml's `macro_timing:` block alone (the macro's clock
    figures, written for /msde) is `macro_timing_edit`, not `spec_edit`: it
@@ -221,7 +221,10 @@ On gate fail (exit 1, `failing` findings with `kind`/`file`/`module`):
 - **An LVS mismatch is fixed in the generator**, to match `netlist/` and
   `sizing/`, never the other way round.
 - **`pex_sim`'s `measure_out_of_bounds` is the layout's** (parasitics the
-  routing added); `measure_missing` is the pex bench's.
+  routing added); `measure_missing` is the pex bench's, and so are
+  `tran_step_unconverged` (a measure that moves when the bench's
+  transient max step is halved: a finer step, never a wider bound) and
+  `pex_step_unresolved`.
 - **`release`'s `gate_not_ready`** is attest.py's coverage refusal, not a
   defect: read which gate is missing or stale and re-enter its phase.
 - **A topology that cannot meet the spec at any size** (optimise tops out
@@ -275,8 +278,19 @@ spawn --workspace <ws> --role <r> --model <m> [--effort <e>] --phase <p>`.
 
 | tier | roles |
 |---|---|
-| fable/high | spec-writer, analog-designer in TOPOLOGY MODE, reviewer (fresh context) |
+| opus/xhigh | spec-writer, analog-designer in TOPOLOGY MODE, reviewer (fresh context) |
 | opus/high | bench-writer (fresh context, from the spec only), analog-designer in NETLIST MODE, layout-writer, layout-fixer, fixer, optimiser |
+
+The opus/xhigh row was fable/high; opus/xhigh is the substitution the rule
+below gives that tier, not a separate Opus measurement. Fable is your call
+per spawn, not a tier. Give a spawn Fable when you judge it needs it (for
+example, an Opus attempt at the same step on this block fell short, or it
+is the block's hardest call) and say why in the ledger: `state.py spawn
+--workspace <ws> --role <r> --model fable --effort <e> --phase <p> --note
+"why"`. Fable one effort step below a row's Opus effort counts as that row
+(fable/high for an opus/xhigh role). No role requires Fable and none
+forbids it. Its per-token rate is well above Opus's: Fable given to every
+reviewer by habit spends a large share of a run's usage there.
 
 If a tier's model is unavailable, substitute the nearest model one effort
 step up and record it in the spawn ledger. Never silently drop a tier.
@@ -308,7 +322,10 @@ layout-fixer read `netlist/` and `sizing/` and edit only `layout/`.
 - **`pex_sim` benches magic only, and RC corners are opt-in.** klayout_pex
   2.5D checks magic's C (labelled nets and probed pairs within 20%, else
   `pex_extractors_disagree`) but is never benched, and it skips a net over
-  an N-well, where it models no well. The bench runs at the spec's `pex_corners`, default typical,
+  an N-well, where it models no well. A FasterCap field solve holds each pair
+  of labelled nets to 20% too, as a warning (`pex_field_reference_disagree`):
+  read `field_reference.status` in the report, since "unrun" (a layout over
+  46 um, a solve that did not finish) is not agreement. The bench runs at the spec's `pex_corners`, default typical,
   slow/hot and sim_pvt's worst per measure, so those corners move the devices,
   not the extracted wire R and C. `pex_rc_corners` opts into the PDK's real RC
   corners: one extraction per magic variant (hrhc, lrlc, hrlc, lrhc), each run
@@ -330,14 +347,14 @@ layout-fixer read `netlist/` and `sizing/` and edit only `layout/`.
   nothing and gates nothing. A difference is a question about the bench
   (an ngspice-only default, a time-step-sensitive measure), not a verdict.
   docs/xsim.md has the translation and results.
-- **`spec_lint` checks `post_layout_bounds` against the pex sidecar, but
-  does not hash the sidecar.** Once `layout_ref/<block>_pex_tb.bounds.json`
+- **`spec_lint` goes stale each time a file it checks the spec against
+  appears.** It hashes netlist/, tb/ and layout_ref/ beside the spec, so a
+  pass recorded at P1 reads stale once the netlist, the benches or the pex
+  bench is written: re-run it then. Once `layout_ref/<block>_pex_tb.bounds.json`
   exists, spec_lint fails a measure on one side only, a bound whose min,
   max, pad or corner scope differs (`bench_bound_value_mismatch` and kin,
   naming the measure), and a sidecar with no `post_layout_bounds` at all.
-  `pex_sim` still reads only the sidecar. spec_lint's only input stays
-  `spec_yaml`, so a sidecar edit stales `pex_sim` but not a recorded
-  spec_lint pass: re-run spec_lint after the bench-writer's PEX mode.
+  `pex_sim` still reads only the sidecar.
 - **`optimise` has one objective.** `optimise.py start` accepts
   `--objective margin` only; power needs a power measure no rung has yet.
   `numeric` scores trials at typical and reports the winner's full-corner
