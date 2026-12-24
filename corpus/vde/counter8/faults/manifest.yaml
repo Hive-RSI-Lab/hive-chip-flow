@@ -100,6 +100,12 @@ faults:
     gate: timing
     plant: plant_timing_min_period.py
     expect: {status: fail, kind: min_period_violation}
+  # #534: an AND clock gate whose falling-edge enable needs more setup
+  # margin at the non-tt corners than half a period leaves; flops close
+  - name: timing_clock_gate_enable_late
+    gate: timing
+    plant: plant_timing_clock_gating.py
+    expect: {status: fail, kind: clock_gating_violation}
   - name: drc_metal_spacing_violation
     gate: drc
     plant: plant_drc.py
