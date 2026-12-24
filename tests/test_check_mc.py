@@ -290,6 +290,17 @@ CHANGES = {
         "* two\n"),
     "spaced_path": lambda f: (f["top"] / "my models" / "a.inc").write_text(
         "* two\n"),
+    # a file in tb/ and a file beside the netlist that no include names
+    "tb": lambda f: (f["bench"].parent / "wave.txt").write_text("0 1\n"),
+    "netlist_data": lambda f: (f["net"].parent / "table.txt").write_text(
+        "0 1\n"),
+    "pdk_version": lambda f: (f["pdk"] / "SOURCES").write_text("two\n"),
+    # the ways ngspice lets an include be written
+    **{name: lambda f, name=name: (f["top"] / name).write_text("* two\n")
+       for name in ("semi.inc", "it's.inc", "word.lib", "home.inc")},
+    # one corner's file: the path has the corner's name in it
+    "corner_include": lambda f: [
+        p.write_text("* two\n") for p in f["top"].glob("at_*.inc")],
     "bench_include": lambda f: (f["top"] / "bench.inc").write_text(
         "* two\n" + (f["top"] / "bench.inc").read_text()),
     # an include ngspice finds in the folder it runs in, not beside its file
@@ -337,9 +348,19 @@ def test_a_changed_input_reads_no_kept_sample_back(
     (f["pdk"] / "libs.ref" / "cells.spice").write_text("* one\n")
     (f["net"].parent / "part.inc").write_text(".include ../../a.inc\n")
     f["net"].write_text(".include part.inc\n" + f["net"].read_text())
+    (f["pdk"] / "SOURCES").write_text("one\n")
+    for name in ("semi.inc", "it's.inc", "home.inc"):
+        (f["top"] / name).write_text("* one\n")
+    (f["top"] / "word.lib").write_text(".lib sec\n* one\n.endl\n")
+    monkeypatch.setenv("HOME", str(f["top"]))
+    for process in ("typical", "ff", "ss", "sf", "fs"):
+        (f["top"] / f"at_{process}.inc").write_text("* one\n")
     # the decks run in <ws>/log/mc
     bench.write_text(bench.read_text().replace(
         ".end", ".include '../../../bench.inc'\n"
+        ".include ../../../semi.inc; note\n.include ../../../it's.inc\n"
+        ".library ../../../word.lib sec\n.include ~/home.inc\n"
+        ".include '../../../at_{{CORNER}}.inc'\n"
         ".include '{{PDK}}/libs.ref/cells.spice'\n.end", 1))
     run_mc(ws, capsys)
     _, out = run_mc(ws, capsys)
@@ -373,6 +394,8 @@ def test_the_scoring_code_is_every_module_a_run_goes_through():
     b'{"key": "k", "measures": null, "violations": [], "cpu_s": 1}',
     b'{"key": "k", "measures": {}, "violations": ["x"], "cpu_s": 1}',
     b'{"key": "k", "measures": {}, "violations": [], "cpu_s": NaN}',
+    b'{"key": "k", "measures": {}, "violations": [], "cpu_s": 1'
+    + b"0" * 400 + b"}", b"[" * 100000,
     b'{"key": ["k"], "measures": {}, "violations": [], "cpu_s": 1}'])
 def test_a_line_that_is_no_sample_is_dropped(tmp_path, line):
     path = tmp_path / "mc.samples.jsonl"
@@ -391,6 +414,32 @@ def test_a_shared_file_that_cannot_be_written_is_not_used(
     assert check_mc.samples_file(tmp_path) == (
         tmp_path / check_mc.SAMPLES_REL, None)
     assert "can't write" in capsys.readouterr().err
+
+
+def test_a_shared_file_that_turns_unwritable_later_is_not_used(
+        tmp_path, monkeypatch, capsys):
+    # its lock can be taken, but the file itself is a folder
+    ws = make_ws(tmp_path, "mc: {enabled: true, runs: 6, yield_min: 0.1}\n")
+    shared = tmp_path / "shared" / "mc.samples.jsonl"
+    shared.mkdir(parents=True)
+    monkeypatch.setenv(check_mc.SAMPLES_ENV, str(shared))
+    monkeypatch.setattr(sim_run, "EDA_BIN", make_slow_eda(
+        tmp_path, passing(), {}))
+    code, _ = run_mc(ws, capsys)
+    assert code == 0 and (ws / check_mc.SAMPLES_REL).is_file()
+
+
+def test_a_deck_whose_include_is_not_found_keeps_no_sample(
+        tmp_path, monkeypatch, capsys):
+    ws = make_ws(tmp_path, "mc: {enabled: true, runs: 6, yield_min: 0.1}\n")
+    bench = sim_run.find_benches(ws)[0][0]
+    bench.write_text(bench.read_text().replace(
+        ".end", ".include '../../../gone.inc'\n.end", 1))
+    monkeypatch.setattr(sim_run, "EDA_BIN", make_slow_eda(
+        tmp_path, passing(), {}))
+    for _ in range(2):
+        code, out = run_mc(ws, capsys)
+        assert code == 0 and out["reused_samples"] == 0
 
 
 def test_a_measure_made_nominal_only_reads_no_kept_sample_back(
