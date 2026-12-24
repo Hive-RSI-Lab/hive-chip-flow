@@ -69,15 +69,25 @@
 * capacitance on the ring slows the top of the range, and the 200 MHz lock
 * point lives there. vco_f_lo_mhz is printed for the layout-fixer, unbounded.
 *
-* spo_ps, the static phase offset, is measured as in
-* tb/pll_analog_overlap_tb.cir: pfd_up and pfd_dn pulse high together for
-* 1 ns every 40 ns with vctrl held, the third event's net charge q3 is taken
-* from i(vvc), the fourth has UP 200 ps longer (vupx rises as vup falls), and
-* spo_ps = 200 ps * q3 / (q4 - q3). Positive when the pump pushes net charge
-* into vctrl. Largest size of vctrl = 0.3, 1.65 and 3.0 V, with its sign.
-* Wires move it: they delay UP and DN by different amounts. A pump that adds
-* under 0.2 fC for the 200 ps (1 uA) is dead and prints no spo_ps, so
-* pex_sim refuses it with measure_missing.
+* spo_ps, the static phase offset: pfd_up and pfd_dn pulse high together for
+* 1 ns every 40 ns with vctrl held at vdd/2, and spo_ps is the net charge a
+* pulse pair leaves in vctrl over the pump current that takes it out again
+* (idn for a net UP charge, iup for a net DN one). Positive when the pump
+* pushes net charge into vctrl. Wires move it: they delay UP and DN by
+* different amounts.
+*   The VCO cannot be stopped without the pump (pll_en turns off both), and
+* through the wires it couples tens of fC in and out of vctrl every period,
+* where 1 fC is some 70 ps. So the charge is taken between two rising edges
+* of vco_out, around two pulse pairs, with the running charge averaged over
+* the VCO period after each edge, and the same charge from a second run with
+* no pulses is taken off. A fixed time window reads the VCO's phase instead:
+* on one extracted layout it gave -413 ps at a 4 ps step and -94 ps at 2 ps.
+* Without the averaging, 3 ps of error in an edge moves spo_ps by up to 15
+* ps, the coupled current being over 100 uA at the edge.
+*   A pump under 1 uA either way, or a VCO too slow for a whole period
+* between two pulse pairs, prints no spo_ps, so pex_sim refuses it with
+* measure_missing. The two ends of the vctrl range and the corners are
+* tb/pll_analog_overlap_tb.cir's, on the schematic.
 .include '{pdk}/libs.tech/ngspice/design.spice'
 .lib '{pdk}/libs.tech/ngspice/sm141064.spice' typical
 .lib '{pdk}/libs.tech/ngspice/sm141064.spice' res_typical
@@ -88,8 +98,7 @@
 vdd_src  vdd      0 dc 3.3
 vss_src  vss      0 dc 0
 ven      pll_en   0 dc 3.3
-vup      pfd_up   upx dc 0 pulse(0 0 20n 100p 100p 1n 40n)
-vupx     upx      0 dc 0 pulse(0 0 141.1n 100p 100p 100p 1)
+vup      pfd_up   0 dc 0 pulse(0 0 20n 100p 100p 1n 40n)
 vdn      pfd_dn   0 dc 0 pulse(0 0 20n 100p 100p 1n 40n)
 vt0      cp_trim0 0 dc 0
 vt1      cp_trim1 0 dc 0
@@ -165,36 +174,64 @@ foreach pt 0 1
   end
   destroy $tp
 end
-* --- static phase offset: UP and DN high together, vctrl held
-alter @vramp[pulse] = [ 0 0 20n 100n 100n 1 1 ]
-alter @vkick[pulse] = [ 0 0 1n 100p 100p 2n 1 ]
-alter @vup[pulse] = [ 0 3.3 20n 100p 100p 1n 40n ]
-alter @vdn[pulse] = [ 0 3.3 20n 100p 100p 1n 40n ]
-alter @vupx[pulse] = [ 0 3.3 141.1n 100p 100p 100p 1 ]
-set smax = "0"
-set sabs = "0"
-set dead = "0"
-foreach vc 0.3 1.65 3.0
-  alter vvc dc = $vc
+* --- static phase offset: UP and DN high together, vctrl held at vdd/2
+* The VCO starts at 3.0 V, as above, and vctrl is at vdd/2 from 14 ns on:
+* from rest at vdd/2 the VCO of blocks/pll's own layout does not start.
+alter @vramp[pulse] = [ 0 -1.35 4n 10n 100n 1 1 ]
+let qon = 0
+let qoff = 0
+let okw = 1
+foreach amp 3.3 0
+  alter @vup[pulse] = [ 0 $amp 20n 100p 100p 1n 40n ]
+  alter @vdn[pulse] = [ 0 $amp 20n 100p 100p 1n 40n ]
   * max step: the 100 ps edges / 25 (docs/xsim.md)
-  tran 10p 180n 0 4p
+  tran 10p 140n 0 4p
   set tp = $curplot
-  meas tran qev integ i(vvc) from=99n to=139n
-  meas tran qup integ i(vvc) from=139n to=179n
-  let dq = (qup - qev)*1e15
-  if dq gt 0.2
-    let spo = 200*qev*1e15/dq
-    let sa = abs(spo)
-    echo "  static phase offset at vctrl = $vc V: $&spo ps"
-    if sa gt $sabs
-      set sabs = "$&sa"
-      set smax = "$&spo"
-    end
-  else
-    set dead = "1"
+  * window: the pulse pairs at 60 ns and 100 ns; the one at 20 ns settles
+  let nx = length(time)
+  let nx1 = nx - 1
+  let nx2 = nx - 2
+  let hv = (v(vco_out) gt 1.65)
+  let up1 = (hv[1,$&nx1] - hv[0,$&nx2]) gt 0.5
+  let tl = time[1,$&nx1]
+  let n0 = mean(up1 and (tl gt 31n) and (tl lt 59n))*nx1
+  let n1 = mean(up1 and (tl gt 111n) and (tl lt 139n))*nx1
+  let okt = (n0 gt 1.5) and (n1 gt 1.5)
+  let q = 0
+  if okt
+    meas tran tw0 when v(vco_out)=1.65 rise=1 td=30n
+    meas tran tx0 when v(vco_out)=1.65 rise=2 td=30n
+    meas tran tw1 when v(vco_out)=1.65 rise=1 td=110n
+    meas tran tx1 when v(vco_out)=1.65 rise=2 td=110n
+    let qrun = integ(i(vvc))
+    let q0 = 0
+    let q1 = 0
+    meas tran q0 avg qrun from=$&tw0 to=$&tx0
+    meas tran q1 avg qrun from=$&tw1 to=$&tx1
+    let q = q1 - q0
   end
+  set qs = "$&q"
+  set oks = "$&okt"
   setplot $rp
+  if $amp eq 0
+    let qoff = $qs
+  else
+    let qon = $qs
+  end
+  let okw = okw and $oks
   destroy $tp
+end
+let qnet = (qon - qoff)/2
+let iup = $iup
+let idn = $idn
+let okp = okw and (iup gt 1) and (idn gt 1)
+if okp
+  let ip = iup
+  if qnet gt 0
+    let ip = idn
+  end
+  let spo = qnet*1e18/ip
+  set spos = "$&spo"
 end
 let kv = (fhi - flo)/2.7/1e6
 let fhm = fhi/1e6
@@ -216,8 +253,8 @@ end
 if oklo
   echo "vco_f_lo_mhz = $fls"
 end
-if $dead eq 0
-  echo "spo_ps = $smax"
+if okp
+  echo "spo_ps = $spos"
 end
 echo
 .endc

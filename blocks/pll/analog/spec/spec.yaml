@@ -153,7 +153,7 @@ measures:
   # Static phase offset: how far apart UP and DN settle at lock. 500 ps is
   # the charge limit above over the 20 uA nominal pump current (10 fC / 20
   # uA). It is not the design target: that is +-30 ps, which this pump
-  # misses (about 160 ps at ff, vctrl = vdd - 0.3 V); the pll project
+  # misses (128 ps at tt, 145 ps at fs before layout); the pll project
   # tracks it. This limit catches a pump that has gone wrong.
   - name: spo_ps
     bounds: {min: -500.0, max: 500.0}

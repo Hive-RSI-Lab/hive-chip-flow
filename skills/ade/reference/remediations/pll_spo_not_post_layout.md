@@ -14,7 +14,13 @@ gives it, to `post_layout_bounds`:
       spo_ps: {min: -20, max: 20}
 
 and measure it in `layout_ref/<block>_pex_tb.cir`, with the same bounds in
-its `.bounds.json` (see `pll_spo_unbounded.md` for the bench).
+its `.bounds.json`. The schematic bench in `pll_spo_unbounded.md` does not
+carry over if the VCO runs while the charge is measured: through the wires
+it moves more charge in and out of `vctrl` every period than the pump
+leaves there. Compare the running charge averaged over one VCO period
+before and after the pulses, both periods starting at a rising edge, and
+take off the same difference from a run with no UP or DN pulses
+(`blocks/pll/analog/layout_ref/pll_analog_pex_tb.cir` is one).
 
 **Trap:** wider limits here than before layout hide the shift this check
 is for. If the layout cannot meet them, that is a finding about the layout

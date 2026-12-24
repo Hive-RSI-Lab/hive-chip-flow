@@ -74,8 +74,13 @@ A PLL's `spo_ps` (static phase offset) comes from the pump alone: `vctrl`
 held, UP and DN pulsed together for the PFD's reset width, the net charge
 of one settled event, then of one with UP a known dt longer; offset = dt *
 q0 / (q1 - q0), at both ends and the middle of the `vctrl` range, signed.
-Print no number when the longer pulse adds no charge. The post-layout bench
-does the same (`blocks/pll/analog/tb/pll_analog_overlap_tb.cir`).
+Print no number when the longer pulse adds no charge
+(`blocks/pll/analog/tb/pll_analog_overlap_tb.cir`). After layout a VCO that
+runs during the measurement couples more charge into `vctrl` than the pump
+leaves there. Take the running charge averaged over one VCO period before
+and after the pulses, both periods starting at a rising edge; take off the
+same difference from a run with no pulses; divide by the measured pump
+current (`blocks/pll/analog/layout_ref/pll_analog_pex_tb.cir`).
 
 A jitter or phase-noise bench built on ngspice `trnoise`:
 

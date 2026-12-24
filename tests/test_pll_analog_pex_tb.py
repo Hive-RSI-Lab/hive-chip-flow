@@ -97,6 +97,10 @@ def _deck_with_slow_step(netlist: Path, tsx: str) -> str:
     assert len(found) == 2, "expected a fast-end and a slow-end tsx line"
     m = found[1]
     text = text[:m.start(2)] + tsx + text[m.end(2):]
+    # spo_ps has its own tests; its two runs would double this test's time
+    a = text.index("* --- static phase offset:")
+    b = text.index("let kv = ", a)
+    text = text[:a] + "let okp = 0\n" + text[b:]
     return text.format(pdk=layoutlib.pdk_root(), extracted=netlist.resolve())
 
 
@@ -144,13 +148,15 @@ def test_slow_end_kvco_converged_at_its_step(tmp_path):
 # there shows fewer than 2 rises. The bench used to print f_lo = 0 then,
 # and Kvco = f_hi / 2.7 sat inside its 40-250 MHz/V bound: the run passed
 # with a wrong Kvco. The stand-in below is a behavioural VCO with the
-# extracted netlist's pins and a pump of 20 uA, linear in vctrl from F_LO at 0.3 V to F_HI at
-# 3.0 V, so ngspice runs the bench's own .control in seconds and no PDK
-# model is loaded.
+# extracted netlist's pins, linear in vctrl from F_LO at 0.3 V to F_HI at
+# 3.0 V, with a pump of `up` and `dn` uA and `cc` fF from vco_out to vctrl,
+# so ngspice runs the bench's own .control in seconds and no PDK model is
+# loaded.
 _STAND_IN = """* behavioural pll_analog for the bench's frequency window
 .subckt pll_analog vco_out pfd_up pfd_dn pll_en cp_trim0 cp_trim1 vctrl bias_ref vdd vss
 rvc vctrl vss 1g
-bcp vss vctrl i = 20u*(v(pfd_up) - v(pfd_dn))/3.3
+bcp vss vctrl i = ({up}u*v(pfd_up) - {dn}u*v(pfd_dn))/3.3
+ccp vco_out vctrl {cc}f
 rbr bias_ref vss 1meg
 bvco vco_out vss v = 1.65 + 1.65*tanh(20*sin(2*3.14159265358979*({flo} + ({fhi} - {flo})*(v(vctrl) - 0.3)/2.7)*time))
 .ends
@@ -158,11 +164,13 @@ bvco vco_out vss v = 1.65 + 1.65*tanh(20*sin(2*3.14159265358979*({flo} + ({fhi} 
 _PDK_LINE = re.compile(r"^\.(include|lib)\s+'\{pdk\}[^\n]*\n", re.M)
 
 
-def _stand_in_values(f_lo_hz: float, f_hi_hz: float, work: Path) -> dict:
+def _stand_in_values(f_lo_hz: float, f_hi_hz: float, work: Path, *,
+                     up: float = 20, dn: float = 20, cc: float = 1) -> dict:
     import layoutlib
 
     net = work / f"vco_{f_lo_hz:g}.spice"
-    net.write_text(_STAND_IN.format(flo=f"{f_lo_hz:g}", fhi=f"{f_hi_hz:g}"))
+    net.write_text(_STAND_IN.format(flo=f"{f_lo_hz:g}", fhi=f"{f_hi_hz:g}",
+                                    up=up, dn=dn, cc=cc))
     text = _PDK_LINE.sub("", BENCH.read_text())
     assert "{pdk}" not in text, "a PDK line the stand-in deck did not drop"
     deck = work / f"{net.stem}.cir"
@@ -198,3 +206,33 @@ def test_slow_end_with_full_periods_prints_kvco(tmp_path):
     assert abs(v["vco_f_lo_mhz"] - 20) < 0.5, v
     assert abs(v["vco_kvco_mhz_per_v"] - (300 - 20) / 2.7) < 1.5, v
     assert _missing_bounded(v) == []
+
+
+# spo_ps (issue #537): UP and DN high together for 1 ns with 100 ps edges
+# carry 1.1 ns of each pump current, so the offset is 1.1 ns times the
+# current mismatch over the current that takes the charge out again. The
+# VCO's coupling into vctrl must not show in it.
+@pytest.mark.slow
+@pytest.mark.parametrize("up, dn, want_ps", [(22, 20, 110), (20, 22, -110)])
+def test_offset_reads_the_pump_and_not_the_vco(tmp_path, up, dn, want_ps):
+    """10 fF from vco_out moves 33 fC in and out of vctrl every period,
+    15 times the 2.2 fC the pump leaves there."""
+    v = _stand_in_values(100e6, 217e6, tmp_path, up=up, dn=dn, cc=10)
+    assert abs(v["spo_ps"] - want_ps) < 5, v
+
+
+@pytest.mark.slow
+def test_dead_pump_prints_no_offset(tmp_path):
+    """No DN current: nothing brings the charge back, so there is no
+    offset to print and pex_sim refuses on spo_ps."""
+    v = _stand_in_values(100e6, 217e6, tmp_path, up=20, dn=0)
+    assert "spo_ps" not in v, v
+    assert "spo_ps" in _missing_bounded(v)
+
+
+@pytest.mark.slow
+def test_vco_too_slow_for_the_window_prints_no_offset(tmp_path):
+    """13 MHz at mid-range, a 77 ns period: no whole period in the 29 ns
+    between one pulse pair and the next, so no offset."""
+    v = _stand_in_values(6e6, 20e6, tmp_path)
+    assert "spo_ps" not in v, v
