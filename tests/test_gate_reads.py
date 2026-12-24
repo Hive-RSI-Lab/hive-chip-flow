@@ -86,8 +86,9 @@ def _stand_in_run(ws: Path, harden: str) -> None:
 @pytest.fixture(scope="module")
 def release_reads(tmp_path_factory, gates) -> dict:
     """{skill: (workspace, reads)} of release on each committed block, with
-    a stand-in harden run. It fails there, after it has read the spec, the
-    reports and the records it judges and staged the submission."""
+    a stand-in harden run where the skill hardens. It fails on a stand-in run,
+    after it has read the spec, the reports and the records it judges and
+    staged the submission. ade has none, so there it passes."""
     out = {}
     with pytest.MonkeyPatch.context() as m:
         m.setattr(ttship, "librelane_pdk_hash", lambda *_: "0" * 40)
@@ -126,10 +127,11 @@ def test_release_reads_only_what_its_row_lists(skill, release_reads, imap):
 
 # Kinds of the row that release does not open itself: it judges them by the
 # records of the gates that do. (msde docs_info: the stand-in run has a
-# tt/docs/info.md, which release takes before docs/info.md.)
+# tt/docs/info.md, which release takes before docs/info.md. ade pdk_version is
+# not here: a release that passes reads it for the attestation.)
 RELEASE_BY_RECORD = {
     "vde": set(),
-    "ade": {"netlist", "layout", "sizing", "pdk_version"},
+    "ade": {"netlist", "layout", "sizing"},
     "msde": {"analog_layout", "analog_netlist", "analog_sizing",
              "analog_side_spec", "digital_side_spec", "docs_info"}}
 
@@ -145,7 +147,9 @@ def test_release_fails_without_any_one_kind_of_its_row(
         short["gate_inputs"][skill]["release"].remove(kind)
         if not gatereads.unlisted(skill, "release", ws, reads, short):
             unseen.add(kind)
-    assert unseen == RELEASE_BY_RECORD[skill]
+    assert unseen == RELEASE_BY_RECORD[skill], (
+        "if only ade pdk_version is extra, its release did not pass: record "
+        f"the stale gates of {RELEASED['ade']} again")
 
 
 READS = {
