@@ -385,6 +385,8 @@ FIXER_HINTS: dict[str, str] = {
     "yield_all_failed": "sizing",
     # a `par` written on an instance that is not its multiplier
     "mc_par_mismatch": "netlist",
+    # mc_device_no_mismatch (a warning) stays unmapped ("review"): the PDK
+    # has no term for that device, so accept it or pick another model
     # yield_unscored stays unmapped ("review"): only samples cut off at the
     # time limit hold the yield down, so there is no design file to fix
 

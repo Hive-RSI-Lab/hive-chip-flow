@@ -1967,3 +1967,175 @@ def test_no_shipped_deck_has_a_par_mismatch():
                 assert check_mc.par_mismatches(
                     [copy, check_mc.mc_rewrite(bench, [text])[0]],
                     sim_run.load_sizing(ws)) == [], ws
+
+
+# --- mc_device_no_mismatch: every device MC left at nominal, by name -------
+
+UNVARIED_NETLIST = """* a pair that varies, three devices that do not
+.subckt core a b vdd vss
+xm1 a a vss vss nfet_03v3 w=4u l=0.5u
+xm2 b a vss vss nfet_03v3 w=4u l=0.5u
+xr1 vdd a vss ppolyf_u_1k r_width=1e-6 r_length=20e-6
+xr2 vdd b vss ppolyf_u_1k r_width=1e-6 r_length=20e-6
+xq1 vdd b vss vss npn_10p00x10p00
+.ends
+"""
+
+
+def _unvaried(text):
+    """unvaried_devices of the copy MC would run."""
+    return check_mc.unvaried_devices(check_mc.mc_rewrite(text)[0])
+
+
+def _named(out):
+    return [(v["instance"], v["model"], v["subckt"], v["deck"])
+            for v in out["violations"]
+            if v["kind"] == "mc_device_no_mismatch"]
+
+
+def _gate(out):
+    import gate as gate_mod
+    row = gate_mod.load_gates(gate_mod.DEFAULT_GATES)["ade"]["mc"]
+    return gate_mod.evaluate("mc", row, out)["status"]
+
+
+@pytest.mark.parametrize("ratios, verdict", [
+    (passing(), "pass"), (["2.0", "9.0"], "fail")])
+def test_each_device_mc_leaves_at_nominal_is_named_and_the_gate_is_unmoved(
+        tmp_path, monkeypatch, capsys, ratios, verdict):
+    ws = make_ws(tmp_path, "mc: {enabled: true, runs: 60, yield_min: 0.9}\n")
+    net = ws / "netlist" / "mirror.cir"
+    monkeypatch.setattr(sim_run, "EDA_BIN", make_fake_eda(tmp_path, ratios))
+    net.write_text("".join(
+        ln for ln in UNVARIED_NETLIST.splitlines(keepends=True)
+        if not ln.startswith(("xr", "xq"))), encoding="utf-8")
+    _, plain = run_mc(ws, capsys)
+    net.write_text(UNVARIED_NETLIST, encoding="utf-8")
+    code, out = run_mc(ws, capsys)
+    assert code != 2, out
+    assert _named(plain) == []
+    assert _named(out) == [
+        ("xr1", "ppolyf_u_1k", "core", "mirror.cir"),
+        ("xr2", "ppolyf_u_1k", "core", "mirror.cir"),
+        ("xq1", "npn_10p00x10p00", "core", "mirror.cir")]
+    extra = [v for v in out["violations"]
+             if v["kind"] == "mc_device_no_mismatch"]
+    assert {v["severity"] for v in extra} == {"warning"}
+    assert [v for v in out["violations"] if v not in extra] \
+        == plain["violations"]
+    assert out["hits"] == plain["hits"] and out["samples"] == plain["samples"]
+    assert _gate(plain) == _gate(out) == verdict
+
+
+def test_a_bench_of_only_unvaried_resistors_is_still_refused(
+        tmp_path, monkeypatch, capsys):
+    ws = make_ws(tmp_path, "mc: {enabled: true, runs: 5, yield_min: 0.5}\n")
+    (ws / "netlist" / "mirror.cir").write_text("".join(
+        ln for ln in UNVARIED_NETLIST.splitlines(keepends=True)
+        if not ln.startswith(("xm", "xq"))), encoding="utf-8")
+    monkeypatch.setattr(sim_run, "EDA_BIN", make_fake_eda(tmp_path, ["2.0"]))
+    code, out = run_mc(ws, capsys)
+    assert code == 2, out
+    assert "identical" in out["error"].lower()
+
+
+def test_a_device_on_two_benches_is_named_once_and_a_bench_device_by_bench(
+        tmp_path, monkeypatch, capsys):
+    ws = make_ws(tmp_path, "mc: {enabled: true, runs: 5, yield_min: 0.1}\n")
+    (ws / "netlist" / "mirror.cir").write_text(UNVARIED_NETLIST,
+                                               encoding="utf-8")
+    tb = ws / "tb" / "mirror_tb.cir"
+    shutil.copy(tb, ws / "tb" / "other_tb.cir")
+    shutil.copy(ws / "tb" / "mirror_tb.bounds.json",
+                ws / "tb" / "other_tb.bounds.json")
+    tb.write_text(tb.read_text().replace(
+        "vdd vdd 0", "XRB vdd 0 0 rm1 r_width=1u r_length=9u\nvdd vdd 0"),
+        encoding="utf-8")
+    monkeypatch.setattr(sim_run, "EDA_BIN", make_fake_eda(tmp_path, passing()))
+    code, out = run_mc(ws, capsys)
+    assert code != 2, out
+    assert sorted(o[0] for o in _named(out)) == ["XRB", "xq1", "xr1", "xr2"]
+    assert ("XRB", "rm1", None, "mirror_tb.cir") in _named(out)
+
+
+def test_unvaried_devices_are_one_row_per_written_instance():
+    unit = (".subckt {} a\nXQ a a 0 0 NPN_10p00x10p00 m=2\n"
+            "XR a 0 0 rm1 r_width=1u r_length=9u\n.ends\n")
+    rows = _unvaried(unit.format("u") + unit.format("v")
+                     + "XU1 a u m=4\nXU2 a u\nXV a v\n")
+    assert [(r["instance"], r["subckt"]) for r in rows] == [
+        ("XQ", "u"), ("XR", "u"), ("XQ", "v"), ("XR", "v")]
+
+
+@pytest.mark.parametrize("line, why", [
+    ("XR a 0 0 ppolyf_u r_width=2u r_length=9u", None),
+    ("XR a 0 0 ppolyf_u r_width=2u r_length=9u mis_r='agauss(0,0.01,1)'",
+     None),
+    ("XR a 0 0 ppolyf_u r_width=2u r_length=9u mis_r={GAUSS(0, 0.01, 1)}",
+     None),
+    ("XR a 0 0 ppolyf_u r_width=2u r_length=9u mis_r=0.01", "mis_r=0.01"),
+    ("XR a 0 0 ppolyf_u r_width=2u r_length=9u\n+ mis_r={my_agauss}",
+     "random"),
+    ("XR a 0 0 pplus_u w=1u l=1u", "r_length/r_width"),
+    ("XR a 0 0 tm9k r_width=1u r_length=9u", "documents no mismatch"),
+    ("XQ c b e s npn_10p00x10p00", "npn"),
+    ("XQ c b e s pnp_10p00x10p00", None),
+    ("XM d g s b nfet_03v3 w=1u l=1u", None),
+    ("XU a b my_npn_cell", None),
+    ("* XR a 0 0 rm1 r_width=1u r_length=9u", None),
+])
+def test_only_a_device_with_no_random_term_is_named(line, why):
+    rows = _unvaried(line + "\n")
+    assert len(rows) == (why is not None), rows
+    if why:
+        assert why in rows[0]["why"] and "subckt" not in rows[0]
+
+
+def test_unvaried_device_warning_goes_to_review_and_has_a_help_page():
+    import cluster_violations
+    assert "mc_device_no_mismatch" not in cluster_violations.FIXER_HINTS
+    page = (Path(check_mc.__file__).resolve().parents[2] / "skills" / "ade"
+            / "reference" / "remediations" / "mc_device_no_mismatch.md")
+    assert page.is_file()
+
+
+@pytest.mark.slow
+def test_real_mirror_names_unvaried_devices_and_refuses_them_alone(tmp_path):
+    # On the real PDK: the mirror pair varies, two ppolyf_u_1k and an npn
+    # beside it do not, and the gate's verdict and pass count are what they
+    # are without them. With only the two resistors, nothing moves: refused.
+    import checklib
+    import faults
+    import gate as gate_mod
+
+    gates = gate_mod.load_gates(gate_mod.DEFAULT_GATES)
+    idle = ("xr1 vdd vss vss ppolyf_u_1k r_width=1e-6 r_length=20e-6\n"
+            "xr2 vdd vss vss ppolyf_u_1k r_width=1e-6 r_length=20e-6\n"
+            "xq1 vdd vss vss vss npn_10p00x10p00\n")
+    reports = []
+    for name, extra in (("plain", ""), ("idle", idle)):
+        ws = faults.make_scratch_workspace(tmp_path / name, CORPUS_MIRROR,
+                                           "ade", "mirror")
+        net = ws / "netlist" / "mirror.cir"
+        net.write_text(net.read_text().replace(
+            ".ends current_mirror", extra + ".ends current_mirror"))
+        tb = ws / "tb" / "mirror_tb.cir"
+        lib = ".lib '{{PDK}}/libs.tech/ngspice/sm141064.spice' "
+        tb.write_text(tb.read_text().replace(lib + "{{CORNER}}\n", "".join(
+            f"{lib}{c}\n" for c in ("{{CORNER}}", "res_typical",
+                                    "bjt_typical"))))
+        report, result = faults.run_gate(ws, "mc", gates, "ade")
+        assert result["status"] == "pass", report
+        reports.append(report)
+    plain, out = reports
+    assert _named(plain) == []
+    assert [o[0] for o in _named(out)] == ["xr1", "xr2", "xq1"]
+    assert (out["hits"], out["samples"]) == (plain["hits"], plain["samples"])
+
+    net.write_text(".subckt current_mirror iref_node iout vdd vss\n"
+                   "xr1 iref_node vss vss ppolyf_u_1k r_width=1e-6 "
+                   "r_length=2e-6\nxr2 iout vss vss ppolyf_u_1k "
+                   "r_width=1e-6 r_length=2e-6\n.ends current_mirror\n")
+    with pytest.raises(checklib.CheckError,
+                       match=r"identical measures \{'iout_raw'"):
+        check_mc.run(["--workspace", str(ws)])

@@ -403,6 +403,8 @@ gates:
       # measure's mean, sigma and Cpk and a Clopper-Pearson lower bound.
       # Before it simulates, it reads the written deck back: a multiplied
       # device whose `par` is not its total multiplier is mc_par_mismatch.
+      # Each device the PDK gives no mismatch term is named in a warning,
+      # mc_device_no_mismatch, which never fails the gate.
       fault: "a window typical meets but mismatch misses"
       description: "Yield's lower confidence bound, at tt and the worst PVT corner, at or above the spec; ruling sigmas met."
     drc:
