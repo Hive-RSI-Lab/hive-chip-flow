@@ -20,7 +20,7 @@
 *    the fast end, so the extracted Kvco falls below the schematic's.
 *
 * Conditions: pll_en = 1, cp_trim = 00, bias_ref floating (internal
-* default), vco_out into 15 fF, pump inputs low for the VCO runs.
+* default), vco_out into 15 fF, pump inputs low for the two frequency runs.
 *
 * START-UP KICK, through a pin only: the pre-layout benches kick ring node
 * r1 directly, but that is a net internal to the cell, and the extracted
@@ -81,7 +81,8 @@
 * two rising edges of vco_out, one after the pair before it and one after the
 * pair itself, with the running charge averaged over the VCO period after
 * each edge, and the same charge from a second run with no pulses is taken
-* off. A fixed time window reads the VCO's phase instead: on one extracted
+* off, scaled to the same time: the pulses shift the VCO, so an edge can pass
+* a mark in one run only and make that window a whole period longer. A fixed time window reads the VCO's phase instead: on one extracted
 * layout it gave -413 ps at a 4 ps step and -94 ps at 2 ps.
 *   The pairs at 20, 60 and 100 ns only settle the bias, which the pump
 * disturbs through the wires (on blocks/pll's layout the pair at 60 ns gives
@@ -192,6 +193,8 @@ let okw = 1
 foreach k 1 2
   let qon$k = 0
   let qoff$k = 0
+  let ton$k = 0
+  let toff$k = 1
 end
 foreach amp 3.3 0
   alter @vup[pulse] = [ 0 $amp 20n 100p 100p 1n 40n ]
@@ -212,6 +215,8 @@ foreach amp 3.3 0
   let okt = (n0 gt 1.5) and (n1 gt 1.5) and (n2 gt 1.5)
   let d1 = 0
   let d2 = 0
+  let w1 = 1
+  let w2 = 1
   if okt
     let qrun = integ(i(vvc))
     foreach tm 110 150 190
@@ -219,20 +224,29 @@ foreach amp 3.3 0
       meas tran ta when v(vco_out)=1.65 rise=1 td=$&t0
       meas tran tb when v(vco_out)=1.65 rise=2 td=$&t0
       meas tran q$tm avg qrun from=$&ta to=$&tb
+      let c$tm = (ta + tb)/2
     end
     let d1 = q150 - q110
     let d2 = q190 - q150
+    let w1 = c150 - c110
+    let w2 = c190 - c150
   end
   set d1s = "$&d1"
   set d2s = "$&d2"
+  set w1s = "$&w1"
+  set w2s = "$&w2"
   set oks = "$&okt"
   setplot $rp
   if $amp eq 0
     let qoff1 = $d1s
     let qoff2 = $d2s
+    let toff1 = $w1s
+    let toff2 = $w2s
   else
     let qon1 = $d1s
     let qon2 = $d2s
+    let ton1 = $w1s
+    let ton2 = $w2s
   end
   let okw = okw and $oks
   destroy $tp
@@ -243,7 +257,7 @@ let okp = okw and (iup gt 1) and (idn gt 1)
 if okp
   let spo = 0
   foreach k 1 2
-    let qnet = qon$k - qoff$k
+    let qnet = qon$k - qoff$k*ton$k/toff$k
     let ip = iup
     if qnet gt 0
       let ip = idn

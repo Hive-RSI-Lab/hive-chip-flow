@@ -221,6 +221,32 @@ def test_offset_reads_the_pump_and_not_the_vco(tmp_path, up, dn, want_ps):
     assert abs(v["spo_ps"] - want_ps) < 5, v
 
 
+# What the wires of a real layout add: each UP pulse steps the VCO's phase by
+# about 0.3 rad, and the loop filter, still discharging after the bench's
+# 3 ns kick, draws a current the offset must not count.
+_SHIFT_AND_FILTER = """bph 0 ph i = v(pfd_up)/3.3*0.2727m
+cph ph 0 1p
+rph ph 0 1g
+r1 vctrl z 26k
+c1 z vss 20p
+c2 vctrl vss 2p
+.ends"""
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("f_mid_hz", [120e6, 131e6, 143e6])
+def test_offset_holds_when_the_pulses_shift_the_vco(tmp_path, monkeypatch,
+                                                    f_mid_hz):
+    """At 120 and 131 MHz one of the windows is a whole VCO period longer
+    with pulses than without; unscaled, the two read 195 and 188 ps."""
+    monkeypatch.setitem(globals(), "_STAND_IN", _STAND_IN
+                        .replace("*time))", "*time + v(ph)))")
+                        .replace(".ends", _SHIFT_AND_FILTER))
+    v = _stand_in_values(20e6, 2 * f_mid_hz - 20e6, tmp_path, up=22, dn=20,
+                         cc=10)
+    assert abs(v["spo_ps"] - 110) < 10, v
+
+
 @pytest.mark.slow
 def test_dead_pump_prints_no_offset(tmp_path):
     """No DN current: nothing brings the charge back, so there is no

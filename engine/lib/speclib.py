@@ -534,7 +534,7 @@ def _two_sided(bounds) -> bool:
     """A finite `min` and a finite `max`."""
     return isinstance(bounds, dict) and all(
         isinstance(v, (int, float)) and not isinstance(v, bool)
-        and math.isfinite(v) for v in (bounds.get("min"), bounds.get("max")))
+        and abs(v) < math.inf for v in (bounds.get("min"), bounds.get("max")))
 
 
 def _lint_pll_phase_offset(spec: dict, bad) -> None:
@@ -554,7 +554,9 @@ def _lint_pll_phase_offset(spec: dict, bad) -> None:
     if (not isinstance(top, str) or not re.search(PLL_NAME_RE, top.lower())
             or spec.get("feedback") is False):
         return
-    found = [m for m in spec.get("measures") or [] if isinstance(m, dict)
+    measures = spec.get("measures")
+    found = [m for m in (measures if isinstance(measures, list) else [])
+             if isinstance(m, dict)
              and re.fullmatch(PHASE_OFFSET_RE, str(m.get("name")))]
 
     def lacks(m: dict) -> list[str]:
@@ -584,13 +586,15 @@ def _lint_pll_phase_offset(spec: dict, bad) -> None:
     if isinstance(plb, dict) and plb:
         limits = [_post_layout_entries(n, e) for n, e in plb.items()
                   if re.fullmatch(PHASE_OFFSET_RE, str(n))]
-        if not any(es and all(_two_sided(e) for e in es) for es in limits):
+        if not any(es and all(_two_sided(e)
+                              and e.get("severity", "error") == "error"
+                              for e in es) for es in limits):
             bad("pll_spo_not_post_layout",
                 f"top {top!r} is a PLL and spec.yaml has 'post_layout_bounds', "
                 "but none of them holds the static phase offset between a "
-                "'min' and a 'max': the layout moves the pump's UP and DN "
-                "charge, so bound 'spo_ps' (or the name the measure has) "
-                "there and in the post-layout bench", refs=["spo"])
+                "'min' and a 'max' at error severity: the layout moves the "
+                "pump's UP and DN charge, so bound 'spo_ps' (or the name "
+                "the measure has) there and in the post-layout bench", refs=["spo"])
 
 
 def _timeout_ok(v) -> bool:

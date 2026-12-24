@@ -454,6 +454,14 @@ def test_a_pll_cannot_leave_the_feedback_key_out_to_skip_the_offset():
     assert speclib.lint_spec_ade(_pll(feedback=False)) == []
 
 
+def test_a_malformed_pll_spec_gets_findings_and_no_crash():
+    spec = _pll(measures=5)
+    del spec["feedback"]
+    assert "pll_spo_unbounded" in _kinds(spec)
+    huge = {**SPO, "bounds": {"min": -10**400, "max": 10**400}}
+    assert speclib._two_sided(huge["bounds"])
+
+
 @pytest.mark.parametrize("top", ["pllx", "current_mirror", "ldo_core",
                                  "two_stage_miller_ota"])
 def test_a_block_that_is_not_a_pll_has_no_offset_finding(top):
@@ -464,6 +472,7 @@ def test_a_block_that_is_not_a_pll_has_no_offset_finding(top):
     (None, False),
     ({"max": 20}, False),
     ([{"min": -20, "max": 20}, {"max": 30, "corners": ["ss"]}], False),
+    ({"min": -20, "max": 20, "severity": "warning"}, False),
     ({"min": -20, "max": 20}, True),
     ([{"min": -20, "max": 20}, {"min": -30, "max": 30, "corners": ["ss"]}],
      True),
