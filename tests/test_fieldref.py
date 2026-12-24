@@ -262,9 +262,12 @@ def _unrun(tmp_path, reason):
     (GAVE_UP + SOLVED, "1 error in its solve, the first: Error: not "
                        "converging after 64 iterations"),
     (GAVE_UP * 3 + SOLVED, "3 errors in its solve"),
+    ("Internal error: dielectric subpanels 1f, 2a not coherent in type\n"
+     + SOLVED, "the first: Internal error: dielectric subpanels"),
 ], ids=["no matrix", "two matrices", "cut short", "negative self C",
         "positive coupling", "entries apart", "row excess", "nan",
-        "gave up on one conductor", "gave up on all three"])
+        "gave up on one conductor", "gave up on all three",
+        "internal error"])
 def test_a_matrix_no_layout_could_have_is_unrun(tmp_path, monkeypatch, text,
                                                 reason):
     _recorded(monkeypatch, tmp_path, text)
@@ -276,6 +279,12 @@ def test_a_fine_solve_that_gave_up_is_unrun(tmp_path, monkeypatch):
     _recorded(monkeypatch, tmp_path, lambda args: SOLVED
               if args == fieldref.SOLVE_ARGS else GAVE_UP + SOLVED)
     _unrun(tmp_path, "not converging after 64 iterations")
+
+
+def test_a_fallback_preconditioner_is_no_error():
+    fallback = ("Internal error: number of two-levels preconditioner elements "
+                "greater than 128\nReverting to Jacobi preconditioner\n")
+    assert fieldref.matrix(fallback + SOLVED) == fieldref.matrix(SOLVED)
 
 
 def test_a_layout_past_the_checked_mesh_is_unrun_and_not_solved(

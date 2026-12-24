@@ -74,8 +74,11 @@ MAX_EXCESS = 0.10    # a net's couplings over its self C
 SUBSTRATE = "vsubs"  # kpex's name for it, lowercased
 
 _MATRIX_RE = re.compile(r"Dimension (\d+) x \d+\r?\n((?:g\d+_.*\n?)+)")
-# FasterCap starts the line of an error it reports with "Error" or "ERROR"
-_ERROR_RE = re.compile(r"^[ \t]*error\b.*", re.I | re.M)
+# FasterCap starts the line of an error it reports with "Error", "ERROR" or
+# "Internal error". One of those only says it goes on with the Jacobi
+# preconditioner, which changes the speed of a solve and not its answer.
+_ERROR_RE = re.compile(r"^[ \t]*(?!internal error: number of two-levels )"
+                       r"(?:internal )?error\b.*", re.I | re.M)
 _FET_RE = re.compile(r"^[np]fet", re.I)
 
 
