@@ -334,9 +334,9 @@ def run(argv=None):
 
     violations = []
 
-    def bad(kind: str, refs: list[str], msg: str):
+    def bad(kind: str, refs: list[str], msg: str, file: str = INTERFACE_REL):
         violations.append(checklib.violation(
-            "split", "error", INTERFACE_REL, None, kind, refs, msg, "check_split"))
+            "split", "error", file, None, kind, refs, msg, "check_split"))
 
     for kind, name, msg in typed_findings(interface_path, interface, ws,
                                           boundary.load_levels()):
@@ -399,7 +399,8 @@ def run(argv=None):
                f"interface.yaml's ua_pins maps {name!r} to a chip pad but "
                f"{ANALOG_NESTED_SPEC} does not list it under ua_pins, so "
                "every analog bench runs without that pad's load; add it "
-               f"there (ua_pins: [{name}]) and re-run the analog gates")
+               f"there (ua_pins: [{name}]) and re-run the analog gates",
+               file=ANALOG_NESTED_SPEC)
         analog_ua_pins = {"checked": True, "file": ANALOG_NESTED_SPEC}
     else:
         analog_ua_pins = {

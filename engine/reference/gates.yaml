@@ -569,7 +569,8 @@ gates:
       fault: "a control word width that differs between the two"
       description: >-
         Every crossing signal appears in both specs with matching
-        direction, level and domain.
+        direction, level and domain, and every ua pin is declared in the
+        nested analog spec too.
     cosim:
       phase: P3
       tool: cosim

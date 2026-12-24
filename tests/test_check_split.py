@@ -334,7 +334,8 @@ def test_pad_the_nested_analog_spec_leaves_out_fails(tmp_path):
     [v] = payload["violations"]
     assert (v["kind"], v["severity"], v["refs"]) == (
         "ua_pins_undeclared", "error", ["vctrl"])
-    assert "vctrl" in v["msg"] and "analog/spec/spec.yaml" in v["msg"]
+    assert "vctrl" in v["msg"]
+    assert v["file"] == "analog/spec/spec.yaml"  # the file to fix
     assert payload["analog_ua_pins"]["checked"] is True
 
     _nested_analog(ws, "top: pll\nsupply: {vdd: 3.3}\nua_pins: [vctrl]\n")
@@ -364,11 +365,19 @@ def test_malformed_nested_ua_pins_is_refused(tmp_path, bad):
         check_split.run(["--workspace", str(ws)])
 
 
-def test_corpus_rungs_pass_split():
+def test_corpus_rungs_pass_split(tmp_path):
+    # in the nested layout a run has: a rung folder keeps its analog spec at
+    # analog/spec.yaml, where split does not read its ua_pins
+    sys.path.insert(0, str(REPO / "tests"))
+    import faults
     for rung in ("dac_tile", "sensor_counted"):
-        ws = REPO / "corpus" / "msde" / rung
+        (tmp_path / rung).mkdir()
+        ws = faults.make_scratch_workspace(
+            tmp_path / rung, REPO / "corpus" / "msde" / rung, "msde", rung,
+            block=rung)
         payload, _out = check_split.run(["--workspace", str(ws)])
         assert payload["status"] == "pass", (rung, payload["violations"])
+        assert payload["analog_ua_pins"]["checked"] is True, rung
 
 
 # --- #169: the digital side's spec/cdc.yaml against the interface ---------

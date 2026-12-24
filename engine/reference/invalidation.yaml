@@ -205,7 +205,8 @@ artifact_kinds:
   # the nested runs' own specs, read by the msde top gates: the digital
   # spec.yaml's ports and tt_pins (top_harden copies it into top/spec), the
   # analog spec.yaml's `top` (check_analog_lvs.reference_cell names the
-  # macro's .subckt from it)
+  # macro's .subckt from it) and its `ua_pins` (split and cosim hold them to
+  # interface.yaml's, #491)
   digital_spec:  {path: "digital/spec/spec.yaml", norm: json_canonical}
   # the digital side's cdc ports, which split holds to interface.yaml's
   # async a2d signals (check_split.cdc_findings, #169)

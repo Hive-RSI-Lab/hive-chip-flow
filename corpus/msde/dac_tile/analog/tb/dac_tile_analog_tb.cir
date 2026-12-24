@@ -11,6 +11,14 @@
 * the pad's diodes). Through the pad a code takes about 134-191ns to
 * settle to 1%: a 100ns hold read the last code's tail, not this one's
 * level.
+*
+* The levels alone would pass a vout several times too slow, so the bench
+* also times the largest step, 01 -> 10 at 1000ns, to within 1% of its
+* swing, as the post-layout bench does: t_settle bounded bare, t_settle_pad
+* (the same number under a second name, one measure having one bound)
+* bounded through the pad. A vout still moving in the last 20% of the hold,
+* or one that hardly stepped, prints `not_settled`, never a number clamped
+* to the window (skills/ade/templates/step_settle_tb.cir).
 .include '{{PDK}}/libs.tech/ngspice/design.spice'
 .lib '{{PDK}}/libs.tech/ngspice/sm141064.spice' {{CORNER}}
 .lib '{{PDK}}/libs.tech/ngspice/sm141064.spice' {{RES_CORNER}}
@@ -24,9 +32,33 @@ vblsb blsb 0 PWL(0 0 499.9n 0 500n {{VDD}} 999.9n {{VDD}} 1000n 0 1499.9n 0 1500
 xdut bmsb blsb vout vdd 0 dac_tile_analog
 cload vout 0 1p
 
-.tran 1n 2000n
-.measure tran vout_00 FIND v(vout) AT=490n
-.measure tran vout_01 FIND v(vout) AT=990n
-.measure tran vout_10 FIND v(vout) AT=1490n
-.measure tran vout_11 FIND v(vout) AT=1990n
+.control
+set noaskquit
+save v(vout)
+tran 0.1n 2000n 0 0.1n
+let vo = v(vout)
+let tt = time
+meas tran vout_00 find v(vout) at=490n
+meas tran vout_01 find v(vout) at=990n
+meas tran vout_10 find v(vout) at=1490n
+meas tran vout_11 find v(vout) at=1990n
+let swing = abs(vout_01 - vout_10)
+let outb = (abs(vo - vout_10) gt 0.01*swing) * (tt gt 1000n) * (tt lt 1490n)
+let t_last = vecmax(outb*tt)
+let t_settle = t_last - 1000n
+echo
+echo "  Measurements for Transient Analysis (dac_tile_analog_tb, computed in .control)"
+echo "vout_00 = $&vout_00"
+echo "vout_01 = $&vout_01"
+echo "vout_10 = $&vout_10"
+echo "vout_11 = $&vout_11"
+if (t_last gt 1400n) | (swing lt 0.2*{{VDD}})
+  echo "t_settle = not_settled"
+  echo "t_settle_pad = not_settled"
+else
+  echo "t_settle = $&t_settle"
+  echo "t_settle_pad = $&t_settle"
+end
+echo
+.endc
 .end
