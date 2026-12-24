@@ -193,3 +193,12 @@ def test_design_doc_carries_the_comparison(ws):
     assert "1 of 2 points" in text and "out of band high" in text
     lab(ws, [])
     assert "could not be compared" in design_doc.silicon_section(ws)
+
+
+def test_a_real_chip_reads_as_it_did_at_the_bench():
+    """A measured 8-bit resistor DAC on GF180, against corners simulated from
+    its shipped layout by someone who had not seen the numbers. The linearity
+    is in band; the zero is not: the scope read 13 mV below ground."""
+    d = str(REPO / "tests/fixtures/ttgf0p3_r2r_dac")
+    payload, _ = correlate.run(["--lab", d, "--band", f"{d}/band.json"])
+    assert [v["refs"] for v in payload["violations"]] == [["zero_mv"], ["fullscale_v"]]
