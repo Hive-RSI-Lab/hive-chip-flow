@@ -16,12 +16,19 @@ be shown equal, write `par` as the same expression as `m`. If the netlist
 writes no `par` at all, the gate's own rewrite is at fault: file it against
 the tool flow, with the instance and its subckt.
 
+If the finding says ngspice drops the multiplier on the way down, write `m=1`
+on the instance it names. ngspice reads the deck once, top to bottom, and an
+instance that writes no `m` is passed over when the call that multiplies its
+cell comes later in the deck, as it does when the bench includes the netlist
+first. The devices under it are then simulated as one, in every gate that
+runs ngspice and not only in this one, so rerun `sim_pvt` after the fix.
+
 **Trap:** changing `m` to agree with a wrong `par` clears the finding and
 changes the circuit. The multiplier is what the layout draws; `par` follows
 it.
 
 **What it does not see:** a file that the bench or the netlist includes is
 not opened, so nothing in it or under it is compared; write the subckt in the
-netlist or the bench itself. And ngspice lets an `m` on a subckt instance replace an `m`
-written on a device inside it, where this check multiplies the two (#747), so
-write the multiplier at one level only.
+netlist or the bench itself. And ngspice lets an `m` on a subckt instance
+replace an `m` written on a device inside it, where this check multiplies the
+two (#747), so write a multiplier above 1 at one level only.

@@ -387,7 +387,8 @@ def _carriers(deck: str) -> tuple[set[str], dict]:
     return reached & holds_mos, defs
 
 
-_NAME_M_RE = re.compile(r"(?<![\w.])m(?![\w.])", re.IGNORECASE)
+# A `{{...}}` is the bench's own placeholder, matched first so it stays whole.
+_NAME_M_RE = re.compile(r"\{\{.*?\}\}|(?<![\w.])m(?![\w.])", re.IGNORECASE)
 
 
 def _carried_mult(own: str | None) -> str:
@@ -397,7 +398,8 @@ def _carried_mult(own: str | None) -> str:
     if not own:
         return f"{{{MULT_PARAM}}}"
     bare = _bare(own)
-    renamed = _NAME_M_RE.sub(MULT_PARAM, bare)
+    renamed = _NAME_M_RE.sub(
+        lambda k: k[0] if k[0].startswith("{{") else MULT_PARAM, bare)
     return f"{{{renamed}}}" if renamed != bare else f"{{{MULT_PARAM}*({bare})}}"
 
 
@@ -843,19 +845,27 @@ class _Scope:
         return self.parent._name_counts(name) if self.parent else False
 
 
-def _deck_tree(deck: str, sizing: dict | None = None) -> tuple[dict, dict]:
+def _deck_tree(deck: str, sizing: dict | None = None
+               ) -> tuple[dict, dict, set[str]]:
     """The deck's subckts, {name: {params, calls, header}}, and the same for
     its top level: `params` the header defaults and `.param` lines, `calls`
     the `X` instances as (name, model, every parameter), `header` the names
     the .subckt line declares. `sizing` lands on the `{{SIZING}}` line, as in
     simlib.sizing_param_line. The first of two subckts with one name counts,
-    and the last of two `.param`s."""
+    and the last of two `.param`s.
+
+    Third comes the set of subckts ngspice hands a multiplier into. It reads
+    the deck once, in line order: a call that writes `m`, or that stands in a
+    subckt already in the set, puts its callee there unless that declares `m`
+    itself. So a call written before its own subckt was reached is missed."""
     given = {str(k).lower(): str(v["value"] if isinstance(v, dict) else v)
              for k, v in (sizing or {}).items()}
     subs: dict[str, dict] = {}
     top: dict = {"params": {}, "calls": [], "header": set()}
     lines = deck.split("\n")
     stack = [top]
+    names = [""]
+    order: list[tuple[str, str, bool]] = []
     for group in _logical_lines(deck):
         head = lines[group[0]].split()
         word = head[0].lower() if head else ""
@@ -863,17 +873,25 @@ def _deck_tree(deck: str, sizing: dict | None = None) -> tuple[dict, dict]:
             params = _all_params(group, lines)
             stack.append({"params": params, "calls": [],
                           "header": set(params)})
-            subs.setdefault(head[1].lower(), stack[-1])
+            names.append(head[1].lower())
+            subs.setdefault(names[-1], stack[-1])
         elif word == ".ends" and len(stack) > 1:
             stack.pop()
+            names.pop()
         elif word == ".param":
             stack[-1]["params"].update(_all_params(group, lines))
         elif word == "{{sizing}}":
             stack[-1]["params"].update(given)
         elif (inst := _instance(group, lines)) is not None:
-            stack[-1]["calls"].append(
-                (inst[0], inst[1].lower(), _all_params(group, lines)))
-    return subs, top
+            params = _all_params(group, lines)
+            stack[-1]["calls"].append((inst[0], inst[1].lower(), params))
+            order.append((names[-1], inst[1].lower(), "m" in params))
+    multiplied: set[str] = set()
+    for where, model, writes_m in order:
+        if ((writes_m or where in multiplied) and model in subs
+                and "m" not in subs[model]["header"]):
+            multiplied.add(model)
+    return subs, top, multiplied
 
 
 def par_mismatches(texts: Iterable[str], sizing: dict | None = None
@@ -881,10 +899,14 @@ def par_mismatches(texts: Iterable[str], sizing: dict | None = None
     """Every device in this written deck (the netlist copy and one bench)
     whose PDK mismatch term reads `par` and whose `par` is not its total
     multiplier: its own `m` times the `m` of each instance above it. Returns
-    [{path, model, multiplier, par, wrote, devices}], one per written
+    [{path, model, multiplier, par, wrote, devices, lost}], one per written
     instance and pair of values: `devices` counts the expanded ones, `wrote`
     is the text of its m and par, and the two numbers are None when they
-    hang on something this gate cannot resolve.
+    hang on something this gate cannot resolve. `lost` is None, or the path
+    of the instance where ngspice drops the multiplier from above: it writes
+    no `m`, and ngspice had passed it before it knew its subckt is multiplied
+    (_deck_tree). The devices under it are simulated as one, so they are
+    reported whatever their par.
 
     Only what the deck instantiates is read. A subckt defined outside these
     texts cannot be read: add_par_for_multiplier lists a multiplied one
@@ -897,18 +919,13 @@ def par_mismatches(texts: Iterable[str], sizing: dict | None = None
     written there: a subckt that declares `m` gets it as that parameter. An
     `m` written both on an instance and on a device inside it multiplies
     here, where ngspice drops the device's (issue #747)."""
-    subs, top = _deck_tree(_one_deck(texts), sizing)
-    multiplied = {model for level in (top, *subs.values())
-                  for _, model, params in level["calls"] if "m" in params}
+    subs, top, multiplied = _deck_tree(_one_deck(texts), sizing)
 
     def times(a: _Value, b: _Value) -> _Value:
         return a[0] * b[0], a[1] and b[1]
 
     def walk(level: dict, where: str, scope: _Scope, mult: _Value,
-             path: tuple, above: tuple):
-        # Whether ngspice hands this level's multiplier to its instances.
-        hands_on = where and "m" not in level["header"] and (
-            where in multiplied or mult != (1.0, True))
+             path: tuple, above: tuple, lost: str | None):
         for name, model, params in level["calls"]:
             written = params.get("m", "1")
             total = scope.value(written)
@@ -918,36 +935,41 @@ def par_mismatches(texts: Iterable[str], sizing: dict | None = None
             if _PAR_MODEL_RE.match(model):
                 if not model.startswith("npn_"):    # no mismatch term
                     yield (where, here, model, params, total,
-                           scope.value(params.get("par", "1")))
+                           scope.value(params.get("par", "1")), lost)
             elif model in subs and model not in above:
                 sub = subs[model]
                 given = {k: scope.value(v) for k, v in params.items()}
                 counted = {k for k, v in params.items() if scope.counts(v)}
+                gone = lost
                 if "m" in sub["header"]:
-                    if hands_on:
+                    if where in multiplied:
                         given["m"] = mult
                     counted.discard("m")
                     total = (1.0, True)
                 elif model in multiplied:
                     given["m"] = total
                     counted.add("m")
+                elif total != (1.0, True):
+                    gone = gone or ".".join(here)
+                    total = (1.0, True)
                 yield from walk(sub, model,
                                 _Scope(sub["params"], given, scope, counted),
-                                total, here, (*above, model))
+                                total, here, (*above, model), gone)
 
     found: dict[tuple, dict] = {}
-    for where, here, model, params, total, par in walk(
-            top, "", _Scope(top["params"]), (1.0, True), (), ()):
-        if math.isclose(par[0], total[0], rel_tol=1e-6):
+    for where, here, model, params, total, par, lost in walk(
+            top, "", _Scope(top["params"]), (1.0, True), (), (), None):
+        if lost is None and math.isclose(par[0], total[0], rel_tol=1e-6):
             continue
         known = total[1] and par[1]
-        key = (where, here[-1], round(total[0], 6), round(par[0], 6))
+        key = (where, here[-1], round(total[0], 6), round(par[0], 6),
+               lost is None)
         found.setdefault(key, {
             "path": ".".join(here), "model": model,
             "multiplier": round(total[0], 6) if known else None,
             "par": round(par[0], 6) if known else None,
             "wrote": f"m={params.get('m', 1)} par={params.get('par', 1)}",
-            "devices": 0})["devices"] += 1
+            "devices": 0, "lost": lost})["devices"] += 1
     return list(found.values())
 
 
@@ -965,13 +987,21 @@ def par_mismatch_violation(row: dict, bench: str) -> dict:
                      f"{'pessimistic' if mult > par else 'optimistic'})")
     also = (f" ({row['devices']} devices the same way)"
             if row["devices"] > 1 else "")
+    fix = ("Drop the `par` the netlist writes, or set it to the total "
+           "multiplier; if the netlist writes none, check_mc's own rewrite "
+           "is wrong")
+    if row["lost"]:
+        said = (f"is simulated without the multiplier of the instances above "
+                f"it: {row['lost']} writes no `m`, and ngspice drops the "
+                "multiplier there")
+        fix = (f"Write `m=1` on {row['lost']} in the netlist, so ngspice "
+               "hands the multiplier on")
     return checklib.violation(
         "mc", "error", None, None, "mc_par_mismatch",
         [row["path"], row["model"], bench],
         f"in the Monte Carlo deck of {bench}, {row['path']} "
-        f"({row['model']}) {said}{also}. Drop the `par` the netlist writes, "
-        "or set it to the total multiplier; if the netlist writes none, "
-        "check_mc's own rewrite is wrong. Nothing was simulated", "check_mc")
+        f"({row['model']}) {said}{also}. {fix}. Nothing was simulated",
+        "check_mc")
 
 
 # --- statistics ------------------------------------------------------------

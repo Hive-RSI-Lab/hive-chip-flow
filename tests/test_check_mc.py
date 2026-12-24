@@ -7,6 +7,7 @@ could otherwise "pass" a gate that is secretly running one sample over
 and over."""
 from __future__ import annotations
 
+import itertools
 import json
 import re
 import shutil
@@ -1786,6 +1787,70 @@ def test_m_handed_down_is_what_ngspice_gives_the_device(tmp_path):
     assert {f: tuple(float(got.get(f"{n}{i}", "nan")) for n in "dg")
             for i, f in enumerate(HANDED_M)} == {
         f: pytest.approx((want, want)) for f, (*_, want) in HANDED_M.items()}
+
+
+def _ordered(i, order):
+    """A cell in a cell in a cell, called with m=4, its four parts written in
+    `order` and its names ending in i."""
+    parts = {
+        "T": ".subckt T@ d g k=1\nXA d g A@\n.ends\n",
+        "A": ".subckt A@ d g k=1\nXL d g L@\n.ends\n",
+        "L": ".subckt L@ d g k=1\nXM d g 0 0 nfet_03v3\n.ends\n",
+        "C": "XT@ d@ g@ T@ m=4\n"}
+    return "".join(parts[p] for p in order).replace("@", str(i))
+
+
+def test_multiplier_ngspice_drops_on_the_way_down_is_reported(tmp_path):
+    # ngspice hands m=4 down only where the calls come in the right order;
+    # the stand-in device shows the m it was given as a current
+    orders = ["".join(o) for o in itertools.permutations("TALC")]
+    deck = ["* order", ".subckt nfet_03v3 d g s b par=1 m=1",
+            "B1 0 d I = {par}", "B2 0 g I = {m}", ".ends"]
+    lost = {}
+    for i, order in enumerate(orders):
+        text = check_mc.mc_rewrite(_ordered(i, order), [])[0]
+        rows = check_mc.par_mismatches([text])
+        lost[order] = [(r["lost"], r["multiplier"], r["par"]) for r in rows]
+        deck += [text, f"RD{i} d{i} 0 1", f"RG{i} g{i} 0 1"]
+    deck += [".control", "op"]
+    deck += [f"print v(g{i})" for i in range(len(orders))]
+    deck += [".endc", ".end"]
+    cir = tmp_path / "order.cir"
+    cir.write_text("\n".join(deck) + "\n", encoding="utf-8")
+    run = subprocess.run([str(REPO / "bin" / "eda"), "ngspice", "-b",
+                          str(cir)], capture_output=True, text=True,
+                         timeout=60)
+    got = dict(re.findall(r"v\(g(\d+)\) = (\S+)", run.stdout))
+    simulated = {o: float(got.get(str(i), "nan"))
+                 for i, o in enumerate(orders)}
+    assert set(simulated.values()) == {1, 4}
+    for i, order in enumerate(orders):
+        want = [] if simulated[order] == 4 else [(1, 4)]
+        assert [r[1:] for r in lost[order]] == want, order
+        assert all(r[0] in (f"XT{i}.XA", f"XT{i}.XA.XL")
+                   for r in lost[order]), order
+
+
+@pytest.mark.parametrize("inner, clean", [("", False), (" m=1", True)])
+def test_dropped_multiplier_names_the_instance_to_fix(inner, clean):
+    net = (".subckt L d\nXM d d 0 0 nfet_03v3\n.ends\n"
+           f".subckt A d\nXL d L{inner}\n.ends\n")
+    rows = check_mc.par_mismatches(_written(net, "XA a A m=4\n"))
+    if clean:
+        assert rows == []
+        return
+    assert [(r["path"], r["lost"]) for r in rows] == [("XA.XL.XM", "XA.XL")]
+    msg = check_mc.par_mismatch_violation(rows[0], "tb")["msg"]
+    assert "Write `m=1` on XA.XL" in msg and "Drop the `par`" not in msg
+
+
+@pytest.mark.parametrize("own", ["{{M}}", "{{{M}}}", "'2*{{M}}'"])
+def test_bench_token_named_m_keeps_its_braces(own):
+    text = (f".subckt A d\nXM d d 0 0 nfet_03v3 m={own}\n.ends\n"
+            "XA a A m=4\n")
+    new = check_mc.mc_rewrite(text, [])[0]
+    assert "{{M}}" in new.split(" par=")[1]
+    assert "{{" not in check_mc.simlib.materialize(new, {"M": "2"})
 
 
 @pytest.mark.parametrize("body", [
