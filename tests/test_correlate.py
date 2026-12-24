@@ -151,11 +151,21 @@ def test_mc_spread_widens_a_matched_band(ws):
              if c in ("tt_27c", "ss_27c", "ff_27c", "tt_pss", "tt_pff"))
     lab(ws, [point(KVCO, hi + 2)])
     assert correlated(ws)[1] == ["out_of_band"]
-    (ws / "analog/reports/recorded/gate-mc.json").write_text(json.dumps(
-        {"facts": {"groups": [{"role": "tt", "stats": {
-            KVCO: {"mean": 92.0, "sigma": (hi + 3 - 92.0) / 3}}}]}}))
-    payload, kinds = correlated(ws)
-    assert not kinds and payload["runs"][0]["rows"][0]["mc"]
+    bench = corners(ws)["tt_27c"]["bench"]
+
+    def mc(role="tt", bench=bench, sigma=(hi + 3 - 92.0) / 3):
+        (ws / "analog/reports/recorded/gate-mc.json").write_text(json.dumps(
+            {"facts": {"groups": [{"role": role, "bench": bench, "stats": {
+                KVCO: {"mean": 92.0, "sigma": sigma}}}]}}))
+        payload, kinds = correlated(ws)
+        return kinds, payload["runs"][0]["rows"][0].get("mc")
+
+    assert mc() == ([], True)
+    assert mc(sigma=(hi + 3 - 92.0) / 4) == (["out_of_band"], True)  # 3 sigma
+    assert mc(role="ss") == (["out_of_band"], None)
+    assert mc(bench="another_tb.cir") == (["out_of_band"], None)
+    lab(ws, [point(KVCO, 92.0, temp_c=75)])     # no matched corners, no mc
+    assert mc() == ([], None)
 
 
 @pytest.mark.parametrize("points,why", [
@@ -184,6 +194,132 @@ def test_band_file_for_a_circuit_with_no_workspace(ws):
     payload, _ = correlate.run(["--lab", str(ws / "silicon/r1"),
                                 "--band", str(ws / "band.json")])
     assert payload["status"] == "pass"
+
+
+TRI = [("typical", "typical", 100.0), ("ss", "ss", 80.0), ("ff", "ff", 130.0)]
+
+
+def banded(tmp_path, rows, value=100.0, vdd=3.3, temp_c=25, **kw):
+    """One point against hand-made corners: (process, passive, value[, extra])."""
+    d = tmp_path / "lab"
+    d.mkdir(exist_ok=True)
+    (d / "measures.json").write_text(json.dumps(
+        {"source": "synthetic", "points": [point("f", value, vdd, temp_c, **kw)]}))
+    (d / "band.json").write_text(json.dumps({"results": [
+        {"corner": f"c{i}", "process": p, "passive": q, "vdd": "3.3",
+         "temp_c": 25, "measures": {"f": v}, **(x[0] if x else {})}
+        for i, (p, q, v, *x) in enumerate(rows)]}))
+    payload, _ = correlate.run(["--lab", str(d), "--band", str(d / "band.json")])
+    return payload["runs"][0]["rows"][0]
+
+
+@pytest.mark.parametrize("vdd,temp_c,status", [
+    (3.3 * 1.015, 25, "in_band"), (3.3 * 1.03, 25, "outside_sweep"),
+    (3.3 * 0.97, 25, "outside_sweep"), (3.3, 34, "in_band"),
+    (3.3, 37, "outside_sweep"), (3.3, 13, "outside_sweep")])
+def test_how_near_a_corner_the_bench_must_be(tmp_path, vdd, temp_c, status):
+    assert banded(tmp_path, TRI, vdd=vdd, temp_c=temp_c)["status"] == status
+
+
+@pytest.mark.parametrize("rows,basis", [
+    (TRI, "matched"), (TRI[:2], "matched"),
+    ([TRI[0], ("typical", "ss", 50.0), ("typical", "ff", 200.0)], "all_corners"),
+    ([(None, None, 90.0), (None, None, 110.0)], "all_corners")])
+def test_a_matched_band_holds_two_process_settings(tmp_path, rows, basis):
+    assert banded(tmp_path, rows)["basis"] == basis
+
+
+def test_typical_is_typical_in_the_passives_too(tmp_path):
+    row = banded(tmp_path, [*TRI, ("typical", "ss", 90.0)], 110.0)
+    assert row["vs_typical"] == pytest.approx(1.1)
+
+
+@pytest.mark.parametrize("key", ["bench", "condition"])
+def test_two_benches_with_one_name_are_never_pooled(tmp_path, key):
+    rows = [(*r, {key: "a"}) for r in TRI] + \
+        [(p, q, 10 * v, {key: "b"}) for p, q, v in TRI]
+    row = banded(tmp_path, rows, 1000.0)
+    assert row["status"] == "ambiguous_bench" and row["recorded_by"] == ["a", "b"]
+    assert banded(tmp_path, rows, 1000.0, **{key: "a"})["status"] == "out_of_band_high"
+    assert banded(tmp_path, rows, 1000.0, **{key: "b"})["status"] == "in_band"
+    assert banded(tmp_path, rows, 1000.0, **{key: "c"})["status"] == "unpredicted_measure"
+
+
+def test_free_text_conditions_are_said_to_be_unchecked(tmp_path):
+    assert banded(tmp_path, TRI, conditions={"N": 4})["conditions_checked"] is False
+
+
+def test_a_refit_far_from_the_model_is_a_finding(ws):
+    cal = json.loads((ws / "tb/pll_analog_cal.json").read_text())["icp_up_mid_a"]
+    for scale, extra, kinds in ((1.14, {}, []), (1.16, {}, ["refit_off"]),
+                                (5, {}, ["refit_off"]), (-1, {}, ["refit_off"]),
+                                (1.16, {"within": 0.2}, []),
+                                (1.14, {"within": 0.1}, ["refit_off"])):
+        lab(ws, [point(KVCO, 92.0)], refit=[
+            {"name": "icp", "cal": "tb/pll_analog_cal.json",
+             "key": "icp_up_mid_a", "value": scale * cal, **extra}])
+        assert correlated(ws)[1] == kinds, (scale, extra)
+
+
+def test_refit_uses_only_the_points_near_the_crossing(ws):
+    cal = json.loads((ws / "tb/pll_analog_cal.json").read_text())
+    tab = [p for p in cal["vco"]["f_hz_vs_vctrl"] if 1.2 <= p[0] <= 2.2]
+    v0 = siliconlib._crossing(tab, 1e8, "t")
+    pts = [[v, f if abs(v - v0) <= 0.25 else 1e8 + 3 * (f - 1e8)] for v, f in tab]
+    assert sum(abs(v - v0) > 0.25 for v, _ in tab) >= 2
+    lab(ws, [point(KVCO, 92.0)], refit=[
+        {"name": "kvco", "cal": "tb/pll_analog_cal.json",
+         "table": "vco.f_hz_vs_vctrl", "at_y": 1e8, "points": pts}])
+    fit = correlated(ws)[0]["runs"][0]["refit"][0]
+    assert fit["lab_over_model"] == pytest.approx(1.0, abs=0.02)
+
+
+@pytest.mark.parametrize("entry,why", [
+    ("abc", "list of objects"),
+    ({"name": "k", "cal": 3, "key": "a", "value": 1}, "`name` and `cal`"),
+    ({"name": "k", "cal": "tb/pll_analog_cal.json", "key": 3, "value": 1}, "dotted name"),
+    ({"name": "k", "cal": "../out.json", "key": "a", "value": 1}, "outside the workspace"),
+    ({"name": "k", "cal": "tb/pll_analog_cal.json", "key": "a", "value": 1,
+      "within": 5}, "within")])
+def test_a_bad_refit_entry_is_refused(ws, entry, why):
+    (ws.parent / "out.json").write_text('{"a": 1}')
+    lab(ws, [point(KVCO, 92.0)], refit=[entry])
+    with pytest.raises(siliconlib.checklib.CheckError, match=why):
+        correlated(ws)
+
+
+@pytest.mark.parametrize("raw", [b"\xff\xfe\x00", b"[1]", b"{",
+                                 b'{"source": "x", "points": [{"measure": "f", "value": '
+                                 + b"9" * 400 + b"}]}",
+                                 b'{"points": [{"measure": "f", "value": 1}]}'])
+def test_a_file_that_is_no_lab_run_is_refused(ws, raw):
+    lab(ws, [])
+    (ws / "silicon/r1/measures.json").write_bytes(raw)
+    with pytest.raises(siliconlib.checklib.CheckError):
+        correlated(ws)
+
+
+@pytest.mark.parametrize("results", [{"a": 1}, ["a"], [{"measures": ["a"]}], []])
+def test_a_malformed_band_is_refused(tmp_path, results):
+    (tmp_path / "band.json").write_text(json.dumps({"results": results}))
+    with pytest.raises(siliconlib.checklib.CheckError):
+        siliconlib.band_records(tmp_path / "band.json")
+
+
+def test_run_picks_one_run_and_all_run_without_it(ws):
+    lab(ws, [point(KVCO, 92.0)], run="good")
+    lab(ws, [point(KVCO, 300.0)], run="bad")
+    assert correlated(ws, "--run", "good")[1] == []
+    assert correlated(ws)[1] == ["out_of_band"]
+
+
+def test_a_cosim_value_is_shown_but_is_no_band(ws):
+    (ws / "analog/reports/recorded/gate-cosim.json").write_text(
+        json.dumps({"facts": {"measures": {"lock_us": 12.0}}}))
+    lab(ws, [point("lock_us", 13.0)])
+    payload, kinds = correlated(ws)
+    assert "no_band" in kinds
+    assert payload["runs"][0]["rows"][0]["predicted"] == 12.0
 
 
 def test_design_doc_carries_the_comparison(ws):

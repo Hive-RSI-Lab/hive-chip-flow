@@ -560,7 +560,9 @@ def silicon_section(ws: Path) -> str:
                            + num(r["value"]) + " & " + band + " & " + reads + r"\\ \hline")
             out.append(r"\end{xltabular}" + "\n")
             for f in fits:
-                out.append(tex(f"{f['name']}: the lab value is {f['lab_over_model']:.3f} times the model's.") + "\n")
+                out.append(tex(f"{f['name']}: the lab value is {f['lab_over_model']:.3f} times the model's"
+                               + (", within " if f["in_tolerance"] else ", outside ")
+                               + f"the {100 * f['within']:g}% allowed.") + "\n")
     except checklib.CheckError as exc:
         out.append(r"\textcolor{accent}{The lab data could not be compared: " + tex(exc) + ".}\n")
     return "\n".join(out)
