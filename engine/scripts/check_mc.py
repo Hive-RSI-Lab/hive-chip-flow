@@ -87,7 +87,12 @@ When `mc.enabled: true`:
 7. Samples with no result. Each finished sample is kept in
    log/mc.samples.jsonl as it ends, under a digest of all that decides it
    (sample_key), and a later run on the same inputs reads it back
-   (`reused_samples`; `--fresh` simulates every one). A sample whose
+   (`reused_samples`; `--fresh` simulates every one). The digest holds no
+   folder name, so a copy of the block elsewhere reads them back too when
+   $CHIP_FLOW_MC_SAMPLES names one file for both, as check-all does
+   (samples_file). `reused_cpu_s` is the CPU time the samples read back
+   took when they ran, for a caller that counts what the gate costs. A
+   sample whose
    ngspice hit its time limit has measured nothing and is never kept: when
    half its group or more did finish it runs once more at RETRY_TIMES the
    limit (`retried_samples`). One that times out again still counts as a
@@ -113,12 +118,15 @@ yield.
 from __future__ import annotations
 
 import argparse
+import ast
 import collections
+import fcntl
 import hashlib
 import json
 import math
 import os
 import re
+import resource
 import shutil
 import statistics
 import sys
@@ -153,10 +161,16 @@ OUT_SUBDIR = "log/mc"
 JOBS_ENV = "CHIP_FLOW_MC_JOBS"
 # beside OUT_SUBDIR, which every run wipes
 SAMPLES_REL = "log/mc.samples.jsonl"
-# Bumped when what a sample simulates or how it is scored changes in a way
-# its deck, bounds and inputs (sample_key) do not show, so none kept under
-# the old rule is read back.
-SAMPLE_RULES = 1
+# The file to keep them in instead: check-all runs each gate in a copy of the
+# block it then deletes, and its samples have to outlive that.
+SAMPLES_ENV = "CHIP_FLOW_MC_SAMPLES"
+# Bumped when this file changes which finished runs are kept, or what is kept
+# of one. What a sample simulates shows in its deck, bounds and inputs
+# (sample_key), and the code that runs and scores it is hashed (scoring_code).
+SAMPLE_RULES = 2
+# Where scoring_code finds the engine's modules.
+ENGINE_DIRS = (Path(__file__).resolve().parent,
+               Path(__file__).resolve().parent.parent / "lib")
 # A timed-out sample's second and last run gets this many times the limit
 # (at most speclib.MAX_SIM_TIMEOUT_S).
 RETRY_TIMES = 4
@@ -1381,34 +1395,188 @@ def worst_corner(bench: str, bounds: list[dict], nominal: list[dict],
 
 
 def sample_key(base: dict, bench: dict, text: str, subs: dict,
-               corner: dict) -> str:
-    """What one sample's result depends on: `base` (the run's shared inputs:
-    the MC netlist copy, tb/, the PDK), the deck text with its seed and pad,
-    the values put into it, the corner and the bounds it is scored on. The
-    time limit is not in it: a sample that finished is the same under any."""
+               corner: dict, files: list | None) -> str | None:
+    """What one sample's result depends on: `base` (key_inputs, the run's
+    shared inputs), the deck text with its seed and pad, the values put into
+    it, the files it includes (`files`), the corner and the bounds it is
+    scored on. None, for a sample that is not kept, if included_files could
+    not find one of the deck's files or the netlist's. The time limit is not in
+    it: a sample that finished is the same under any. Nor is where the
+    netlist and the PDK lie: `base` has what is in them."""
+    if files is None or base["netlist_files"] is None:
+        return None
+    subs = {k: v for k, v in subs.items() if k not in ("NETLIST", "PDK")}
     doc = {"rules": SAMPLE_RULES, **base, "bench": bench["name"],
            "condition": bench["condition"], "bounds": bench["bounds"],
-           "text": text, "subs": subs, "corner": corner}
+           "text": text, "subs": subs, "corner": corner, "files": files}
     return hashlib.sha256(json.dumps(doc, sort_keys=True, default=str)
                           .encode("utf-8")).hexdigest()
+
+
+# An .include or .lib line of a deck, and what follows the word. ngspice takes
+# any word that starts with .inc or .lib for one.
+_INCLUDE_LINE_RE = re.compile(r"^[ \t]*\.(inc|lib)\w*(.*)$",
+                              re.IGNORECASE | re.MULTILINE)
+# Its path: quoted (it may hold spaces), or bare up to a space or a `;`.
+_INCLUDE_PATH_RE = re.compile(r"""\s*(?:'([^']+)'|"([^"]+)"|([^\s;]+))(.*)""")
+
+
+def included_files(text: str, folder: Path, run_dir: Path, models: Path,
+                   subs: dict) -> list | None:
+    """[path as written, content hash] of every file `text` includes, and
+    those include in turn, in the order they are met: two files written the
+    same way are two entries. `subs` are the values put into `text`.
+    ngspice looks beside the including file (`folder` for `text`) and then in
+    `run_dir`, so both places are hashed. {{NETLIST}} and what lies in
+    `models` are skipped: key_inputs has them. None if a file is in neither
+    place: this run can't tell what the deck reads."""
+    found, todo, seen = [], [(text, folder, subs)], set()
+    while todo:
+        text, folder, subs = todo.pop(0)
+        for word, rest in _INCLUDE_LINE_RE.findall(text):
+            m = _INCLUDE_PATH_RE.match(rest)
+            if m is None:
+                return None
+            written = m.group(1) or m.group(2) or m.group(3)
+            if written == "{{NETLIST}}":
+                continue
+            name = written
+            for token, value in subs.items():
+                name = name.replace("{{" + token + "}}", str(value))
+            name = os.path.expanduser(name)
+            paths = [path for path in dict.fromkeys((
+                (folder / name).resolve(), (run_dir / name).resolve()))
+                if not path.is_relative_to(models)]
+            if not paths:
+                continue
+            if not any(path.is_file() for path in paths):
+                # `.lib tt` with no file opens a section of a library
+                if word.lower() == "lib" and not m.group(4).split(";")[0] \
+                        .strip():
+                    continue
+                return None
+            for path in paths:
+                found.append([written, statelib.hash_artifact(
+                    path, "text_eol")])
+                if path in seen or not path.is_file():
+                    continue
+                seen.add(path)
+                todo.append((path.read_text(encoding="utf-8",
+                                            errors="replace"),
+                             path.parent, {}))
+    return found
+
+
+def scoring_code() -> dict:
+    """{module: content hash} of sim_run, which runs a deck and scores it,
+    and every engine module it imports, theirs too."""
+    found, todo = {}, ["sim_run"]
+    while todo:
+        name = todo.pop()
+        path = next((d / f"{name}.py" for d in ENGINE_DIRS
+                     if (d / f"{name}.py").is_file()), None)
+        if name in found or path is None:
+            continue
+        found[name] = statelib.hash_artifact(path, "text_eol")
+        for n in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(n, ast.Import):
+                todo += [a.name for a in n.names]
+            elif isinstance(n, ast.ImportFrom) and n.module:
+                todo.append(n.module)
+    return found
+
+
+def models_dir(t_root: Path) -> Path:
+    return (sim_run.pdk_root(t_root) / "libs.tech" / "ngspice").resolve()
+
+
+def key_inputs(ws: Path, netlist: Path, mc_net: Path, t_root: Path) -> dict:
+    """What every sample of a run depends on: the netlist the decks include
+    (`mc_net`, without the folder mc_netlist writes into it), the netlist's
+    folder and the files it includes from elsewhere, tb/, the code that
+    scores a run, and the PDK and ngspice of the toolchain at `t_root`."""
+    home = netlist.resolve().parent
+    models = models_dir(t_root)
+    return {
+        "netlist": mc_net.read_text(encoding="utf-8").replace(
+            str(home) + os.sep, ""),
+        "netlist_dir": statelib.hash_artifact(home, "dir_text"),
+        "netlist_files": included_files(
+            netlist.read_text(encoding="utf-8"), home, ws / OUT_SUBDIR,
+            models, {}),
+        "tb": statelib.hash_artifact(ws / "tb", "dir_text"),
+        "code": scoring_code(),
+        "ngspice": statelib.hash_artifact(
+            Path(t_root) / "foss" / "tools" / "ngspice", "dir_text"),
+        "pdk_version": statelib.hash_pdk(
+            sim_run.pdk_root(t_root) / "SOURCES", "text_eol"),
+        "pdk_models": statelib.hash_pdk(models, "dir_text"),
+    }
+
+
+def samples_file(ws: Path):
+    """(where this run keeps its samples, the open lock on that file or
+    None). $CHIP_FLOW_MC_SAMPLES names a file other runs may want too: one
+    run at a time has it, and a run that finds it taken, or can't write
+    there, keeps its own in the workspace. The lock is the caller's to hold;
+    it ends with the process, however that ends."""
+    shared = os.environ.get(SAMPLES_ENV)
+    if not shared:
+        return ws / SAMPLES_REL, None
+    path, lock = Path(shared), None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        lock = path.with_name(path.name + ".lock").open("w")
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as exc:
+        why = f"can't write {path} ({exc})"
+        if lock is not None:
+            lock.close()
+            why = f"another run holds {path}"
+        print(f"check_mc: {why}: this one keeps its samples in the "
+              "workspace", file=sys.stderr, flush=True)
+        return ws / SAMPLES_REL, None
+    return path, lock
+
+
+def cpu_used() -> float:
+    """CPU seconds of this process and the runs it has waited for."""
+    return sum(r.ru_utime + r.ru_stime for r in map(
+        resource.getrusage, (resource.RUSAGE_SELF, resource.RUSAGE_CHILDREN)))
 
 
 class KeptSamples:
     """The finished samples of earlier runs, {sample_key: result}, in one
     JSON-lines file a result joins as it ends, so a killed run loses only
-    what was still running. A last line a kill cut off is dropped."""
+    what was still running. A line that is not a whole entry (a kill cut it
+    off, say) is dropped.
+
+    Each has the CPU time used since the one before it (`cpu_s`). With
+    several workers that is not that sample's own time, but the sum over the
+    samples is what they took, runs that were not kept included."""
 
     def __init__(self, path: Path):
         self.path, self.kept, self.used = path, {}, {}
         self.lock = threading.Lock()
+        self.read_back: dict[str, float] = {}
+        self.cpu = cpu_used()
         if path.is_file():
-            for line in path.read_text(encoding="utf-8").splitlines():
+            for line in path.read_text(encoding="utf-8",
+                                       errors="replace").splitlines():
                 try:
                     entry = json.loads(line)
-                    self.kept[entry["key"]] = {
-                        k: entry[k] for k in ("measures", "violations")}
-                except (ValueError, KeyError, TypeError):
+                    key, measures, violations = (
+                        entry["key"], entry["measures"], entry["violations"])
+                    cpu_s = float(entry["cpu_s"])
+                except (ValueError, KeyError, TypeError, OverflowError,
+                        RecursionError):
                     continue
+                if isinstance(key, str) and isinstance(measures, dict) \
+                        and isinstance(violations, list) \
+                        and all(isinstance(v, dict) for v in violations) \
+                        and math.isfinite(cpu_s):
+                    self.kept[key] = {"measures": measures, "cpu_s": cpu_s,
+                                      "violations": violations}
         self._write(self.kept)
 
     def _write(self, entries: dict) -> None:
@@ -1424,11 +1592,19 @@ class KeptSamples:
         if entry is not None:
             with self.lock:
                 self.used[key] = entry
+                self.read_back[key] = entry["cpu_s"]
         return entry
 
+    def reused_cpu(self) -> float:
+        """The CPU seconds the samples read back took when they ran."""
+        return sum(self.read_back.values())
+
     def add(self, key: str, measures: dict, violations: list) -> None:
-        entry = {"measures": measures, "violations": violations}
         with self.lock:
+            now = cpu_used()
+            entry = {"measures": measures, "violations": violations,
+                     "cpu_s": round(now - self.cpu, 3)}
+            self.cpu = now
             self.used[key] = entry
             with self.path.open("a", encoding="utf-8") as f:
                 f.write(json.dumps({"key": key, **entry}) + "\n")
@@ -1768,22 +1944,28 @@ def run(argv=None):
         return [(b, c, i, cfg["seed"] + i) for b, c in groups_now
                 for i in range(n)]
 
-    if args.fresh:
-        (ws / SAMPLES_REL).unlink(missing_ok=True)
-    kept = KeptSamples(ws / SAMPLES_REL)
-    pdk = sim_run.pdk_root(t_root)
-    key_base = {
-        "netlist": mc_net.read_text(encoding="utf-8"),
-        "tb": statelib.hash_artifact(ws / "tb", "dir_text"),
-        "pdk_version": statelib.hash_pdk(pdk / "SOURCES", "text_eol"),
-        "pdk_models": statelib.hash_pdk(pdk / "libs.tech" / "ngspice",
-                                        "dir_text")}
+    samples_path, samples_lock = samples_file(ws)
+    try:
+        if args.fresh:
+            samples_path.unlink(missing_ok=True)
+        kept = KeptSamples(samples_path)
+    except OSError as exc:
+        if samples_path == ws / SAMPLES_REL:
+            raise
+        print(f"check_mc: can't write {samples_path} ({exc}): this run keeps "
+              "its samples in the workspace", file=sys.stderr, flush=True)
+        if args.fresh:
+            (ws / SAMPLES_REL).unlink(missing_ok=True)
+        kept = KeptSamples(ws / SAMPLES_REL)
+    key_base = key_inputs(ws, netlist_path, mc_net, t_root)
+    # {(bench, condition, corner): included_files}: no seed changes them
+    files: dict[tuple, list | None] = {}
     retried: list[dict] = []
 
     def task_kind(task: tuple) -> tuple:
         return task[0]["name"], task[1]["name"]
 
-    def deck(task: tuple) -> tuple[str, dict, str]:
+    def deck(task: tuple) -> tuple[str, dict, str | None]:
         """(bench text, values put into it, sample_key) of one sample."""
         b, corner, _, seed = task
         at_tt = corner["name"] == tt_corner["name"]
@@ -1794,7 +1976,16 @@ def run(argv=None):
         if b["condition"] == "pad":
             text = sim_run.pad_bench(text, str(top), pad, corner,
                                      subs["VDD"])
-        return text, subs, sample_key(key_base, b, text, subs, corner)
+        group = b["name"], b["condition"], corner["name"]
+        if group not in files:
+            files[group] = included_files(text, out_dir, out_dir,
+                                          models_dir(t_root), subs)
+            if files[group] is None or key_base["netlist_files"] is None:
+                print(f"check_mc: {b['name']} at {corner['name']} includes "
+                      "a file this check can't find: its samples are not "
+                      "kept", file=sys.stderr, flush=True)
+        return text, subs, sample_key(key_base, b, text, subs, corner,
+                                      files[group])
 
     def outcome(task: tuple, r: dict, reused: bool, timed_out: bool) -> dict:
         b, corner, i, seed = task
@@ -1820,7 +2011,7 @@ def run(argv=None):
             check="mc", condition=b["condition"], threads=1)
         # only a run ngspice ended itself, with no engine error, is kept: a
         # killed one would come back as a miss for ever
-        if r["returncode"] == 0 and not r["engine_errors"]:
+        if key and r["returncode"] == 0 and not r["engine_errors"]:
             kept.add(key, r["measures"], r["violations"])
         return outcome(task, r, False, "sim_timeout" in r["engine_errors"])
 
@@ -1896,6 +2087,8 @@ def run(argv=None):
             worst_groups.append((b, sweep_by_name[w["corner"]]))
     outcomes += sample(worst_groups, [])
     kept.close()
+    if samples_lock:
+        samples_lock.close()
 
     no_term = sorted({f"{d['instance']} ({d['model']})"
                       for d in res_mismatch if "no_term" in d})
@@ -2104,6 +2297,7 @@ def run(argv=None):
         runs=runs, samples=total, hits=hits,
         timed_out=sum(1 for o in outcomes if o["timed_out"]),
         reused_samples=sum(1 for o in outcomes if o["reused"]),
+        reused_cpu_s=round(kept.reused_cpu(), 1),
         retried_samples=retried,
         yield_frac=round(hits / total, 4) if total else 0.0,
         yield_min=cfg["yield_min"], confidence=cfg["confidence"],

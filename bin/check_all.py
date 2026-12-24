@@ -20,7 +20,9 @@ probe in tests/workarounds/ against docs/workarounds.md (score.probes).
 Each step's outcome (pass, fail, or waived: failed under a waiver) and its
 wall and CPU seconds go into the step cache (score.cache_dir, outside git),
 keyed by the hash of what the step read (score.step_sources): that is what
-the score reads.
+the score reads. A step cut short has no outcome, but the mc gate's finished
+samples stay (score.mc_samples) and the next run carries on from them; the CPU
+those took is counted in the step that reads them back (#753).
 
 --stale runs only the blocks with a step neither the cache nor the block's
 committed seed covers, fewest such steps first. --budget stops at that many
@@ -64,16 +66,20 @@ class OutOfTime(Exception):
 
 
 def run_gate(ws: Path, skill: str, gate: str, logs: Path, tag: str,
-             timeout: float | None = None) -> tuple[bool, str]:
+             timeout: float | None = None, samples: Path | None = None) -> tuple[bool, str]:
     """Run one gate; OutOfTime when it is still running at `timeout`
-    seconds (it and its process group are killed)."""
+    seconds (it and its process group are killed). `samples` is where the mc
+    gate keeps its finished samples."""
+    env = dict(os.environ)
+    if samples:
+        env["CHIP_FLOW_MC_SAMPLES"] = str(samples)
     out = logs / f"{tag}-{gate}.json"
     log = logs / f"{tag}-{gate}.log"
     out.unlink(missing_ok=True)   # a reused --keep dir: never read a past run
     with log.open("w") as f:
         p = subprocess.Popen([EDA, "python", GATE, "--gate", gate, "--skill", skill,
                               "--workspace", str(ws), "--out", str(out)],
-                             cwd=ws, stdout=f, stderr=subprocess.STDOUT,
+                             cwd=ws, env=env, stdout=f, stderr=subprocess.STDOUT,
                              stdin=subprocess.DEVNULL, start_new_session=True)
         try:
             rc = p.wait(timeout=timeout)
@@ -102,15 +108,28 @@ def run_gate(ws: Path, skill: str, gate: str, logs: Path, tag: str,
         "".join(f"\n      - {m[:300]}" for m in msgs[:8])
 
 
-def qor_line(logs: Path, tag: str, gate: str) -> str | None:
-    """The harden's QoR against the record it replaced (#152), from the gate
-    result's facts.qor_diff: what check-all prints under the step, or None
-    when the gate wrote no diff (not a harden, or it stopped before QoR)."""
+def fact(logs: Path, tag: str, gate: str, name: str):
+    """One of the gate result's own facts, or None."""
     try:
         res = json.loads((logs / f"{tag}-{gate}.json").read_text())
     except (OSError, ValueError):
         return None
-    d = (res.get("facts") or {}).get("qor_diff") if isinstance(res, dict) else None
+    return (res.get("facts") or {}).get(name) if isinstance(res, dict) else None
+
+
+def reused_cpu(logs: Path, tag: str, gate: str) -> float:
+    """CPU seconds an earlier run spent on what this gate read back
+    (check_mc's reused_cpu_s): part of what the step costs, or the score
+    would call a step faster for having been cut short once."""
+    s = fact(logs, tag, gate, "reused_cpu_s")
+    return float(s) if isinstance(s, (int, float)) else 0.0
+
+
+def qor_line(logs: Path, tag: str, gate: str) -> str | None:
+    """The harden's QoR against the record it replaced (#152), from the gate
+    result's facts.qor_diff: what check-all prints under the step, or None
+    when the gate wrote no diff (not a harden, or it stopped before QoR)."""
+    d = fact(logs, tag, gate, "qor_diff")
     if not isinstance(d, dict):
         return None
     ts = f" of {d['baseline_ts']}" if d.get("baseline_ts") else ""
@@ -226,14 +245,16 @@ def main() -> int:
             try:
                 if left is not None and left <= 0:
                     raise OutOfTime
-                ok, why = run_gate(ws, w.skill, g, logs, w.tag, left)
+                ok, why = run_gate(ws, w.skill, g, logs, w.tag, left,
+                                   score.mc_samples(b.name, w.tag))
             except OutOfTime:
                 print(f"  out of budget at {step}: it and the steps after it did not run",
                       flush=True)
                 failed += 1
                 break
             dt = time.monotonic() - t0
-            times[step] = (round(dt, 1), round(_child_cpu() - c0, 1))
+            times[step] = (round(dt, 1),
+                           round(_child_cpu() - c0 + reused_cpu(logs, w.tag, g), 1))
             bad = waiver_problems(ws, g) if waived and not ok else []
             if bad:
                 waived = False
