@@ -1,0 +1,34 @@
+{
+ "run": "ttgf0p3-r2r",
+ "source": "https://github.com/mattvenn/gf-r2r-dac at 3d79c7b, bench/data/2026-12-09/dc_sweep.csv, Apache-2.0, reduced to four figures; one chip, 3.30 V, room temperature not controlled",
+ "points": [
+  {
+   "measure": "zero_mv",
+   "value": -13.3675,
+   "die": "chip1",
+   "vdd": 3.3,
+   "temp_c": 25
+  },
+  {
+   "measure": "fullscale_v",
+   "value": 3.25851,
+   "die": "chip1",
+   "vdd": 3.3,
+   "temp_c": 25
+  },
+  {
+   "measure": "inl_worst_lsb",
+   "value": -7.79714,
+   "die": "chip1",
+   "vdd": 3.3,
+   "temp_c": 25
+  },
+  {
+   "measure": "dnl_worst_lsb",
+   "value": -8.98257,
+   "die": "chip1",
+   "vdd": 3.3,
+   "temp_c": 25
+  }
+ ]
+}

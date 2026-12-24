@@ -1,0 +1,74 @@
+{
+ "results": [
+  {
+   "bench": "dac_dc",
+   "corner": "typical/res_typical",
+   "process": "typical",
+   "passive": "typical",
+   "temp_c": 25,
+   "vdd": 3.3,
+   "measures": {
+    "zero_mv": 0.0,
+    "fullscale_v": 3.27134,
+    "inl_worst_lsb": -8.10325,
+    "dnl_worst_lsb": -8.6997
+   }
+  },
+  {
+   "bench": "dac_dc",
+   "corner": "ss/res_ss",
+   "process": "ss",
+   "passive": "res_ss",
+   "temp_c": 25,
+   "vdd": 3.3,
+   "measures": {
+    "zero_mv": 0.0,
+    "fullscale_v": 3.26888,
+    "inl_worst_lsb": -8.86835,
+    "dnl_worst_lsb": -9.47067
+   }
+  },
+  {
+   "bench": "dac_dc",
+   "corner": "ff/res_ff",
+   "process": "ff",
+   "passive": "res_ff",
+   "temp_c": 25,
+   "vdd": 3.3,
+   "measures": {
+    "zero_mv": 0.0,
+    "fullscale_v": 3.27311,
+    "inl_worst_lsb": -8.01077,
+    "dnl_worst_lsb": -8.68193
+   }
+  },
+  {
+   "bench": "dac_dc",
+   "corner": "ss/res_ff",
+   "process": "ss",
+   "passive": "res_ff",
+   "temp_c": 25,
+   "vdd": 3.3,
+   "measures": {
+    "zero_mv": 0.0,
+    "fullscale_v": 3.26803,
+    "inl_worst_lsb": -13.31847,
+    "dnl_worst_lsb": -14.32861
+   }
+  },
+  {
+   "bench": "dac_dc",
+   "corner": "ff/res_ss",
+   "process": "ff",
+   "passive": "res_ss",
+   "temp_c": 25,
+   "vdd": 3.3,
+   "measures": {
+    "zero_mv": 0.0,
+    "fullscale_v": 3.27215,
+    "inl_worst_lsb": -5.3477,
+    "dnl_worst_lsb": -5.77399
+   }
+  }
+ ]
+}
