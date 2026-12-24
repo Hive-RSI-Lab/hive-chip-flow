@@ -72,6 +72,7 @@ sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(ENGINE / "lib"))
 import boundary  # noqa: E402
 import checklib  # noqa: E402
+import siliconlib  # noqa: E402
 import attest as attest_mod  # noqa: E402
 import corners as corners_mod  # noqa: E402
 
@@ -526,6 +527,45 @@ def measures_table(ws: Path, spec: dict, pvt: dict | None) -> str:
     return "\n".join(out)
 
 
+def silicon_section(ws: Path) -> str:
+    """Lab runs (silicon/<run>/measures.json) against the recorded corners,
+    compared here and now, so the table can't outlive either side."""
+    dirs = siliconlib.runs(ws)
+    if not dirs:
+        return ""
+    out = [r"\section{Silicon against simulation}"]
+    try:
+        recs = siliconlib.block_records(ws)
+        for d in dirs:
+            lab = siliconlib.load_run(d)
+            rows, s = siliconlib.compare(lab, recs)
+            fits = [siliconlib.refit(e, ws) for e in lab.get("refit") or []]
+            m, a = s["matched"], s["all_corners"]
+            out.append(
+                r"\subsection{" + tex(d.name) + "}\n" + tex(lab["source"]) + "\n\n"
+                + f"{m['in_band']} of {m['points']} points sit inside the corners "
+                "simulated at the bench's own supply and temperature. "
+                + (f"{a['in_band']} of {a['points']} more had no such corners and were "
+                   "held to the whole sweep, which is weaker evidence. " if a["points"] else "")
+                + (f"{s['points'] - s['compared']} could not be compared or were not counted."
+                   if s["points"] > s["compared"] else "") + "\n")
+            out += [r"\begin{xltabular}{\linewidth}{@{}L{0.32\linewidth}L{0.08\linewidth}L{0.14\linewidth}L{0.24\linewidth}Y@{}}",
+                    r"\hstoprule \hshead{Measure} & \hshead{Die} & \hshead{Lab} & \hshead{Simulated, min to max} & \hshead{Reads}\\ \hline"]
+            for r in rows:
+                band = f"{num(r['band'][0])} to {num(r['band'][1])}" if "band" in r else "none"
+                reads = tex(r["status"].replace("_", " "))
+                if r["status"] not in ("in_band", "not_counted"):
+                    reads = r"\textcolor{accent}{" + reads + "}"
+                out.append(r"\texttt{\small " + tex(r["measure"]) + "} & " + tex(r.get("die", "")) + " & "
+                           + num(r["value"]) + " & " + band + " & " + reads + r"\\ \hline")
+            out.append(r"\end{xltabular}" + "\n")
+            for f in fits:
+                out.append(tex(f"{f['name']}: the lab value is {f['lab_over_model']:.3f} times the model's.") + "\n")
+    except checklib.CheckError as exc:
+        out.append(r"\textcolor{accent}{The lab data could not be compared: " + tex(exc) + ".}\n")
+    return "\n".join(out)
+
+
 def ppa_section(recs: dict, spec: dict, skill: str) -> str:
     out = [r"\subsection{Performance, power and area}"]
     synth, timing = recs.get("synth"), recs.get("timing")
@@ -806,6 +846,7 @@ def build_tex(ws: Path, data: dict, figs: dict) -> tuple[str, dict]:
             sides[side] = {"released": sok, "missing": [r["gate"] for r in srows if not r["ran"] and not r.get("na")]}
     if skill != "msde":
         t.append(ppa_section(recs, spec, skill))
+    t.append(silicon_section(ws))
     t.append(r"\section{Layout}")
     if figs.get("layout"):
         t.append(r"\begin{hsfigure}{Figure 2 / layout}{" + tex(figs["gds"]) + r", rendered with klayout.}" + "\n" +

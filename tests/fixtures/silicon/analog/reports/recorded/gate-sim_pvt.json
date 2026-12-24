@@ -1,0 +1,689 @@
+{
+"gate": "sim_pvt",
+"facts": {
+"results": [
+{
+"bench": "pll_analog_cp_tb.cir",
+"corner": "tt_m40c_vm10",
+"process": "typical",
+"passive": "typical",
+"temp_c": -40,
+"vdd": "2.97",
+"measures": {
+"icp_up_code00_ua": 19.3478
+}
+},
+{
+"bench": "pll_analog_cp_tb.cir",
+"corner": "tt_m40c",
+"process": "typical",
+"passive": "typical",
+"temp_c": -40,
+"vdd": "3.3",
+"measures": {
+"icp_up_code00_ua": 19.5828
+}
+},
+{
+"bench": "pll_analog_cp_tb.cir",
+"corner": "tt_m40c_vp10",
+"process": "typical",
+"passive": "typical",
+"temp_c": -40,
+"vdd": "3.63",
+"measures": {
+"icp_up_code00_ua": 19.8739
+}
+},
+{
+"bench": "pll_analog_cp_tb.cir",
+"corner": "tt_27c_vm10",
+"process": "typical",
+"passive": "typical",
+"temp_c": 27,
+"vdd": "2.97",
+"measures": {
+"icp_up_code00_ua": 18.8088
+}
+},
+{
+"bench": "pll_analog_cp_tb.cir",
+"corner": "tt_27c",
+"process": "typical",
+"passive": "typical",
+"temp_c": 27,
+"vdd": "3.3",
+"measures": {
+"icp_up_code00_ua": 19.0145
+}
+},
+{
+"bench": "pll_analog_cp_tb.cir",
+"corner": "tt_27c_vp10",
+"process": "typical",
+"passive": "typical",
+"temp_c": 27,
+"vdd": "3.63",
+"measures": {
+"icp_up_code00_ua": 19.2791
+}
+},
+{
+"bench": "pll_analog_cp_tb.cir",
+"corner": "tt_125c_vm10",
+"process": "typical",
+"passive": "typical",
+"temp_c": 125,
+"vdd": "2.97",
+"measures": {
+"icp_up_code00_ua": 17.6953
+}
+},
+{
+"bench": "pll_analog_cp_tb.cir",
+"corner": "tt_125c",
+"process": "typical",
+"passive": "typical",
+"temp_c": 125,
+"vdd": "3.3",
+"measures": {
+"icp_up_code00_ua": 17.8719
+}
+},
+{
+"bench": "pll_analog_cp_tb.cir",
+"corner": "tt_125c_vp10",
+"process": "typical",
+"passive": "typical",
+"temp_c": 125,
+"vdd": "3.63",
+"measures": {
+"icp_up_code00_ua": 18.1135
+}
+},
+{
+"bench": "pll_analog_cp_tb.cir",
+"corner": "ss_m40c_vm10",
+"process": "ss",
+"passive": "ss",
+"temp_c": -40,
+"vdd": "2.97",
+"measures": {
+"icp_up_code00_ua": 17.7764
+}
+},
+{
+"bench": "pll_analog_cp_tb.cir",
+"corner": "ss_m40c",
+"process": "ss",
+"passive": "ss",
+"temp_c": -40,
+"vdd": "3.3",
+"measures": {
+"icp_up_code00_ua": 17.9942
+}
+},
+{
+"bench": "pll_analog_cp_tb.cir",
+"corner": "ss_m40c_vp10",
+"process": "ss",
+"passive": "ss",
+"temp_c": -40,
+"vdd": "3.63",
+"measures": {
+"icp_up_code00_ua": 18.2374
+}
+},
+{
+"bench": "pll_analog_cp_tb.cir",
+"corner": "ss_27c_vm10",
+"process": "ss",
+"passive": "ss",
+"temp_c": 27,
+"vdd": "2.97",
+"measures": {
+"icp_up_code00_ua": 17.3737
+}
+},
+{
+"bench": "pll_analog_cp_tb.cir",
+"corner": "ss_27c",
+"process": "ss",
+"passive": "ss",
+"temp_c": 27,
+"vdd": "3.3",
+"measures": {
+"icp_up_code00_ua": 17.563
+}
+},
+{
+"bench": "pll_analog_cp_tb.cir",
+"corner": "ss_27c_vp10",
+"process": "ss",
+"passive": "ss",
+"temp_c": 27,
+"vdd": "3.63",
+"measures": {
+"icp_up_code00_ua": 17.7808
+}
+},
+{
+"bench": "pll_analog_cp_tb.cir",
+"corner": "ss_125c_vm10",
+"process": "ss",
+"passive": "ss",
+"temp_c": 125,
+"vdd": "2.97",
+"measures": {
+"icp_up_code00_ua": 16.5034
+}
+},
+{
+"bench": "pll_analog_cp_tb.cir",
+"corner": "ss_125c",
+"process": "ss",
+"passive": "ss",
+"temp_c": 125,
+"vdd": "3.3",
+"measures": {
+"icp_up_code00_ua": 16.6638
+}
+},
+{
+"bench": "pll_analog_cp_tb.cir",
+"corner": "ss_125c_vp10",
+"process": "ss",
+"passive": "ss",
+"temp_c": 125,
+"vdd": "3.63",
+"measures": {
+"icp_up_code00_ua": 16.8583
+}
+},
+{
+"bench": "pll_analog_cp_tb.cir",
+"corner": "ff_m40c_vm10",
+"process": "ff",
+"passive": "ff",
+"temp_c": -40,
+"vdd": "2.97",
+"measures": {
+"icp_up_code00_ua": 21.7368
+}
+},
+{
+"bench": "pll_analog_cp_tb.cir",
+"corner": "ff_m40c",
+"process": "ff",
+"passive": "ff",
+"temp_c": -40,
+"vdd": "3.3",
+"measures": {
+"icp_up_code00_ua": 22.0082
+}
+},
+{
+"bench": "pll_analog_cp_tb.cir",
+"corner": "ff_m40c_vp10",
+"process": "ff",
+"passive": "ff",
+"temp_c": -40,
+"vdd": "3.63",
+"measures": {
+"icp_up_code00_ua": 22.3811
+}
+},
+{
+"bench": "pll_analog_cp_tb.cir",
+"corner": "ff_27c_vm10",
+"process": "ff",
+"passive": "ff",
+"temp_c": 27,
+"vdd": "2.97",
+"measures": {
+"icp_up_code00_ua": 21.0235
+}
+},
+{
+"bench": "pll_analog_cp_tb.cir",
+"corner": "ff_27c",
+"process": "ff",
+"passive": "ff",
+"temp_c": 27,
+"vdd": "3.3",
+"measures": {
+"icp_up_code00_ua": 21.2637
+}
+},
+{
+"bench": "pll_analog_cp_tb.cir",
+"corner": "ff_27c_vp10",
+"process": "ff",
+"passive": "ff",
+"temp_c": 27,
+"vdd": "3.63",
+"measures": {
+"icp_up_code00_ua": 21.6078
+}
+},
+{
+"bench": "pll_analog_cp_tb.cir",
+"corner": "ff_125c_vm10",
+"process": "ff",
+"passive": "ff",
+"temp_c": 125,
+"vdd": "2.97",
+"measures": {
+"icp_up_code00_ua": 19.574
+}
+},
+{
+"bench": "pll_analog_cp_tb.cir",
+"corner": "ff_125c",
+"process": "ff",
+"passive": "ff",
+"temp_c": 125,
+"vdd": "3.3",
+"measures": {
+"icp_up_code00_ua": 19.7844
+}
+},
+{
+"bench": "pll_analog_cp_tb.cir",
+"corner": "ff_125c_vp10",
+"process": "ff",
+"passive": "ff",
+"temp_c": 125,
+"vdd": "3.63",
+"measures": {
+"icp_up_code00_ua": 20.1046
+}
+},
+{
+"bench": "pll_analog_cp_tb.cir",
+"corner": "ss_pff",
+"process": "ss",
+"passive": "ff",
+"temp_c": 125,
+"vdd": "2.97",
+"measures": {
+"icp_up_code00_ua": 27.0609
+}
+},
+{
+"bench": "pll_analog_cp_tb.cir",
+"corner": "ff_pss",
+"process": "ff",
+"passive": "ss",
+"temp_c": -40,
+"vdd": "3.63",
+"measures": {
+"icp_up_code00_ua": 14.2457
+}
+},
+{
+"bench": "pll_analog_cp_tb.cir",
+"corner": "tt_pss",
+"process": "typical",
+"passive": "ss",
+"temp_c": 27,
+"vdd": "3.3",
+"measures": {
+"icp_up_code00_ua": 15.4105
+}
+},
+{
+"bench": "pll_analog_cp_tb.cir",
+"corner": "tt_pff",
+"process": "typical",
+"passive": "ff",
+"temp_c": 27,
+"vdd": "3.3",
+"measures": {
+"icp_up_code00_ua": 24.683
+}
+},
+{
+"bench": "pll_analog_vco_tb.cir",
+"corner": "tt_m40c_vm10",
+"process": "typical",
+"passive": "typical",
+"temp_c": -40,
+"vdd": "2.97",
+"measures": {
+"vco_kvco_mhz_per_v": 114.951
+}
+},
+{
+"bench": "pll_analog_vco_tb.cir",
+"corner": "tt_m40c",
+"process": "typical",
+"passive": "typical",
+"temp_c": -40,
+"vdd": "3.3",
+"measures": {
+"vco_kvco_mhz_per_v": 98.8975
+}
+},
+{
+"bench": "pll_analog_vco_tb.cir",
+"corner": "tt_m40c_vp10",
+"process": "typical",
+"passive": "typical",
+"temp_c": -40,
+"vdd": "3.63",
+"measures": {
+"vco_kvco_mhz_per_v": 77.8787
+}
+},
+{
+"bench": "pll_analog_vco_tb.cir",
+"corner": "tt_27c_vm10",
+"process": "typical",
+"passive": "typical",
+"temp_c": 27,
+"vdd": "2.97",
+"measures": {
+"vco_kvco_mhz_per_v": 109.001
+}
+},
+{
+"bench": "pll_analog_vco_tb.cir",
+"corner": "tt_27c",
+"process": "typical",
+"passive": "typical",
+"temp_c": 27,
+"vdd": "3.3",
+"measures": {
+"vco_kvco_mhz_per_v": 91.9244
+}
+},
+{
+"bench": "pll_analog_vco_tb.cir",
+"corner": "tt_27c_vp10",
+"process": "typical",
+"passive": "typical",
+"temp_c": 27,
+"vdd": "3.63",
+"measures": {
+"vco_kvco_mhz_per_v": 71.0836
+}
+},
+{
+"bench": "pll_analog_vco_tb.cir",
+"corner": "tt_125c_vm10",
+"process": "typical",
+"passive": "typical",
+"temp_c": 125,
+"vdd": "2.97",
+"measures": {
+"vco_kvco_mhz_per_v": 99.1503
+}
+},
+{
+"bench": "pll_analog_vco_tb.cir",
+"corner": "tt_125c",
+"process": "typical",
+"passive": "typical",
+"temp_c": 125,
+"vdd": "3.3",
+"measures": {
+"vco_kvco_mhz_per_v": 79.481
+}
+},
+{
+"bench": "pll_analog_vco_tb.cir",
+"corner": "tt_125c_vp10",
+"process": "typical",
+"passive": "typical",
+"temp_c": 125,
+"vdd": "3.63",
+"measures": {
+"vco_kvco_mhz_per_v": 61.4975
+}
+},
+{
+"bench": "pll_analog_vco_tb.cir",
+"corner": "ss_m40c_vm10",
+"process": "ss",
+"passive": "ss",
+"temp_c": -40,
+"vdd": "2.97",
+"measures": {
+"vco_kvco_mhz_per_v": 93.5612
+}
+},
+{
+"bench": "pll_analog_vco_tb.cir",
+"corner": "ss_m40c",
+"process": "ss",
+"passive": "ss",
+"temp_c": -40,
+"vdd": "3.3",
+"measures": {
+"vco_kvco_mhz_per_v": 83.7818
+}
+},
+{
+"bench": "pll_analog_vco_tb.cir",
+"corner": "ss_m40c_vp10",
+"process": "ss",
+"passive": "ss",
+"temp_c": -40,
+"vdd": "3.63",
+"measures": {
+"vco_kvco_mhz_per_v": 72.8666
+}
+},
+{
+"bench": "pll_analog_vco_tb.cir",
+"corner": "ss_27c_vm10",
+"process": "ss",
+"passive": "ss",
+"temp_c": 27,
+"vdd": "2.97",
+"measures": {
+"vco_kvco_mhz_per_v": 89.6247
+}
+},
+{
+"bench": "pll_analog_vco_tb.cir",
+"corner": "ss_27c",
+"process": "ss",
+"passive": "ss",
+"temp_c": 27,
+"vdd": "3.3",
+"measures": {
+"vco_kvco_mhz_per_v": 79.9042
+}
+},
+{
+"bench": "pll_analog_vco_tb.cir",
+"corner": "ss_27c_vp10",
+"process": "ss",
+"passive": "ss",
+"temp_c": 27,
+"vdd": "3.63",
+"measures": {
+"vco_kvco_mhz_per_v": 67.3255
+}
+},
+{
+"bench": "pll_analog_vco_tb.cir",
+"corner": "ss_125c_vm10",
+"process": "ss",
+"passive": "ss",
+"temp_c": 125,
+"vdd": "2.97",
+"measures": {
+"vco_kvco_mhz_per_v": 82.9599
+}
+},
+{
+"bench": "pll_analog_vco_tb.cir",
+"corner": "ss_125c",
+"process": "ss",
+"passive": "ss",
+"temp_c": 125,
+"vdd": "3.3",
+"measures": {
+"vco_kvco_mhz_per_v": 76.6148
+}
+},
+{
+"bench": "pll_analog_vco_tb.cir",
+"corner": "ss_125c_vp10",
+"process": "ss",
+"passive": "ss",
+"temp_c": 125,
+"vdd": "3.63",
+"measures": {
+"vco_kvco_mhz_per_v": 59.766
+}
+},
+{
+"bench": "pll_analog_vco_tb.cir",
+"corner": "ff_m40c_vm10",
+"process": "ff",
+"passive": "ff",
+"temp_c": -40,
+"vdd": "2.97",
+"measures": {
+"vco_kvco_mhz_per_v": 141.9
+}
+},
+{
+"bench": "pll_analog_vco_tb.cir",
+"corner": "ff_m40c",
+"process": "ff",
+"passive": "ff",
+"temp_c": -40,
+"vdd": "3.3",
+"measures": {
+"vco_kvco_mhz_per_v": 109.293
+}
+},
+{
+"bench": "pll_analog_vco_tb.cir",
+"corner": "ff_m40c_vp10",
+"process": "ff",
+"passive": "ff",
+"temp_c": -40,
+"vdd": "3.63",
+"measures": {
+"vco_kvco_mhz_per_v": 83.9779
+}
+},
+{
+"bench": "pll_analog_vco_tb.cir",
+"corner": "ff_27c_vm10",
+"process": "ff",
+"passive": "ff",
+"temp_c": 27,
+"vdd": "2.97",
+"measures": {
+"vco_kvco_mhz_per_v": 130.689
+}
+},
+{
+"bench": "pll_analog_vco_tb.cir",
+"corner": "ff_27c",
+"process": "ff",
+"passive": "ff",
+"temp_c": 27,
+"vdd": "3.3",
+"measures": {
+"vco_kvco_mhz_per_v": 98.9397
+}
+},
+{
+"bench": "pll_analog_vco_tb.cir",
+"corner": "ff_27c_vp10",
+"process": "ff",
+"passive": "ff",
+"temp_c": 27,
+"vdd": "3.63",
+"measures": {
+"vco_kvco_mhz_per_v": 76.3148
+}
+},
+{
+"bench": "pll_analog_vco_tb.cir",
+"corner": "ff_125c_vm10",
+"process": "ff",
+"passive": "ff",
+"temp_c": 125,
+"vdd": "2.97",
+"measures": {
+"vco_kvco_mhz_per_v": 112.096
+}
+},
+{
+"bench": "pll_analog_vco_tb.cir",
+"corner": "ff_125c",
+"process": "ff",
+"passive": "ff",
+"temp_c": 125,
+"vdd": "3.3",
+"measures": {
+"vco_kvco_mhz_per_v": 84.7162
+}
+},
+{
+"bench": "pll_analog_vco_tb.cir",
+"corner": "ff_125c_vp10",
+"process": "ff",
+"passive": "ff",
+"temp_c": 125,
+"vdd": "3.63",
+"measures": {
+"vco_kvco_mhz_per_v": 65.6728
+}
+},
+{
+"bench": "pll_analog_vco_tb.cir",
+"corner": "ss_pff",
+"process": "ss",
+"passive": "ff",
+"temp_c": 125,
+"vdd": "2.97",
+"measures": {
+"vco_kvco_mhz_per_v": 115.239
+}
+},
+{
+"bench": "pll_analog_vco_tb.cir",
+"corner": "ff_pss",
+"process": "ff",
+"passive": "ss",
+"temp_c": -40,
+"vdd": "3.63",
+"measures": {
+"vco_kvco_mhz_per_v": 49.7066
+}
+},
+{
+"bench": "pll_analog_vco_tb.cir",
+"corner": "tt_pss",
+"process": "typical",
+"passive": "ss",
+"temp_c": 27,
+"vdd": "3.3",
+"measures": {
+"vco_kvco_mhz_per_v": 72.533
+}
+},
+{
+"bench": "pll_analog_vco_tb.cir",
+"corner": "tt_pff",
+"process": "typical",
+"passive": "ff",
+"temp_c": 27,
+"vdd": "3.3",
+"measures": {
+"vco_kvco_mhz_per_v": 118.308
+}
+}
+]
+}
+}
