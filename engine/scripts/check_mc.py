@@ -857,7 +857,8 @@ def _deck_tree(deck: str, sizing: dict | None = None
     Third comes the set of subckts ngspice hands a multiplier into. It reads
     the deck once, in line order: a call that writes `m`, or that stands in a
     subckt already in the set, puts its callee there unless that declares `m`
-    itself. So a call written before its own subckt was reached is missed."""
+    itself. So a call written before its own subckt was reached is missed. A
+    subckt nothing instantiates is not read at all."""
     given = {str(k).lower(): str(v["value"] if isinstance(v, dict) else v)
              for k, v in (sizing or {}).items()}
     subs: dict[str, dict] = {}
@@ -886,9 +887,16 @@ def _deck_tree(deck: str, sizing: dict | None = None
             params = _all_params(group, lines)
             stack[-1]["calls"].append((inst[0], inst[1].lower(), params))
             order.append((names[-1], inst[1].lower(), "m" in params))
+    used, todo = {""}, [top]
+    while todo:
+        for _, model, _ in todo.pop()["calls"]:
+            if model in subs and model not in used:
+                used.add(model)
+                todo.append(subs[model])
     multiplied: set[str] = set()
     for where, model, writes_m in order:
-        if ((writes_m or where in multiplied) and model in subs
+        if (where in used and (writes_m or where in multiplied)
+                and model in subs
                 and "m" not in subs[model]["header"]):
             multiplied.add(model)
     return subs, top, multiplied
@@ -906,7 +914,8 @@ def par_mismatches(texts: Iterable[str], sizing: dict | None = None
     of the instance where ngspice drops the multiplier from above: it writes
     no `m`, and ngspice had passed it before it knew its subckt is multiplied
     (_deck_tree). The devices under it are simulated as one, so they are
-    reported whatever their par.
+    reported whatever their par, except below a line that names that `m`
+    itself (`m={m}`): it reads the multiplier from above.
 
     Only what the deck instantiates is read. A subckt defined outside these
     texts cannot be read: add_par_for_multiplier lists a multiplied one
@@ -929,18 +938,20 @@ def par_mismatches(texts: Iterable[str], sizing: dict | None = None
         for name, model, params in level["calls"]:
             written = params.get("m", "1")
             total = scope.value(written)
-            if not scope.counts(written):
+            gone = lost
+            if scope.counts(written):
+                gone = None
+            else:
                 total = times(mult, total)
             here = (*path, name)
             if _PAR_MODEL_RE.match(model):
                 if not model.startswith("npn_"):    # no mismatch term
                     yield (where, here, model, params, total,
-                           scope.value(params.get("par", "1")), lost)
+                           scope.value(params.get("par", "1")), gone)
             elif model in subs and model not in above:
                 sub = subs[model]
                 given = {k: scope.value(v) for k, v in params.items()}
                 counted = {k for k, v in params.items() if scope.counts(v)}
-                gone = lost
                 if "m" in sub["header"]:
                     if where in multiplied:
                         given["m"] = mult

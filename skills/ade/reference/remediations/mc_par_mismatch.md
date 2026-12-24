@@ -32,3 +32,7 @@ not opened, so nothing in it or under it is compared; write the subckt in the
 netlist or the bench itself. And ngspice lets an `m` on a subckt instance
 replace an `m` written on a device inside it, where this check multiplies the
 two (#747), so write a multiplier above 1 at one level only.
+
+A `.subckt` written inside another `.subckt` is not supported: ngspice hands
+the multiplier on in a different order there. Move it to the top level before
+you follow the advice about `m=1`.

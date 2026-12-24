@@ -1789,46 +1789,53 @@ def test_m_handed_down_is_what_ngspice_gives_the_device(tmp_path):
         f: pytest.approx((want, want)) for f, (*_, want) in HANDED_M.items()}
 
 
-def _ordered(i, order):
+def _ordered(i, form, order):
     """A cell in a cell in a cell, called with m=4, its four parts written in
-    `order` and its names ending in i."""
+    `order` and its names ending in i. In the `unused` form a cell nothing
+    calls comes first and calls two of them with m=2; in the `named` form the
+    innermost call reads the multiplier by name."""
+    first = (".subckt U@ d g k=1\nXA d g A@ m=2\nXL d g L@ m=2\n.ends\n"
+             if form == "unused" else "")
+    own = " m={m}" if form == "named" else ""
     parts = {
         "T": ".subckt T@ d g k=1\nXA d g A@\n.ends\n",
-        "A": ".subckt A@ d g k=1\nXL d g L@\n.ends\n",
+        "A": f".subckt A@ d g k=1\nXL d g L@{own}\n.ends\n",
         "L": ".subckt L@ d g k=1\nXM d g 0 0 nfet_03v3\n.ends\n",
         "C": "XT@ d@ g@ T@ m=4\n"}
-    return "".join(parts[p] for p in order).replace("@", str(i))
+    return (first + "".join(parts[p] for p in order)).replace("@", str(i))
 
 
 def test_multiplier_ngspice_drops_on_the_way_down_is_reported(tmp_path):
     # ngspice hands m=4 down only where the calls come in the right order;
-    # the stand-in device shows the m it was given as a current
-    orders = ["".join(o) for o in itertools.permutations("TALC")]
+    # the stand-in device shows the m and the par it was given as currents
+    cases = [(form, "".join(order)) for form in ("plain", "unused", "named")
+             for order in itertools.permutations("TALC")]
     deck = ["* order", ".subckt nfet_03v3 d g s b par=1 m=1",
             "B1 0 d I = {par}", "B2 0 g I = {m}", ".ends"]
-    lost = {}
-    for i, order in enumerate(orders):
-        text = check_mc.mc_rewrite(_ordered(i, order), [])[0]
-        rows = check_mc.par_mismatches([text])
-        lost[order] = [(r["lost"], r["multiplier"], r["par"]) for r in rows]
+    rows = []
+    for i, (form, order) in enumerate(cases):
+        text = check_mc.mc_rewrite(_ordered(i, form, order), [])[0]
+        rows.append(check_mc.par_mismatches([text]))
         deck += [text, f"RD{i} d{i} 0 1", f"RG{i} g{i} 0 1"]
     deck += [".control", "op"]
-    deck += [f"print v(g{i})" for i in range(len(orders))]
+    deck += [f"print v(d{i}) v(g{i})" for i in range(len(cases))]
     deck += [".endc", ".end"]
     cir = tmp_path / "order.cir"
     cir.write_text("\n".join(deck) + "\n", encoding="utf-8")
     run = subprocess.run([str(REPO / "bin" / "eda"), "ngspice", "-b",
                           str(cir)], capture_output=True, text=True,
                          timeout=60)
-    got = dict(re.findall(r"v\(g(\d+)\) = (\S+)", run.stdout))
-    simulated = {o: float(got.get(str(i), "nan"))
-                 for i, o in enumerate(orders)}
-    assert set(simulated.values()) == {1, 4}
-    for i, order in enumerate(orders):
-        want = [] if simulated[order] == 4 else [(1, 4)]
-        assert [r[1:] for r in lost[order]] == want, order
-        assert all(r[0] in (f"XT{i}.XA", f"XT{i}.XA.XL")
-                   for r in lost[order]), order
+    got = {k: float(v) for k, v in
+           re.findall(r"v\((\w+)\) = (\S+)", run.stdout)}
+    seen = set()
+    for i, case in enumerate(cases):
+        par, mult = got[f"d{i}"], got[f"g{i}"]
+        seen.add((case[0], mult))
+        assert par == 4, case
+        assert len(rows[i]) == (0 if mult == 4 else 1), case
+        assert all(r["lost"] in (f"XT{i}.XA", f"XT{i}.XA.XL")
+                   for r in rows[i]), case
+    assert seen >= {(f, m) for f in ("plain", "unused") for m in (1, 4)}
 
 
 @pytest.mark.parametrize("inner, clean", [("", False), (" m=1", True)])
