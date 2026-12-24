@@ -696,11 +696,13 @@ def harden_signoff(spec: dict) -> dict | None:
     malformed: ir_budget_pct a number in (0, 100], floating_nets_waived and
     drv_pins_waived each a mapping of net or pin name to a non-empty
     reason, qor_regressions "warning" (the default) or "error" (#152: a
-    QoR regression against the recorded harden fails the gate)."""
+    QoR regression against the recorded harden fails the gate),
+    power_budget_mw a finite number > 0 (#435: total power at any corner)."""
     hs = spec.get("harden_signoff", {}) if isinstance(spec, dict) else {}
     if not isinstance(hs, dict) \
             or set(hs) - {"ir_budget_pct", "floating_nets_waived",
-                          "drv_pins_waived", "qor_regressions"}:
+                          "drv_pins_waived", "qor_regressions",
+                          "power_budget_mw"}:
         return None
     if hs.get("qor_regressions", "warning") not in ("warning", "error"):
         return None
@@ -708,6 +710,11 @@ def harden_signoff(spec: dict) -> dict | None:
         v = hs["ir_budget_pct"]
         if isinstance(v, bool) or not isinstance(v, (int, float)) \
                 or not 0 < v <= 100:
+            return None
+    if "power_budget_mw" in hs:
+        v = hs["power_budget_mw"]
+        if isinstance(v, bool) or not isinstance(v, (int, float)) \
+                or not (math.isfinite(v) and v > 0):
             return None
     for key in ("floating_nets_waived", "drv_pins_waived"):
         w = hs.get(key, {})
@@ -1295,8 +1302,9 @@ def lint_spec(spec: dict, rel_path: str = "spec/spec.yaml") -> list[dict]:
         bad("bad_harden_signoff",
             "'harden_signoff' takes ir_budget_pct (a number in (0, 100]), "
             "floating_nets_waived ({net: non-empty reason}), "
-            "drv_pins_waived ({pin: non-empty reason}) and qor_regressions "
-            "(warning or error), nothing else")
+            "drv_pins_waived ({pin: non-empty reason}), qor_regressions "
+            "(warning or error) and power_budget_mw (a number over 0), "
+            "nothing else")
 
     if si_bound_waivers(spec) is None:
         bad("bad_si_bound_waived",

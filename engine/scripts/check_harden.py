@@ -78,7 +78,12 @@ whatever they say. `signoff_metrics()` judges them against gates.yaml's
 `signoff_metrics`. A metric that is absent or not a finite number is a
 `signoff_metric_missing` finding, never read as zero. spec.yaml's optional
 `harden_signoff` sets `ir_budget_pct` (default gates.yaml's) and
-`floating_nets_waived: {net: reason}`.
+`floating_nets_waived: {net: reason}`. Its `power_budget_mw` (#435; no
+default, and no power check without it) holds the block's total power to a
+limit: `power_over_budget`. LibreLane writes one `power__total`, the last STA
+corner's, so every corner's power.rpt of the last post-route STA step is read
+too and the largest is judged. The estimate has no simulated activity behind
+it: OpenSTA assumes a toggle rate for every net.
 
 Max slew and max cap (top_harden only): `corner_drv_metrics()` judges
 gates.yaml's `top_harden_metrics` at every corner the signoff STA wrote, and
@@ -307,6 +312,26 @@ def antenna_net_names(run_dir: Path) -> tuple[list[str], str | None]:
     return [], None
 
 
+_POWER_TOTAL_RE = re.compile(r"^Total\s+\S+\s+\S+\s+\S+\s+(\S+)", re.M)
+
+
+def corner_powers(run_dir: Path) -> dict[str, float | None]:
+    """{power.rpt of the last post-route STA step, relative to the run: its
+    corner's total power in W, None when the report has no finite total}."""
+    steps = _step_dirs(run_dir, "[0-9]*-openroad-stapostpnr")
+    out: dict[str, float | None] = {}
+    for rpt in sorted(steps[-1].glob("*/power.rpt")) if steps else []:
+        m = _POWER_TOTAL_RE.search(rpt.read_text(encoding="utf-8",
+                                                 errors="replace"))
+        try:
+            watts = float(m.group(1)) if m else math.nan
+        except ValueError:
+            watts = math.nan
+        out[str(rpt.relative_to(run_dir))] = \
+            watts if math.isfinite(watts) else None
+    return out
+
+
 def _number(metrics: dict, name: str) -> float | None:
     v = metrics.get(name)
     if isinstance(v, bool) or not isinstance(v, (int, float)) \
@@ -389,6 +414,34 @@ def signoff_metrics(metrics: dict, signoff: dict, run_dir: Path, top: str,
         if over:
             finding(kind, msg, refs=refs or [name], metric=name, value=value,
                     limit=limit, **extras)
+
+    if "power_budget_mw" in signoff:
+        name, budget = "power__total", signoff["power_budget_mw"]
+        value, where = _number(metrics, name), "metrics.json"
+        row = table[name] = {"value": value, "limit": budget / 1000.0}
+        reports = corner_powers(run_dir)
+        unread = sorted(r for r, watts in reports.items() if watts is None)
+        if value is None or unread:
+            row["status"] = "missing"
+            what = (f"{', '.join(unread)} has no total power" if unread else
+                    f"metrics.json has no number for {name} "
+                    f"({metrics.get(name)!r})")
+            finding("signoff_metric_missing",
+                    f"{what}: the {budget:g} mW power budget was not judged",
+                    refs=[name], metric=name)
+            return table, violations
+        for rpt, watts in reports.items():
+            # the reports round to 7 digits: only a real excess replaces it
+            if watts > value * (1 + 1e-6):
+                value, where = watts, rpt
+        row.update(value=value, source=where,
+                   status="over" if value > row["limit"] else "ok")
+        if row["status"] == "over":
+            finding("power_over_budget",
+                    f"total power {value * 1000:g} mW ({where}) is over the "
+                    f"{budget:g} mW budget",
+                    refs=[name], metric=name, value=value, limit=row["limit"],
+                    report=where)
     return table, violations
 
 
@@ -746,8 +799,9 @@ def run(argv=None):
     if signoff is None:
         raise CheckError("spec.yaml 'harden_signoff' is malformed: it takes "
                          "ir_budget_pct (0-100), floating_nets_waived "
-                         "({net: reason}), drv_pins_waived ({pin: reason}) "
-                         "and qor_regressions (warning|error)"
+                         "({net: reason}), drv_pins_waived ({pin: reason}), "
+                         "qor_regressions (warning|error) and "
+                         "power_budget_mw (over 0)"
                          " - run spec_lint and fix it")
 
     # A macro wired to digital logic is never hardened untimed (#550):
