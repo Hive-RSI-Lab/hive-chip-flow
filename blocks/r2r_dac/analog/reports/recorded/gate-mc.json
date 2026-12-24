@@ -25,6 +25,9 @@
   "runs": 1310,
   "samples": 15720,
   "hits": 15720,
+  "timed_out": 0,
+  "reused_samples": 15710,
+  "retried_samples": [],
   "yield_frac": 1.0,
   "yield_min": 0.95,
   "confidence": 0.95,
@@ -62,6 +65,7 @@
     "global": false,
     "runs": 1310,
     "hits": 1310,
+    "timed_out": 0,
     "stats": {
      "glitch_energy_down": {
       "n": 1310,
@@ -163,6 +167,7 @@
     "global": false,
     "runs": 1310,
     "hits": 1310,
+    "timed_out": 0,
     "stats": {
      "glitch_energy_down": {
       "n": 1310,
@@ -345,6 +350,7 @@
     "global": false,
     "runs": 1310,
     "hits": 1310,
+    "timed_out": 0,
     "stats": {
      "i_vdd_peak": {
       "n": 1310,
@@ -442,6 +448,7 @@
     "global": false,
     "runs": 1310,
     "hits": 1310,
+    "timed_out": 0,
     "stats": {
      "i_vdd_peak": {
       "n": 1310,
@@ -529,6 +536,7 @@
     "global": false,
     "runs": 1310,
     "hits": 1310,
+    "timed_out": 0,
     "stats": {
      "dnl_max_abs": {
       "n": 1310,
@@ -654,6 +662,7 @@
     "global": false,
     "runs": 1310,
     "hits": 1310,
+    "timed_out": 0,
     "stats": {
      "dnl_max_abs": {
       "n": 1310,
@@ -779,6 +788,7 @@
     "global": false,
     "runs": 1310,
     "hits": 1310,
+    "timed_out": 0,
     "stats": {
      "glitch_energy_down": {
       "n": 1310,
@@ -880,6 +890,7 @@
     "global": false,
     "runs": 1310,
     "hits": 1310,
+    "timed_out": 0,
     "stats": {
      "glitch_energy_down": {
       "n": 1310,
@@ -1062,6 +1073,7 @@
     "global": false,
     "runs": 1310,
     "hits": 1310,
+    "timed_out": 0,
     "stats": {
      "i_vdd_peak": {
       "n": 1310,
@@ -1159,6 +1171,7 @@
     "global": false,
     "runs": 1310,
     "hits": 1310,
+    "timed_out": 0,
     "stats": {
      "i_vdd_peak": {
       "n": 1310,
@@ -1251,6 +1264,7 @@
     "global": false,
     "runs": 1310,
     "hits": 1310,
+    "timed_out": 0,
     "stats": {
      "dnl_max_abs": {
       "n": 1310,
@@ -1376,6 +1390,7 @@
     "global": false,
     "runs": 1310,
     "hits": 1310,
+    "timed_out": 0,
     "stats": {
      "dnl_max_abs": {
       "n": 1310,
@@ -270269,12 +270284,12 @@
   "netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
   "tb": "dir_text:b0cefb3731f4b3ce1262e4a17578da18761c0bb9e4647f0ad11db73a345f8b0c",
   "mutant_rulings": null,
-  "spec_yaml": "json_canonical:bea97fb251ebda8c3059ca750c9247e051bdd64946a521b40eb21ee20fe77e64",
+  "spec_yaml_sans_macro_timing": "json_canonical_sans_macro_timing:70a77fe13da7bc67a1f80b5172a40b23e71f4c0c7594748387fe7ae864d5921d",
   "sizing": "json_canonical:143a2b2839438ea425c0134de50627081e87e3d5ec338449012b3e9fc831a8df",
   "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
   "pdk_models": "dir_text:84e0f27991c27acae27ec5243fd0d1587f7bfb2655e802ed0eb92a811cf5f7f8"
  },
  "strength_at_start": 0,
- "recorded_ts": "2026-11-12T23:30:16",
- "attempts": 6
+ "recorded_ts": "2026-12-23T21:00:28",
+ "attempts": 8
 }

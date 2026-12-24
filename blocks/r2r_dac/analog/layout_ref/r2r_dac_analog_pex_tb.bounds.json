@@ -7,6 +7,11 @@
     "glitch_energy_up": {"max": 0.26e-9, "pad": "pad"},
     "glitch_energy_down": {"max": 0.26e-9, "pad": "pad"},
     "glitch_peak_up": {"max": 52e-3, "pad": "pad"},
-    "glitch_peak_down": {"max": 52e-3, "pad": "pad"}
+    "glitch_peak_down": {"max": 52e-3, "pad": "pad"},
+    "glitch_energy_up_skew_p200p": {"max": 0.5e-9, "pad": "pad"},
+    "glitch_energy_up_skew_m200p": {"max": 0.5e-9, "pad": "pad"},
+    "glitch_energy_down_skew_p200p": {"max": 0.5e-9, "pad": "pad"},
+    "glitch_energy_down_skew_m200p": {"max": 0.5e-9, "pad": "pad"},
+    "glitch_peak_skew_max": {"max": 0.2, "pad": "pad"}
   }
 }
