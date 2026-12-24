@@ -4,6 +4,7 @@ generation for bench_strength (docs/design.md 1.5, "### M8."). Hermetic
 known_models - no ngspice invocation)."""
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -374,6 +375,97 @@ def test_tran_step_coarse_flags_a_step_coarser_than_edge_over_25():
     # a .control tran with a `$&` vector cannot be read: not checked
     assert netlistlib.tran_step_coarse(
         src + ".control\ntran 10p $&t_stop 0 $&t_max\n.endc\n") is None
+
+
+# edges 5n-5.1n and 10.1n-10.2n, again every 20 ns; 0.1 ns step, 45 ns run
+COARSE = ("vclk clk 0 pulse(0 3.3 5n 100p 100p 5n 20n)\n.tran 0.1n 45n\n")
+
+
+@pytest.mark.parametrize("line, hit", [
+    ("meas tran x MAX v(q)", True),
+    (".measure TRAN x min v(q) from=1n", True),         # to the run's end
+    ("meas tran x avg i(vdd) from=6n to=10n", False),
+    ("meas tran x avg i(vdd) from=6n to=11n", True),
+    ("meas tran x integ i(vdd) from = 26n to = 30n", False),
+    ("meas tran x integ i(vdd) from=26n to=30.15n", True),   # 2nd period
+    ("meas tran x rms i(vdd) from=5.1n to=10.1n", False),    # only touches
+    ("meas tran x pp v(q) from=6n to=$&tend", True),    # not a number
+    ("meas tran x pp v(q) from=6n to={tend}", True),
+    ("meas tran x find v(q) at=5.05n", True),
+    ("meas tran x find v(q) at=8n", False),
+    ("meas tran x find v(q) when v(clk)=1 rise=1", False),   # a crossing
+    ("meas tran x when v(q)=1 rise=1", False),
+    ("meas tran x trig v(clk) val=1 rise=1 targ v(q) val=1 rise=1", False),
+    ("let x = vecmax(abs(i(vdd)))", True),
+    ("let x = vecmax(outside*time)", False),            # picks a time
+    ("let x = vecmax(v(q)*(time gt 6n))", True),        # time only compared
+    ("meas ac x max vdb(q)", False),
+])
+def test_measures_across_coarse_edges_reads_the_window(line, hit):
+    got = netlistlib.measures_across_coarse_edges(COARSE + line + "\n", ["x"])
+    assert bool(got) == hit, got
+
+
+def test_measures_across_coarse_edges_follows_a_bound_to_its_measure():
+    f = netlistlib.measures_across_coarse_edges
+    calm = "meas tran a avg v(q) from=6n to=10n\n"
+    peak = "meas tran b max v(q)\n"
+    # through let, set and echo, whatever the case
+    chain = calm + peak + 'let c = 2*B\nset d = "$&c"\necho "E = $d"\n'
+    assert f(COARSE + chain, ["e"]) == ["b MAX"]
+    assert f(COARSE + calm + peak, ["a"]) == []      # b is not bounded
+    assert f(COARSE + calm + peak, ["a", "b"]) == ["b MAX"]
+    # a bound no line gives a value to could rest on any measure
+    assert f(COARSE + calm + peak, ["v(q)"]) == ["b MAX"]
+    assert f(COARSE + peak, []) == []
+    # a .meas over two lines
+    assert f(COARSE + "meas tran b max v(q)\n+ from=6n to=10n\n", ["b"]) == []
+
+
+@pytest.mark.parametrize("source, hit", [
+    ("pwl(0 0 8n 0 8.1n 1 40n 1)", True),
+    ("pwl(0 0 1n 0 1.1n 1 40n 1)", False),
+    ("pwl(0 0 1n 0 1.1n 1 40n 1) r=0", True),        # repeats: when, unread
+    ("pwl(0 0 1n 0 1.1n 1 40n 1) td=7n", True),      # starts late
+    ("pulse(0 1 {td} 100p 100p 1n 20n)", True),      # delay unread
+    ("pulse(0 1 1n 100p 100p 1n {per})", True),      # period unread
+    ("pulse(0 1 1n 100p 100p {pw} 20n)", True),      # the fall's time unread
+    ("pulse(0 1 1n 100p 100p)", False),              # no pw: never falls
+    ("pulse(0 1 1n 100p 100p 1n)", False),           # no period: once
+    ("pulse(0 1 1n 100p 100p 1n 6n)", True),         # 7n
+    ("pulse(0 1 1n 100p 100p { pw + 1n } 20n)", True),
+])
+def test_measures_across_coarse_edges_places_every_edge(source, hit):
+    text = (f"vin in 0 {source}\n.tran 0.1n 45n\n"
+            "meas tran x max v(q) from=6n to=10n\n")
+    assert netlistlib.tran_step_coarse(text)
+    got = netlistlib.measures_across_coarse_edges(text, ["x"])
+    assert got == (["x MAX"] if hit else [])
+
+
+def test_an_edge_the_step_resolves_does_not_count():
+    # the fast edge is outside the window, the slow one inside it is
+    # 40 steps long
+    text = ("vclk clk 0 pwl(0 0 1n 0 1.1n 1 40n 1)\n"
+            "vin in 0 pwl(0 0 6n 0 10n 1)\n.tran 0.1n 45n\n"
+            "meas tran x max v(q) from=5n to=12n\n")
+    assert netlistlib.measures_across_coarse_edges(text, ["x"]) == []
+
+
+def test_no_bench_in_the_repository_bounds_a_peak_across_a_coarse_edge():
+    root = Path(netlistlib.__file__).resolve().parents[2]
+    benches = [p for d in ("blocks", "corpus") for p in
+               sorted((root / d).rglob("tb/*.cir")) if "runs" not in p.parts]
+    assert len(benches) > 20
+    for bench in benches:
+        side = bench.with_name(bench.stem + ".bounds.json")
+        if not side.is_file():
+            continue
+        scored = [b["measure"] for b in json.loads(side.read_text("utf-8"))
+                  if b.get("severity", "error") == "error"]
+        assert netlistlib.measures_across_coarse_edges(
+            bench.read_text("utf-8"), scored) == [], bench
+
 
 def test_sim_tolerances_defaults_and_the_loosest_option_set():
     assert netlistlib.sim_tolerances(["op\n"]) == {

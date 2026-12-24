@@ -18,6 +18,7 @@ and comment/control lines are not devices.
 from __future__ import annotations
 
 import functools
+import math
 import re
 from pathlib import Path
 
@@ -761,28 +762,175 @@ EDGE_STEPS = 25
 SOURCE_FN_RE = re.compile(r"\b(pulse|pwl)\s*\(([^()]*)\)", re.IGNORECASE)
 
 
-def source_edges(text: str) -> list[float]:
-    """The rise and fall times of every independent source's PULSE (tr,
-    tf) and the duration of every PWL segment that changes value, in
-    `text`. A zero edge (ngspice then uses tstep) and an edge written as an
-    expression or a parameter are left out: no number can be read."""
+# a source's own argument list: a braced expression is one token
+SOURCE_ARG_RE = re.compile(r"\{+[^{}]*\}+|[^\s,]+")
+# a PWL that repeats (r=) or starts late (td=): its points are not the
+# times its edges happen at
+PWL_SHIFT_RE = re.compile(r"\b(r|td)\s*=", re.IGNORECASE)
+
+
+def _source_edge_times(text: str) -> list[dict]:
+    """{dur, start, period} of every readable edge source_edges names.
+    `start` is the first one's time and `period` how often it comes back
+    (None: once). A start that cannot be read is None: the edge happens, at
+    a time this text does not say."""
     out = []
     for line in join_continuations(text):
         if line.lstrip()[:1].lower() not in ("v", "i"):
             continue
         for m in SOURCE_FN_RE.finditer(line):
-            toks = re.split(r"[\s,]+", m.group(2).strip())
+            toks = SOURCE_ARG_RE.findall(m.group(2))
             if m.group(1).lower() == "pulse":
-                times = [spice_number(t) for t in toks[3:5]]
-                out += [t for t in times if t]
+                own = []
+                td, tr, tf, pw, per = (
+                    [spice_number(t) for t in toks[2:7]] + [None] * 5)[:5]
+                if len(toks) > 6 and per is None:
+                    td = None           # it repeats, and not known how often
+                if tr:
+                    own.append({"dur": tr, "start": td, "period": per or None})
+                if tf:
+                    # no pw: ngspice holds the pulse to the end of the run
+                    fall = (float("inf") if len(toks) < 6 else
+                            None if None in (td, tr, pw) else td + tr + pw)
+                    own.append({"dur": tf, "start": fall,
+                                "period": per or None})
+                out += own
                 continue
+            shifted = PWL_SHIFT_RE.search(line[m.end():])
             pts = list(zip(toks[0::2], toks[1::2]))
             for (t0, v0), (t1, v1) in zip(pts, pts[1:]):
                 a, b = spice_number(t0), spice_number(t1)
                 n0, n1 = spice_number(v0), spice_number(v1)
                 same = (n0 == n1) if None not in (n0, n1) else v0 == v1
                 if a is not None and b is not None and b > a and not same:
-                    out.append(b - a)
+                    out.append({"dur": b - a, "start": None if shifted else a,
+                                "period": None})
+    return out
+
+
+def source_edges(text: str) -> list[float]:
+    """The rise and fall times of every independent source's PULSE (tr,
+    tf) and the duration of every PWL segment that changes value, in
+    `text`. A zero edge (ngspice then uses tstep) and an edge written as an
+    expression or a parameter are left out: no number can be read."""
+    return [e["dur"] for e in _source_edge_times(text)]
+
+
+def _edge_in_window(edge: dict, lo: float, hi: float) -> bool:
+    """Whether any occurrence of `edge` overlaps lo..hi (lo == hi: a
+    point). One that only touches an end of the window does not."""
+    start, dur, period = edge["start"], edge["dur"], edge["period"]
+    if start is None:
+        return True
+    eps = 1e-6 * dur
+    if period and lo > start + dur:
+        start += max(0, math.floor((lo - start - dur) / period)) * period
+        if start + dur <= lo + eps:
+            start += period
+    return start < hi - eps and start + dur > lo + eps
+
+
+# Measures that read the waveform's own values over a stretch of the run, so
+# a step that jumps an edge inside that stretch moves them. The comparator's
+# bench at a step as long as its clock edge (50 ps): i(vsns) AVG 3% low, its
+# INTEG 4% low, and the MAX 10% high at a fifth of the edge (docs/xsim.md).
+WINDOW_MEASURES = frozenset({"max", "min", "pp", "max_at", "min_at", "avg",
+                             "rms", "integ"})
+POINT_MEASURES = frozenset({"find", "deriv", "derivative"})
+TRAN_MEASURE_RE = re.compile(
+    r"^\s*\.?meas(?:ure)?\s+tran\s+(\S+)\s+(\S+)(.*)$", re.IGNORECASE)
+VEC_PEAK_RE = re.compile(r"\b(vecmax|vecmin)\s*\((.*)$", re.IGNORECASE)
+TIME_ALIAS_RE = re.compile(r"^\s*let\s+(\w+)\s*=\s*time\s*$", re.IGNORECASE)
+# a line that gives a name its value: let/set, any .meas, an echoed result
+NAME_SET_RE = re.compile(
+    r"^\s*(?:(?:let|set)\s+|\.?meas(?:ure)?\s+\w+\s+)([A-Za-z_]\w*)(.*)$",
+    re.IGNORECASE)
+ECHO_RE = re.compile(r"^\s*echo\b(.*)$", re.IGNORECASE)
+NAME_RE = re.compile(r"[A-Za-z_]\w*")
+
+
+def _names_behind(lines: list[str], names: list[str]) -> set[str] | None:
+    """`names` and every name their values are worked out from, followed
+    back through `lines`' let/set/.meas/echo lines. None when one of
+    `names` is given a value by no line this reads (a `print`): what is
+    behind it is then unknown."""
+    sets: dict[str, set[str]] = {}
+    for line in lines:
+        m, e = NAME_SET_RE.match(line), ECHO_RE.match(line)
+        if m:
+            used = {n.lower() for n in NAME_RE.findall(m.group(2))}
+            sets.setdefault(m.group(1).lower(), set()).update(used)
+        elif e:
+            used = {n.lower() for n in NAME_RE.findall(e.group(1))}
+            for n in used:
+                sets.setdefault(n, set()).update(used)
+    todo, seen = [n.lower() for n in names], set()
+    if any(n not in sets for n in todo):
+        return None
+    while todo:
+        n = todo.pop()
+        if n not in seen:
+            seen.add(n)
+            todo += sets.get(n, ())
+    return seen
+
+
+def measures_across_coarse_edges(text: str, scored: list[str]) -> list[str]:
+    """The measures behind the `scored` names that read a peak, an average,
+    an integral or a point value during a source edge the transient's max
+    step is too coarse for (shorter than EDGE_STEPS steps), each as `NAME
+    KIND`. Empty when tran_step_coarse(text) is None.
+
+    A FROM/TO that is missing or not a plain number runs to that end of the
+    transient, and a vecmax/vecmin in .control has no window to read, so
+    both count as covering every edge. A crossing (TRIG/TARG, WHEN, or a
+    vecmax that picks a time out: `vecmax(outside*time)`) is never listed:
+    whether the step moves it depends on how fast the measured wave
+    crosses, which no deck text says. With several tran lines the coarsest
+    step and the longest run stand for all of them."""
+    coarse = tran_step_coarse(text)
+    if coarse is None or not scored:
+        return []
+    edges = [e for e in _source_edge_times(text)
+             if e["dur"] < EDGE_STEPS * coarse["tmax"] * (1 - 1e-9)]
+    runs = [[spice_number(t) for t in toks if t.lower() != "uic"]
+            for toks in _directive_args(text, TRAN_RE)]
+    t_end = max(r[1] for r in runs)
+    t_begin = min(r[2] if len(r) > 2 else 0.0 for r in runs)
+    lines = join_continuations(text)
+    behind = _names_behind(lines, scored)
+    times = "|".join(["time"] + [
+        m.group(1) for m in map(TIME_ALIAS_RE.match, lines) if m])
+    # the time vector as a value, not as one side of a comparison
+    picks_time = re.compile(rf"\b(?:{times})\b(?!\s*(?:[gl][te]\b|[<>]))",
+                            re.IGNORECASE)
+    out = []
+    for line in lines:
+        m = TRAN_MEASURE_RE.match(line)
+        if m:
+            name, kind = m.group(1), m.group(2).lower()
+            opts = dict(re.findall(r"\b(from|to|at)=(\S+)", re.sub(
+                r"\s*=\s*", "=", m.group(3).lower())))
+            if kind in WINDOW_MEASURES:
+                lo, hi = (spice_number(opts.get(k, "")) for k in ("from", "to"))
+                lo, hi = (t_begin if lo is None else lo,
+                          t_end if hi is None else hi)
+            elif kind in POINT_MEASURES and "at" in opts:
+                lo = hi = spice_number(opts["at"])
+                if lo is None:
+                    continue        # a loop's own time: not known to be in one
+            else:
+                continue
+        else:
+            m, peak = NAME_SET_RE.match(line), VEC_PEAK_RE.search(line)
+            if not m or not peak or picks_time.search(peak.group(2)):
+                continue
+            name, kind, lo, hi = m.group(1), peak.group(1), t_begin, t_end
+        if behind is not None and name.lower() not in behind:
+            continue
+        label = f"{name} {kind.upper()}"
+        if label not in out and any(_edge_in_window(e, lo, hi) for e in edges):
+            out.append(label)
     return out
 
 

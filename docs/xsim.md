@@ -151,12 +151,32 @@ there is 0.7% from Xyce, inside xsim's 2%, at a fifth of the 2 ps run
 time. The sim
 gates (sim_run, so sim_tt, sim_pvt and netlist_lint) warn `tran_step_coarse` on a bench whose max step is coarser
 than its fastest PULSE or PWL edge over 25
-(`engine/lib/netlistlib.py:tran_step_coarse`). It is a warning, not an
-error: a measure read long after the edge (a settled value, a slow
-crossing) does not need the fine step, and only xsim can tell the two
-apart. comparator_offset_tb is one such bench: it warns, and the sweep
-above is why that is fine. A tran line written with `$&` vectors from
-`.control` (the step settling template) cannot be read and is not checked.
+(`engine/lib/netlistlib.py:tran_step_coarse`).
+
+It is an error when a bounded measure reads a peak, an average or an
+integral across such an edge (`measures_across_coarse_edges`): MAX, MIN,
+PP, AVG, RMS, INTEG over a window that holds part of an edge, a FIND AT
+inside one, or a `vecmax`/`vecmin` in `.control`. No FROM/TO, or one that
+is not a plain number, counts as the whole run. The bound may sit on a
+value worked out from the measure (`let x = abs(qev)`, an echoed name).
+Averages and integrals are in because they move too. ngspice, typical
+corner, comparator_tb's `i(vsns)` (50 ps clock edge) and the PLL's switch
+overlap charge (100 ps edges), by max step:
+
+| measure | 1 ps | 2 ps | 4 ps | 10 ps | 50 ps |
+|---|---|---|---|---|---|
+| comparator MAX, mA | 1.176 | 1.177 | 1.188 | 1.299 | 1.181 |
+| comparator AVG 5n to 7n, uA | 118.3 | 118.3 | 118.5 | 118.5 | 114.5 |
+| comparator INTEG 4n to 11n, fC | 247.4 | 247.4 | 247.3 | 246.9 | 237.4 |
+| comparator delay (a crossing), ps | 358.2 | 358.1 | 358.0 | 357.1 | 324.2 |
+| PLL overlap INTEG, fC | - | 2.35 | 2.43 | 2.38 | 9.37 |
+
+Otherwise it is a warning: a value read away from every edge does not need
+the fine step, and nor does a slow crossing. comparator_offset_tb is one
+such bench: it warns, and the sweep above is why that is fine. A fast
+crossing does move (the delay row), and only xsim can tell the two apart.
+A tran line written with `$&` vectors from `.control` (the step settling
+template) cannot be read and is not checked.
 
 `tests/test_xsim.py` plants the comparator bench without its max step and
 expects xsim to flag itail_peak.

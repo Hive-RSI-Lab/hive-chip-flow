@@ -195,6 +195,48 @@ def test_a_step_coarser_than_the_fastest_edge_is_a_warning(tmp_path, monkeypatch
     result = sim_run.run_workspace_benches(ws, corner_names=["tt"])
     assert result["violations"] == []
 
+
+def _coarse_ws(tmp_path, monkeypatch, tran, control, bounds=None):
+    """A widget bench with 100 ps source edges, `tran` and `control`."""
+    ws = make_ws(tmp_path)
+    _capture_ngspice(monkeypatch, CLEAN_MEASURE_STDOUT)
+    (ws / "tb" / "widget_tb.cir").write_text(BENCH_TEMPLATE.replace(
+        "op\n", f"{tran}\n{control}\n").replace(
+        "vdd vdd 0 {{VDD}}\n",
+        "vdd vdd 0 {{VDD}}\nvclk clk 0 pulse(0 3.3 5n 100p 100p 5n 20n)\n"),
+        encoding="utf-8")
+    if bounds:
+        (ws / "tb" / "widget_tb.bounds.json").write_text(
+            json.dumps(bounds), encoding="utf-8")
+    result = sim_run.run_workspace_benches(ws, corner_names=["tt"])
+    return [v for v in result["violations"] if v["kind"] == "tran_step_coarse"]
+
+
+def test_a_bounded_peak_across_an_edge_at_a_coarse_step_is_an_error(
+        tmp_path, monkeypatch):
+    # #473: 5 past failures were only warned about
+    peak = "meas tran vout MAX v(clk)"
+    for i, tran in enumerate(("tran 0.1n 40n", ".tran 0.1n 40n")):
+        found = _coarse_ws(tmp_path / str(i), monkeypatch, tran, peak)
+        assert [v["severity"] for v in found] == ["error"]
+        assert "vout MAX" in found[0]["refs"] and "vout MAX" in found[0]["msg"]
+    assert _coarse_ws(tmp_path / "fine", monkeypatch,
+                      "tran 0.1n 40n 0 4p", peak) == []
+
+
+def test_a_coarse_step_with_no_bounded_measure_on_an_edge_only_warns(
+        tmp_path, monkeypatch):
+    windowed = "meas tran vout MAX v(clk) from=6n to=10n"
+    crossing = "meas tran vout trig v(clk) val=1 rise=1 targ v(q) val=1 rise=1"
+    peak = "meas tran vout MAX v(clk)"
+    for i, (control, bounds) in enumerate((
+            (windowed, None), (crossing, None),
+            (peak, [{"measure": "vout", "max": 1.5, "severity": "warning"}]))):
+        found = _coarse_ws(tmp_path / str(i), monkeypatch, "tran 0.1n 40n",
+                           control, bounds)
+        assert [v["severity"] for v in found] == ["warning"], control
+
+
 def test_a_bench_that_did_not_settle_is_a_finding_not_a_number(tmp_path, monkeypatch):
     # the shakedown's step bench read "99 ns" off a 100 ns window; a bench
     # built on templates/step_settle_tb.cir says not_settled instead
