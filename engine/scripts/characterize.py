@@ -46,7 +46,7 @@ def compare_with_shipped(report: dict, corners: list[dict], library: str,
     """({corner: what was compared and skipped}, shipped_drift warnings)."""
     want = charlib.SHIPPED_REFERENCE
     path = ref / "lib" / f"{want['library']}__{want['corner']}.lib"
-    facts, warnings, shipped = {}, [], None
+    facts, warnings, shipped, unread = {}, [], None, None
     for corner in corners:
         name = corner["name"]
         done = report["corners"][name]
@@ -64,10 +64,13 @@ def compare_with_shipped(report: dict, corners: list[dict], library: str,
                 _, shipped = charlib.split_library(
                     path.read_text(encoding="utf-8", errors="replace"),
                     report["cell"])
-            except charlib.Refused:
-                shipped = ""
+            except charlib.Refused as exc:
+                shipped, unread = "", (
+                    f"{report['cell']} is not in {path.name}"
+                    if exc.kind == "cell_not_in_template"
+                    else f"{path.name}: {exc}")
         if why is None and not shipped:
-            why = f"{report['cell']} is not in {path.name}"
+            why = unread
         if why:
             facts[name] = {"compared": 0, "skipped": [why]}
             continue

@@ -801,7 +801,7 @@ def test_dffq_extracted_clock_to_q_setup_hold(tmp_path):
     for r in diffs:
         assert r["data_slew"] <= 0.7 and r["clock_slew"] <= 0.7
         assert low <= r["diff"] <= high, r
-    low, high = charlib.TOLERANCE_SHIPPED[("extracted", "min_pulse_width", "any")]
+    low, high = charlib.TOLERANCE_SHIPPED[("extracted", "min_pulse_width", "slew<=0.7ns")]
     widths = {r["table"]: r["ratio"] for r in cons if "ratio" in r}
     assert set(widths) == {"min_pulse_width_high", "min_pulse_width_low"}
     for name, ratio in widths.items():
@@ -1121,6 +1121,69 @@ def test_a_refused_comparison_keeps_the_rest(tmp_path, monkeypatch, capsys):
                                name=f"{LIB}__nand2_1")
     assert any("no pin B9" in why for why in facts["skipped"])
     assert report["violations"] == []
+
+
+def test_a_measurement_the_run_lost_is_named(tmp_path, monkeypatch, capsys):
+    """No drift to report, but not silence either."""
+    _, cell = _shipped_cell()
+    _, whole = _drift_run(cell, tmp_path, monkeypatch, capsys)
+    assert not any("characterized cell" in why for why in whole["skipped"])
+    zn = next(p for p in cell.sub("pin") if p.args == "ZN")
+    zn.groups = [g for g in zn.groups if g.name != "internal_power"]
+    zn.sub("timing")[0].groups.pop()
+    cell.groups.remove(cell.sub("leakage_power")[1])
+    _, facts = _drift_run(cell, tmp_path, monkeypatch, capsys)
+    why = next(w for w in facts["skipped"] if "characterized cell" in w)
+    assert why.startswith("6 not in") and "->ZN" in why
+    assert facts["compared"] < whole["compared"]
+
+
+def test_a_shipped_zero_is_named_not_divided_by():
+    _, cell = _shipped_cell()
+    _, zero = _shipped_cell()
+    next(p for p in zero.sub("pin") if p.args == "A1").set_attr("capacitance", "0")
+    got = charlib.shipped_drift(cell, charlib.write_liberty(zero), "extracted")
+    assert got["drift"] == [] and any("input_cap" in w for w in got["skipped"])
+
+
+def test_a_few_ps_near_zero_delay_is_no_drift():
+    """inv_4 falls in 39 ps there: 9.5 ps is the bench's own tolerance."""
+    _, cell = _shipped_cell("inv_4")
+    text = charlib.write_liberty(cell)
+    fall = next(p for p in cell.sub("pin") if p.args == "ZN").sub(
+        "timing")[0].sub("cell_fall")[0]
+    rows = charlib.table(fall)
+
+    def drift(ns):
+        fall.set_attr("values", ", ".join('"' + ", ".join(
+            f"{v + ns:.6g}" for v in row) + '"' for row in rows), True)
+        return charlib.shipped_drift(cell, text, "extracted")["drift"]
+    assert drift(0.0095) == [] and drift(0.0105)
+
+
+def test_a_pulse_width_at_slow_clocks_has_no_band():
+    """It is the worst over the clock slews, the shipped one is not."""
+    _, cell = _shipped_cell("dffq_1")
+    text = charlib.write_liberty(cell)
+    clk = next(p for p in cell.sub("pin") if p.args == "CLK")
+    # The one worst number is all characterize writes; its tables are the lib's.
+    clk.groups = [g for g in clk.groups if str(g.attr("timing_type", "")).strip(
+        '"') not in ("min_pulse_width", "minimum_period")]
+    clk.set_attr("min_pulse_width_low", "9.811")
+    slow = charlib.shipped_drift(cell, text, "extracted")
+    assert slow["drift"] == []
+    assert any("min_pulse_width slew>0.7ns" in w for w in slow["skipped"])
+    for t in (t for p in cell.sub("pin") for t in p.sub("timing")):
+        for g in t.groups:
+            if g.name.endswith("_constraint") and g.attr("index_2"):
+                rows = charlib.table(g)
+                for key in ("index_1", "index_2"):
+                    g.set_attr(key, '"%s"' % ", ".join(
+                        str(v) for v in charlib.numbers(g.attr(key))[:2]), True)
+                g.set_attr("values", ", ".join(
+                    '"%s"' % ", ".join(map(str, row[:2])) for row in rows[:2]), True)
+    fast = charlib.shipped_drift(cell, text, "extracted")["drift"]
+    assert [(d["where"], d["quantity"]) for d in fast] == [("CLK", "min_pulse_width")]
 
 
 @pytest.mark.slow

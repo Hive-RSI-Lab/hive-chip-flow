@@ -139,7 +139,8 @@ POWER_BAND_SHIPPED = {"output": {"rel": 0.08, "abs_pj": 0.002},
 # the load. Measured on extracted inv_1, nand2_1, dffq_1: delay 0.86-0.99,
 # transition 0.90-1.00, input cap 0.81-1.11.
 # Setup and hold: table - shipped in ns, at slews up to 0.7 ns (slower ones
-# drift to 0.114 ns). min_pulse_width: table/shipped. Measured on extracted
+# drift to 0.114 ns). min_pulse_width: table/shipped, at clock slews up to
+# 0.7 ns (it is the worst over the slews, so slow ones set it). On extracted
 # dffq_1: setup/hold within 0.042 ns, min_pulse_width 0.74 high, 0.94-0.99 low
 # (the shipped high width is not the narrowest that captures).
 TOLERANCE_SHIPPED = {
@@ -150,7 +151,7 @@ TOLERANCE_SHIPPED = {
     ("schematic", "delay", "load<20fF"): (0.60, 1.15),
     ("schematic", "transition", "load>=20fF"): (0.80, 1.15),
     ("extracted", "setup_hold_abs_ns", "slew<=0.7ns"): (-0.06, 0.06),
-    ("extracted", "min_pulse_width", "any"): (0.70, 1.10),
+    ("extracted", "min_pulse_width", "slew<=0.7ns"): (0.70, 1.10),
 }
 # The library and corner the shipped bands were measured on. corners.yaml's own
 # `tt` is at 27 C, so the comparison allows temp_within_c.
@@ -2062,16 +2063,11 @@ def compare_shipped(cell: Group, shipped_text: str) -> list[dict]:
     for pin in cell.sub("pin"):
         spin = _shipped_pin(shipped, pin.args)
         for timing in pin.sub("timing"):
-            related = timing.attr("related_pin").strip('"')
-            sense, arc = _sense(timing), _arc_name(pin, timing)
+            arc = _arc_name(pin, timing)
             for g in timing.groups:
                 if g.name.endswith("_constraint"):
                     continue
-                candidates = [
-                    tab for st in spin.sub("timing")
-                    if st.attr("related_pin").strip('"') == related
-                    and (_sense(st) == sense or not (_sense(st) and sense))
-                    for tab in st.sub(g.name)]
+                candidates = _same_arc(spin, timing, g.name)
                 if not candidates:
                     continue
                 for i, s in enumerate(numbers(g.attr("index_1"))):
@@ -2081,23 +2077,28 @@ def compare_shipped(cell: Group, shipped_text: str) -> list[dict]:
                         out.append({"table": g.name, "arc": arc,
                                     "slew": s, "load": c, "i": i, "j": j,
                                     "value": v, "shipped": best,
-                                    "ratio": v / best if best else float("inf")})
+                                    "ratio": _ratio(v, best)})
     return out
 
 
 def compare_constraints(cell: Group, shipped_text: str) -> list[dict]:
     """Setup/hold: table - shipped (ns) at every point; min_pulse_width:
-    table/shipped. Same index points required."""
+    table/shipped, with the slowest clock slew it was measured at (it is the
+    worst over them, the shipped one is not). Same index points required."""
     shipped = parse_liberty(shipped_text)
     out = []
+    slowest = max((c for pin in cell.sub("pin") for t in pin.sub("timing")
+                   for g in t.groups
+                   if g.name.endswith("_constraint") and g.attr("index_2")
+                   for c in numbers(g.attr("index_2"))), default=0.0)
     for pin in cell.sub("pin"):
         spin = _shipped_pin(shipped, pin.args)
         for name in ("min_pulse_width_high", "min_pulse_width_low"):
             v, ship = pin.attr(name), spin.attr(name)
             if v is not None and ship is not None:
                 out.append({"table": name, "pin": pin.args, "value": float(v),
-                            "shipped": float(ship),
-                            "ratio": float(v) / float(ship)})
+                            "shipped": float(ship), "clock_slew": slowest,
+                            "ratio": _ratio(float(v), float(ship))})
         for timing in pin.sub("timing"):
             kind = str(timing.attr("timing_type", "")).strip('"')
             for g in timing.groups:
@@ -2171,10 +2172,12 @@ def compare_input_caps(cell: Group, shipped_text: str) -> list[dict]:
     for pin in cell.sub("pin"):
         if pin.attr("direction") != "input":
             continue
-        v = float(pin.attr("capacitance"))
-        ship = float(_shipped_pin(shipped, pin.args).attr("capacitance"))
-        out.append({"table": "capacitance", "pin": pin.args, "value": v,
-                    "shipped": ship, "ratio": v / ship})
+        v = pin.attr("capacitance")
+        ship = _shipped_pin(shipped, pin.args).attr("capacitance")
+        if v is not None and ship is not None:
+            v, ship = float(v), float(ship)
+            out.append({"table": "capacitance", "pin": pin.args, "value": v,
+                        "shipped": ship, "ratio": _ratio(v, ship)})
     return out
 
 
@@ -2213,23 +2216,62 @@ def _arc_name(pin: Group, timing: Group) -> str:
     return f"{name} ({_sense(timing)})" if len(senses) > 1 else name
 
 
-def _delay_tables(cell: Group) -> list[tuple[str, str]]:
-    return [(_arc_name(pin, t), g.name)
-            for pin in cell.sub("pin") for t in pin.sub("timing")
-            for g in t.groups if not g.name.endswith("_constraint")]
+def _same_arc(pin: Group, timing: Group, name: str) -> list[Group]:
+    """The pin's `name` tables from the same input, in the same sense."""
+    related, sense = timing.attr("related_pin").strip('"'), _sense(timing)
+    return [tab for t in pin.sub("timing")
+            if t.attr("related_pin").strip('"') == related
+            and (_sense(t) == sense or not (_sense(t) and sense))
+            for tab in t.sub(name)]
+
+
+def _ratio(v: float, ship: float) -> float:
+    return v / ship if ship else float("inf")
+
+
+def _absent(cell: Group, other: Group) -> list[str]:
+    """What `cell` holds that `other` lacks: every delay, transition and
+    constraint table, pulse width, input capacitance, power table and leakage
+    state. The leakage with no `when` is left out: the shipped cells carry one
+    beside the states, and characterize writes the states only."""
+    pins = {p.args: p for p in other.sub("pin")}
+    out = []
+    for pin in cell.sub("pin"):
+        there = pins.get(pin.args, Group("pin", pin.args))
+        out += [f"{pin.args} {name}"
+                for name in ("capacitance", "min_pulse_width_high",
+                             "min_pulse_width_low")
+                if (name != "capacitance" or pin.attr("direction") == "input")
+                and pin.attr(name) is not None and there.attr(name) is None]
+        for t in pin.sub("timing"):
+            kind = str(t.attr("timing_type", "")).strip('"')
+            for g in t.groups:
+                if not g.name.endswith("_constraint"):
+                    if not _same_arc(there, t, g.name):
+                        out.append(f"{_arc_name(pin, t)} {g.name}")
+                elif not any(st.sub(g.name) for st in there.sub("timing")
+                             if str(st.attr("timing_type", "")).strip('"') == kind):
+                    out.append(f"{pin.args} {kind} {g.name}")
+    have = _power_groups(other)
+    out += [" ".join(filter(None, (f"{rel}->{pin}" if rel else pin, when, name)))
+            for pin, rel, when, name in _power_groups(cell)
+            if (pin, rel, when, name) not in have]
+    states = _leakage_states(other)
+    out += [f"leakage {when}" for when in _leakage_states(cell)
+            if when and when not in states]
+    return list(dict.fromkeys(out))
 
 
 def _shipped_band(row: dict) -> tuple[str, str, str]:
     """(quantity, the TOLERANCE_SHIPPED kind, its range) of a compared row."""
     name = row["table"]
-    if "diff" in row:
-        slow = max(row["data_slew"], row["clock_slew"]) > 0.7
-        return (name.split("_")[0], "setup_hold_abs_ns",
-                "slew>0.7ns" if slow else "slew<=0.7ns")
+    if "clock_slew" in row:
+        slow = max(row.get("data_slew", 0), row["clock_slew"]) > 0.7
+        quantity, kind = (("min_pulse_width",) * 2 if "ratio" in row else
+                          (name.split("_")[0], "setup_hold_abs_ns"))
+        return quantity, kind, "slew>0.7ns" if slow else "slew<=0.7ns"
     if name == "capacitance":
         return "input capacitance", "input_cap", "any"
-    if name.startswith("min_pulse_width"):
-        return "min_pulse_width", "min_pulse_width", "any"
     kind = "transition" if name.endswith("_transition") else "delay"
     return kind, kind, "load>=20fF" if row["load"] >= 0.020 else "load<20fF"
 
@@ -2238,10 +2280,18 @@ def shipped_drift(cell: Group, shipped_text: str, netlist_kind: str) -> dict:
     """A characterised cell against the shipped one, judged by TOLERANCE_SHIPPED
     and POWER_BAND_SHIPPED: {"compared": rows judged, "drift": [...],
     "skipped": [why, ...]}. A drift is one arc or pin and one quantity, with
-    every row outside its band in `points`, the furthest off first. A row whose
-    range has no band, and a comparison the shipped cell can't answer, are named in
+    every row outside its band in `points`, the furthest off first. A delay or
+    transition within the bench's own TOLERANCE["abs_ns"] is no drift: near zero
+    a ratio says nothing. A row whose range has no band, an entry only one of the
+    two cells has, and a comparison the shipped cell can't answer are named in
     `skipped`."""
-    compared, drift, no_band, skipped = 0, {}, {}, []
+    compared, drift, no_band = 0, {}, {}
+    shipped = parse_liberty(shipped_text)
+    skipped = [f"{len(gone)} not in the {which} cell: {', '.join(gone[:6])}"
+               + (", ..." if len(gone) > 6 else "")
+               for which, gone in (("shipped", _absent(cell, shipped)),
+                                   ("characterized", _absent(shipped, cell)))
+               if gone]
     for compare in (compare_shipped, compare_constraints, compare_input_caps,
                     compare_power):
         if compare is compare_power and netlist_kind != "extracted":
@@ -2252,11 +2302,6 @@ def shipped_drift(cell: Group, shipped_text: str, netlist_kind: str) -> dict:
         except Refused as exc:
             skipped.append(f"{compare.__name__}: {exc}")
             continue
-        if compare is compare_shipped:
-            seen = {(row["arc"], row["table"]) for row in rows}
-            skipped += [f"{arc} {name}: not in the shipped cell"
-                        for arc, name in _delay_tables(cell)
-                        if (arc, name) not in seen]
         for row in rows:
             if "ok" in row:
                 quantity, ok = row["quantity"], row["ok"]
@@ -2270,6 +2315,8 @@ def shipped_drift(cell: Group, shipped_text: str, netlist_kind: str) -> dict:
                     no_band[key] = no_band.get(key, 0) + 1
                     continue
                 ok = band[0] <= row.get("ratio", row.get("diff")) <= band[1]
+                if kind in ("delay", "transition"):
+                    ok = ok or abs(row["value"] - row["shipped"]) <= TOLERANCE["abs_ns"]
                 row = {**row, "band": list(band)}
             compared += 1
             if not ok:
