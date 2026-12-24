@@ -5,12 +5,13 @@ side, committed the new gate records without re-running `release`, and
 merged green: a clone of main then verified neither block as released.
 This test runs `attest.py verify-tree` on HEAD, so the `test` job goes red
 on such a commit. blocks/pll is the one known exception (attest.KNOWN_STALE,
-#212, thread pll-paper-update)."""
+#745), and only until its date (#514)."""
 from __future__ import annotations
 
 import json
 import subprocess
 import sys
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -40,8 +41,14 @@ def test_every_committed_block_attests_valid_from_a_clean_checkout(capsys):
 
 def test_pll_is_the_only_known_exception_and_says_why():
     assert set(attest.KNOWN_STALE) == {"pll"}
-    assert "#212" in attest.KNOWN_STALE["pll"]
-    assert "pll-paper-update" in attest.KNOWN_STALE["pll"]
+    assert "#745" in attest.KNOWN_STALE["pll"]["reason"]
+
+
+@pytest.mark.parametrize("name", sorted(attest.KNOWN_STALE))
+def test_every_known_exception_has_a_reason_and_an_end_date(name):
+    entry = attest.KNOWN_STALE[name]
+    assert entry["reason"].strip()
+    date.fromisoformat(entry["expires"])    # YYYY-MM-DD, or this raises
 
 
 def _git(repo: Path, *args: str) -> None:
@@ -50,9 +57,7 @@ def _git(repo: Path, *args: str) -> None:
                    capture_output=True)
 
 
-def test_a_gate_rerun_committed_without_release_goes_red(tmp_path, capsys):
-    """The #242/#245 plant: the counter as committed, then cdc re-run and
-    the new record committed with no `release` after it."""
+def _counter_repo(tmp_path: Path) -> Path:
     repo = tmp_path / "repo"
     repo.mkdir()
     archive = subprocess.run(
@@ -62,6 +67,13 @@ def test_a_gate_rerun_committed_without_release_goes_red(tmp_path, capsys):
     _git(repo, "init", "-q")
     _git(repo, "add", "-A")
     _git(repo, "commit", "-q", "-m", "counter as released")
+    return repo
+
+
+def test_a_gate_rerun_committed_without_release_goes_red(tmp_path, capsys):
+    """The #242/#245 plant: the counter as committed, then cdc re-run and
+    the new record committed with no `release` after it."""
+    repo = _counter_repo(tmp_path)
     code, out = _tree(repo, capsys)
     assert code == 0, out["problems"]
 
@@ -79,3 +91,55 @@ def test_a_gate_rerun_committed_without_release_goes_red(tmp_path, capsys):
     # the working tree is not what is checked: the committed revision is
     code, _ = _tree(repo, capsys, rev="HEAD~1")
     assert code == 0
+
+
+def _day(offset: int) -> str:
+    return (date.today() + timedelta(days=offset)).isoformat()
+
+
+@pytest.fixture
+def unreleased(tmp_path):
+    """A repo with one committed block that has no reports/checks.json."""
+    ws = tmp_path / "repo" / "blocks" / "old"
+    ws.mkdir(parents=True)
+    (ws / "state.json").write_text("{}")
+    _git(tmp_path / "repo", "init", "-q")
+    _git(tmp_path / "repo", "add", "-A")
+    _git(tmp_path / "repo", "commit", "-q", "-m", "a block never released")
+    return tmp_path / "repo"
+
+
+@pytest.mark.parametrize("entry, why", [
+    ({"reason": "r", "expires": _day(-2)}, "expired " + _day(-2)),
+    ({"reason": "r"}, "no expires date"),
+    ({"reason": "r", "expires": "soon"}, "unparsable expires 'soon'"),
+])
+def test_an_exception_past_its_date_is_checked_again(
+        unreleased, capsys, monkeypatch, entry, why):
+    monkeypatch.setattr(attest, "KNOWN_STALE", {"old": entry})
+    code, out = _tree(unreleased, capsys)
+    assert code == 1
+    assert out["invalid"] == ["old"]
+    assert out["blocks"]["old"]["reason"] == (
+        f"known_stale_expired ({why}): no reports/checks.json")
+    assert "known_stale_expired" in out["problems"][0]
+
+
+def test_an_exception_in_date_is_skipped_and_says_what_is_missing(
+        unreleased, capsys, monkeypatch):
+    monkeypatch.setattr(attest, "KNOWN_STALE", {
+        "old": {"reason": "r", "expires": _day(2)}})
+    code, out = _tree(unreleased, capsys)
+    assert code == 0
+    assert out["blocks"]["old"] == {
+        "valid": None, "known_stale": "r", "expires": _day(2),
+        "has_checks": False}
+
+
+def test_an_expired_exception_passes_once_the_block_verifies(
+        tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(attest, "KNOWN_STALE", {
+        "counter": {"reason": "r", "expires": _day(-2)}})
+    code, out = _tree(_counter_repo(tmp_path), capsys)
+    assert code == 0
+    assert out["blocks"]["counter"] == {"valid": True}

@@ -45,7 +45,8 @@ Subcommands:
   verify-tree  Verify every block committed at a revision, from its tracked
                files only (git archive: what a clone sees). Exit 1 names
                each block that does not attest valid and its stale gates.
-               blocks/pll is the known exception (KNOWN_STALE, #212).
+               A block in KNOWN_STALE is skipped until its expires date,
+               then checked like any other (known_stale_expired).
   disposition  Print the DERIVED release disposition (never hand-set):
                draft (nothing has passed yet), in-progress (some gates
                green), gates-green (every applicable gate fresh-pass),
@@ -68,6 +69,7 @@ import hashlib
 import json
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -170,17 +172,26 @@ def waiver_problems(w: dict, gate: str, entry: dict, verdict: dict) -> list[str]
                         f"{checklib.CHECKER_VERSION} - re-approve")
     expires = w.get("expires")
     if expires:
-        from datetime import datetime, timezone
-        try:
-            exp = datetime.fromisoformat(str(expires))
-        except (TypeError, ValueError):
-            problems.append(f"waiver [{label}]: unparsable expires {expires!r}")
-        else:
-            if exp.tzinfo is None:
-                exp = exp.replace(tzinfo=timezone.utc)
-            if datetime.now(timezone.utc) > exp:
-                problems.append(f"waiver [{label}]: expired {expires}")
+        why = expiry_problem(expires)
+        if why:
+            problems.append(f"waiver [{label}]: {why}")
     return problems
+
+
+def expiry_problem(expires) -> str | None:
+    """Why an exception with this end date no longer holds, or None while it
+    does. A bare date ends at 00:00 UTC on that day."""
+    if not expires:
+        return "no expires date"
+    try:
+        exp = datetime.fromisoformat(str(expires))
+    except ValueError:
+        return f"unparsable expires {expires!r}"
+    if exp.tzinfo is None:
+        exp = exp.replace(tzinfo=timezone.utc)
+    if datetime.now(timezone.utc) > exp:
+        return f"expired {expires}"
+    return None
 
 
 def applicable_gates(skill: str, imap: dict | None = None) -> list[str]:
@@ -581,13 +592,17 @@ def changed_checks(recorded: list[dict], current: list[dict]) -> list[str]:
     return [str(g) for g in order if was.get(g) != now.get(g)]
 
 
-# Committed blocks that verify_tree does not hold to a valid record, each
-# with the reason. blocks/pll's tile is stale while #212 (its tb releases
-# rst_n with clk stopped) is open: its gates are not re-run until that is
-# settled, and its staleness is tracked in thread pll-paper-update. Every
-# other block must attest valid from a clean checkout (#248).
-KNOWN_STALE = {"pll": "#212: PLL tile left stale until its reset tb is "
-                      "settled (see pll-paper-update)"}
+# Committed blocks that verify_tree does not hold to a valid record yet: why,
+# and the date the exception ends. From that date the block is checked like
+# any other, so an exception cannot outlive its reason unseen (#514): #212,
+# the first reason for blocks/pll, had been closed for days before anyone
+# looked. Renew a date only with a reason that still holds. Every other
+# block must attest valid from a clean checkout (#248).
+KNOWN_STALE = {
+    "pll": {"reason": "#745: its gates have not been re-run and released "
+                      "since #212 was fixed",
+            "expires": "2027-01-31"},
+}
 
 
 def verify_tree(repo: Path, rev: str = "HEAD") -> dict:
@@ -596,7 +611,9 @@ def verify_tree(repo: Path, rev: str = "HEAD") -> dict:
     `git archive` gives the tracked files only (no runs/, no release/), the
     same tree a clone has, so a block whose record holds only because of
     files left on this machine fails here as it would in CI. A gate re-run
-    and committed without a new `release` fails, naming the gate (#248)."""
+    and committed without a new `release` fails, naming the gate (#248).
+    A KNOWN_STALE block is skipped only up to its `expires` date; past it, or
+    with no date that parses, it has to verify too (#514)."""
     import subprocess
     import tarfile
     import tempfile
@@ -612,13 +629,21 @@ def verify_tree(repo: Path, rev: str = "HEAD") -> dict:
         root = Path(tmp) / "blocks"
         for st in sorted(root.glob("*/state.json")):
             name = st.parent.name
-            if name in KNOWN_STALE:
-                blocks[name] = {"valid": None, "known_stale": KNOWN_STALE[name]}
+            stale = KNOWN_STALE.get(name)
+            ended = expiry_problem(stale.get("expires")) if stale else None
+            if stale and not ended:
+                blocks[name] = {
+                    "valid": None, "known_stale": stale.get("reason"),
+                    "expires": stale["expires"],
+                    "has_checks": (st.parent / CHECKS_PATH).is_file()}
                 continue
             v = verify(st.parent)
             row = {"valid": bool(v.get("valid"))}
             if not row["valid"]:
                 row["reason"] = v.get("reason")
+                if ended:
+                    row["reason"] = (f"known_stale_expired ({ended}): "
+                                     f"{row['reason']}")
                 row["stale_gates"] = v.get("stale_gates", [])
             blocks[name] = row
     invalid = sorted(n for n, r in blocks.items() if r["valid"] is False)
