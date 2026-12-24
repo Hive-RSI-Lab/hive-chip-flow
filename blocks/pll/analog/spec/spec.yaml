@@ -150,6 +150,14 @@ measures:
   - name: cp_overlap_net_charge_fc
     bounds: {max: 10.0}
     corners: all
+  # Static phase offset: how far apart UP and DN settle at lock. 500 ps is
+  # the charge limit above over the 20 uA nominal pump current (10 fC / 20
+  # uA). It is not the design target: that is +-30 ps, which this pump
+  # misses (about 160 ps at ff, vctrl = vdd - 0.3 V); the pll project
+  # tracks it. This limit catches a pump that has gone wrong.
+  - name: spo_ps
+    bounds: {min: -500.0, max: 500.0}
+    corners: all
   - name: vctrl_leak_off_na
     bounds: {max: 1.0}
     corners: all
@@ -242,3 +250,4 @@ post_layout_bounds:
   icp_dn_code00_ua: {min: 12.0, max: 30.0}
   vco_kvco_mhz_per_v: {min: 40.0, max: 250.0}
   vco_fmax_tt_mhz: {min: 200.0}
+  spo_ps: {min: -500.0, max: 500.0}

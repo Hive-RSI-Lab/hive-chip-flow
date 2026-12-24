@@ -144,12 +144,13 @@ def test_slow_end_kvco_converged_at_its_step(tmp_path):
 # there shows fewer than 2 rises. The bench used to print f_lo = 0 then,
 # and Kvco = f_hi / 2.7 sat inside its 40-250 MHz/V bound: the run passed
 # with a wrong Kvco. The stand-in below is a behavioural VCO with the
-# extracted netlist's pins, linear in vctrl from F_LO at 0.3 V to F_HI at
+# extracted netlist's pins and a pump of 20 uA, linear in vctrl from F_LO at 0.3 V to F_HI at
 # 3.0 V, so ngspice runs the bench's own .control in seconds and no PDK
 # model is loaded.
 _STAND_IN = """* behavioural pll_analog for the bench's frequency window
 .subckt pll_analog vco_out pfd_up pfd_dn pll_en cp_trim0 cp_trim1 vctrl bias_ref vdd vss
-rvc vctrl vss 1meg
+rvc vctrl vss 1g
+bcp vss vctrl i = 20u*(v(pfd_up) - v(pfd_dn))/3.3
 rbr bias_ref vss 1meg
 bvco vco_out vss v = 1.65 + 1.65*tanh(20*sin(2*3.14159265358979*({flo} + ({fhi} - {flo})*(v(vctrl) - 0.3)/2.7)*time))
 .ends

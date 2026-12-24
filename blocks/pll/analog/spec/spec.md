@@ -108,6 +108,7 @@ the rail. Rise/fall are 20 %-80 %. "all" = all 31 corners.
 | `icp_code11_over_code00_ratio` | 1.8..2.2 | all | the codes reach 2x |
 | `cp_updn_mismatch_pct` | <= 10 | all | max of 100*abs(Iup-Idn)/Icp over the `vctrl` range (systematic; GF180 models carry no per-instance mismatch) |
 | `cp_overlap_net_charge_fc` | <= 10 | all | abs net charge into `vctrl` per event with both inputs high for 1 ns, incl. charge sharing |
+| `spo_ps` | -500 .. 500 | all | static phase offset: how far apart UP and DN must be for no net charge into `vctrl`, both high for 1 ns, the largest in size of `vctrl` = 0.3 V, vdd/2, vdd - 0.3 V; positive when the pump pushes charge in |
 | `vctrl_leak_off_na` | <= 1 | all | abs current into `vctrl` with both inputs low, over the range |
 | `ol_pm_pn16_nopad_deg` | >= 45 | tt_27c | open-loop phase margin, pump-filter-VCO with ideal 1/16 divider, no pad |
 | `ol_pm_pn16_nopad_pvt_deg` | >= 30 | all | same definition as `ol_pm_pn16_nopad_deg`, at every corner: loop gain Icp*Kvco moves ~4.6x over PVT and resistor skew, and 30 deg is the floor across corners |

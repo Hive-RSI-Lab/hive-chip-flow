@@ -1,5 +1,5 @@
 * pll_analog_overlap_tb.cir - PFD reset-overlap charge bench (spec.yaml:
-* cp_overlap_net_charge_fc). Written from spec/ only, before any netlist.
+* cp_overlap_net_charge_fc, spo_ps). Written from spec/ only, before any netlist.
 *
 * pfd_up and pfd_dn pulse high together for 1 ns (100 ps edges) every 40 ns;
 * vctrl is held by vvc, so the net charge per event is the integral of
@@ -8,6 +8,15 @@
 * charge sharing/injection of the switch nodes. Run at vctrl = 0.3 V, vdd/2
 * and vdd-0.3 V; the measure is the largest |Q| of the three, in fC.
 * Operating-point-first .tran (no uic).
+*
+* The fourth event is the same with UP 200 ps longer (vupx), scored the same
+* way. The charge it adds is what 200 ps of phase error is worth, so
+* spo_ps = 200 ps * q3 / (q4 - q3) is the static phase offset: how far UP
+* and DN have to move apart for the pump to put no net charge into vctrl,
+* which is where the loop locks. Positive when the pump pushes net charge
+* into vctrl. The one with the largest size of the three vctrl is printed,
+* with its sign. A pump that adds under 0.2 fC for the 200 ps (1 uA) is dead,
+* and the bench prints no spo_ps, which the sim gates refuse.
 * sim_timeout_s: 300
 
 .include '{{PDK}}/libs.tech/ngspice/design.spice'
@@ -26,7 +35,9 @@
 vdd_src  vdd      0 {vddp}
 vss_src  vss      0 0
 ven      pll_en   0 {vddp}
-vup      pfd_up   0 pulse(0 {vddp} 20n 100p 100p 1n 40n)
+vup      pfd_up   upx pulse(0 {vddp} 20n 100p 100p 1n 40n)
+* rises as the fourth vup pulse falls, so the two add up to one longer pulse
+vupx     upx      0 pulse(0 {vddp} 141.1n 100p 100p 100p 1)
 vdn      pfd_dn   0 pulse(0 {vddp} 20n 100p 100p 1n 40n)
 vt0      cp_trim0 0 0
 vt1      cp_trim1 0 0
@@ -37,19 +48,38 @@ xdut vco_out pfd_up pfd_dn pll_en cp_trim0 cp_trim1 vctrl bias_ref vdd vss pll_a
 .control
 set noaskquit
 set qmax = "0"
+set smax = "0"
+set sabs = "0"
+set dead = "0"
 foreach vc 0.3 $&vmid $&vhi
   alter vvc dc = $vc
-  tran 10p 140n 0 10p
+  * max step: the 100 ps edges / 25 (docs/xsim.md)
+  tran 10p 180n 0 4p
   meas tran qev integ i(vvc) from=99n to=139n
   let x = abs(qev)*1e15
   if x gt $qmax
     set qmax = "$&x"
+  end
+  meas tran qup integ i(vvc) from=139n to=179n
+  let dq = (qup - qev)*1e15
+  if dq gt 0.2
+    let spo = 200*qev*1e15/dq
+    let sa = abs(spo)
+    if sa gt $sabs
+      set sabs = "$&sa"
+      set smax = "$&spo"
+    end
+  else
+    set dead = "1"
   end
   destroy $curplot
 end
 echo
 echo "  Measurements for Transient Analysis (pll_analog_overlap_tb, computed in .control)"
 echo "cp_overlap_net_charge_fc = $qmax"
+if $dead eq 0
+  echo "spo_ps = $smax"
+end
 echo
 .endc
 

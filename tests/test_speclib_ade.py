@@ -6,6 +6,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parents[1]
 ENGINE = REPO / "engine"
 sys.path.insert(0, str(ENGINE / "lib"))
@@ -398,3 +400,77 @@ def test_pm_scoped_to_some_corners_or_a_warning_is_flagged():
     assert "stability_not_error" in k
     assert speclib.lint_spec_ade(
         _fb(feedback=True, measures=[{**PM, "corners": "all"}])) == []
+
+
+# ---- a PLL bounds its static phase offset (issue #537) -----------------------
+SPO = {"name": "spo_ps", "bounds": {"min": -20, "max": 20}}
+
+
+def _pll(*extra, **kw):
+    return {**GOOD_SPEC, "top": "pll_core", "feedback": True,
+            "measures": GOOD_SPEC["measures"] + [PM, *extra], **kw}
+
+
+def test_a_pll_with_no_offset_measure_is_refused_and_told_what_to_add():
+    v = _kinds(_pll())
+    assert set(v) == {"pll_spo_unbounded"}
+    v = v["pll_spo_unbounded"]
+    assert v["severity"] == "error"
+    for word in ("spo_ps", "'min'", "'max'"):
+        assert word in v["msg"]
+
+
+@pytest.mark.parametrize("name", ["spo", "spo_ps", "static_phase_offset",
+                                  "static_phase_offset_ns"])
+def test_a_pll_with_two_sided_offset_limits_is_clean(name):
+    assert speclib.lint_spec_ade(_pll({**SPO, "name": name})) == []
+    assert speclib.lint_spec_ade(
+        _pll({**SPO, "name": name, "corners": "all"})) == []
+
+
+@pytest.mark.parametrize("change, says", [
+    ({"bounds": {"max": 20}}, "'min' and 'max'"),
+    ({"bounds": {"min": -20}}, "'min' and 'max'"),
+    ({"corners": ["tt"]}, "scoped to corners"),
+    ({"severity": "warning"}, "severity 'warning'"),
+    ({"name": "spot_ps"}, "no measure 'spo'"),
+])
+def test_a_weaker_offset_limit_is_still_refused(change, says):
+    v = _kinds(_pll({**SPO, **change}))
+    assert says in v["pll_spo_unbounded"]["msg"]
+
+
+def test_one_sound_offset_measure_is_enough():
+    tt = {"name": "spo_ns", "bounds": {"max": 1}, "corners": ["tt"]}
+    assert speclib.lint_spec_ade(_pll(tt, SPO)) == []
+
+
+def test_a_pll_cannot_leave_the_feedback_key_out_to_skip_the_offset():
+    spec = _pll()
+    del spec["feedback"]
+    v = _kinds(spec)
+    assert v["feedback_undeclared"]["severity"] == "warning"
+    assert v["pll_spo_unbounded"]["severity"] == "error"
+    assert speclib.lint_spec_ade(_pll(feedback=False)) == []
+
+
+@pytest.mark.parametrize("top", ["pllx", "current_mirror", "ldo_core",
+                                 "two_stage_miller_ota"])
+def test_a_block_that_is_not_a_pll_has_no_offset_finding(top):
+    assert speclib.lint_spec_ade(_pll(top=top)) == []
+
+
+@pytest.mark.parametrize("entry, ok", [
+    (None, False),
+    ({"max": 20}, False),
+    ([{"min": -20, "max": 20}, {"max": 30, "corners": ["ss"]}], False),
+    ({"min": -20, "max": 20}, True),
+    ([{"min": -20, "max": 20}, {"min": -30, "max": 30, "corners": ["ss"]}],
+     True),
+])
+def test_a_pll_with_post_layout_bounds_bounds_the_offset_there(entry, ok):
+    plb = {"icp_ua": {"min": 12, "max": 30}}
+    if entry is not None:
+        plb["spo_ps"] = entry
+    kinds = _kinds(_pll(SPO, post_layout_bounds=plb))
+    assert set(kinds) == (set() if ok else {"pll_spo_not_post_layout"})

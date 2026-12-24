@@ -46,7 +46,11 @@ measures:
 feedback: true | false            # true when the block closes a loop (an
                                     # op amp in feedback, an LDO, a PLL):
                                     # then a `pm_deg` measure with a `min`,
-                                    # error severity, default/all corners
+                                    # error severity, default/all corners.
+                                    # A PLL also needs `spo_ps` (static
+                                    # phase offset) with a `min` and a
+                                    # `max`, and the same measure in any
+                                    # `post_layout_bounds`
 split_devices: [{refdes, cell, why}]   # only when an /msde analog brief
                                     # says the split put GF180 std cells in
                                     # this macro (bit drivers); copy them
