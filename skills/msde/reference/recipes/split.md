@@ -47,6 +47,13 @@ this, the digital `cdc` gate takes the async input as synchronous to
 one-flop sample. Until the digital workspace exists, the report has
 `cdc.checked: false` and the reason.
 
+Once the nested analog workspace exists (`analog/spec/spec.yaml`), `split`
+also checks that its `ua_pins` list names every pin `interface.yaml` maps
+under `ua_pins`. A pin left out fails with `ua_pins_undeclared`: the analog
+gates read only their own spec's list, so they would bench that pin without
+its pad. `cosim` refuses the same. Until the analog workspace exists, the
+report has `analog_ua_pins.checked: false` and the reason.
+
 ## Changing the interface later
 
 The router plans `interface_edit`, which marks `split`, `cosim`,
@@ -64,6 +71,6 @@ until it is fresh again, then the top gates. `top_harden` runs as a job
 ## Freshness
 
 `split` hashes `interface.yaml`, both side specs (`digital_spec.yaml`,
-`analog_spec.yaml`), the nested `digital/spec/spec.yaml` and
-`digital/spec/cdc.yaml` (`invalidation.yaml` gate_inputs). An edit to any
-of them stales a recorded `split` pass.
+`analog_spec.yaml`), the nested `digital/spec/spec.yaml`,
+`digital/spec/cdc.yaml` and `analog/spec/spec.yaml` (`invalidation.yaml`
+gate_inputs). An edit to any of them stales a recorded `split` pass.

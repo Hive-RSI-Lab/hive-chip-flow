@@ -142,7 +142,7 @@ Gates (`engine/reference/gates.yaml`, msde rows), in pipeline order:
 
 | Gate | Phase | Passes when | Script |
 |---|---|---|---|
-| split | P1 | every crossing signal appears in both side specs with matching direction, level, domain, width and load | `check_split.py` |
+| split | P1 | every crossing signal appears in both side specs with matching direction, level, domain, width and load; every `ua_pins` pin is in the nested analog spec's `ua_pins` too | `check_split.py` |
 | cosim | P3 | every top-level measure inside its bound, the digital side toggled, the analog side ran; a transistor-level top again at the corners that bound the analog side, on the extracted netlist and the RTL or gate-level digital with that corner's SDF | `check_cosim.py`, cocotbext-ams |
 | boundary | P3 | every crossing pin on the sized schematic at the three STA corners, against its level in `engine/reference/levels.yaml`: a2d swing and 10-90% edge into the declared load, d2a switching point; owed for every macro with a crossing pin | `check_boundary.py` |
 | macro_lib | P3 | one liberty per STA corner for the macro's crossing pins, from the analog spec's `macro_timing` arc list; owed for every macro with a crossing pin, not applicable only with none | `check_macro_lib.py` |
@@ -321,10 +321,11 @@ step up and record it; never silently drop a tier.
 - **`split` compares the two root-level side specs**, not the nested
   runs' own `spec.yaml` (`check_split.py`'s docstring). A nested
   spec-writer that drifts from `digital_spec.yaml` is caught by `cosim` or
-  `top_lvs`, not by `split`. The one exception: once `digital/spec/spec.yaml`
-  exists, `split` reads its `clock.domains`. It also reads
-  `digital/spec/cdc.yaml`, which must declare every async a2d signal
-  `async`; `split_cdc.py` writes those ports (`recipes/split.md`).
+  `top_lvs`, not by `split`. The exceptions, each read once the file exists:
+  `digital/spec/spec.yaml`'s `clock.domains`; `digital/spec/cdc.yaml`, which
+  must declare every async a2d signal `async` (`split_cdc.py` writes those
+  ports, `recipes/split.md`); and `analog/spec/spec.yaml`'s `ua_pins`, which
+  must list every pin interface.yaml's `ua_pins` maps (`ua_pins_undeclared`).
 - **No msde fixer routing in the engine.** `cluster_violations.FIXER_HINTS`
   has no split or cosim kinds; the playbook routes every msde order to the
   msde fixer instead (see the fix loop above).

@@ -6,5 +6,9 @@
   {"measure": "vout_10", "min": 0.48, "max": 0.72, "severity": "error",
    "msg": "code 10 drives only the LSB leg high: 0.59V at tt, 0.52-0.66V over PVT"},
   {"measure": "vout_11", "max": 0.05, "severity": "error",
-   "msg": "code 11 pulls both legs to vss, so vout sits at ground"}
+   "msg": "code 11 pulls both legs to vss, so vout sits at ground"},
+  {"measure": "t_settle", "max": 45e-9, "pad": "bare", "severity": "error",
+   "msg": "vout settles to 1% of the 01 -> 10 step: ~5k of ladder into the 1pF load, 4.6 time constants"},
+  {"measure": "t_settle_pad", "max": 250e-9, "pad": "pad", "severity": "error",
+   "msg": "vout settles to 1% of the 01 -> 10 step through the ua pad, within half the 500ns a code is held"}
 ]

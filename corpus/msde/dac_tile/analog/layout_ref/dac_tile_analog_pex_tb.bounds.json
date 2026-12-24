@@ -4,6 +4,7 @@
     "vout_01": {"min": 1.85, "max": 2.52},
     "vout_10": {"min": 0.48, "max": 0.72},
     "vout_11": {"max": 0.05},
-    "t_settle": {"max": 45e-9}
+    "t_settle": {"max": 45e-9, "pad": "bare"},
+    "t_settle_pad": {"max": 250e-9, "pad": "pad"}
   }
 }

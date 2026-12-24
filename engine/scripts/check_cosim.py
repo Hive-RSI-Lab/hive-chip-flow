@@ -690,7 +690,10 @@ def pad_setup(ws: Path, tb_dir: Path, meta: dict) -> dict | None:
     {refused: violation} when the pad model cannot be put in: no subckt
     to wrap, no analog supply.vdd for the ESD's DVDD, or a bench that never
     names its analog netlist (the padded copy would then never be loaded,
-    and the "pad" run would only be a second bare run)."""
+    and the "pad" run would only be a second bare run). Also refused, as
+    `ua_pins_undeclared`: an analog spec that leaves one of those pins out
+    of its own `ua_pins` (#491). split fails the same, but the spec may be
+    written after split ran."""
     import yaml
     iface = yaml.safe_load((ws / "interface.yaml").read_text(
         encoding="utf-8")) or {}
@@ -711,6 +714,21 @@ def pad_setup(ws: Path, tb_dir: Path, meta: dict) -> dict | None:
             if "ua_pad" in aspec else {}
     except ValueError as exc:
         raise CheckError(f"{apath}: {exc}") from exc
+    if apath.is_file():
+        try:
+            undeclared = padlib.undeclared_ua_pins(pins, aspec)
+        except ValueError as exc:
+            raise CheckError(f"{apath}: {exc}") from exc
+        if undeclared:
+            return {"refused": checklib.violation(
+                "cosim", "error", "analog/spec/spec.yaml", None,
+                "ua_pins_undeclared", undeclared,
+                f"interface.yaml's ua_pins maps {', '.join(undeclared)} to "
+                "a chip pad but analog/spec/spec.yaml does not list it under "
+                "ua_pins, so every analog bench ran without that pad's load; "
+                f"add it there (ua_pins: [{', '.join(undeclared)}]) and "
+                "re-run the analog gates before cosim",
+                "check_cosim")}
     netlist = tb_dir / meta["analog_netlist"]
     try:
         if isinstance(vdd, bool) or not isinstance(vdd, (int, float)) \

@@ -84,6 +84,10 @@ JSON out, exit 0/1/2. Keep output ASCII. **No web tools.**
 - An analog pad in `signals:` is a defect `split` fails (`pad_in_signals`),
   and so is a declared pad missing from `ua_pins`
   (`pad_missing_from_ua_pins`).
+- Name every `ua_pins` pin in `analog/brief/spec.md` as a pin the analog
+  spec must list under its own `ua_pins`. `split` and `cosim` fail one it
+  leaves out (`ua_pins_undeclared`), because the analog gates would bench it
+  without its pad.
 
 ## Output contract (end your final message with exactly this block)
 FILES: <files written>

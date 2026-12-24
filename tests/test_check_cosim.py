@@ -268,8 +268,8 @@ def _pad_cosim_ws(tmp_path, netlist=PAD_NETLIST, bench_names_netlist=True,
                                        encoding="utf-8")
     spec = ws / "analog" / "spec"
     spec.mkdir(parents=True)
-    (spec / "spec.yaml").write_text("top: blk\nsupply: {vdd: 3.3}\n",
-                                    encoding="utf-8")
+    (spec / "spec.yaml").write_text(
+        "top: blk\nsupply: {vdd: 3.3}\nua_pins: [vout]\n", encoding="utf-8")
     (tb / "top.v").write_text("module top; endmodule\n", encoding="utf-8")
     (tb / "test_top.py").write_text(
         "SPICE = 'ideal.sp'\n" if bench_names_netlist else "", encoding="utf-8")
@@ -416,6 +416,31 @@ def test_cosim_refuses_a_bench_with_a_ua_pin_and_no_pad_model(
     out = json.loads(capsys.readouterr().out)
     assert code == 1 and not seen, out
     assert [v["kind"] for v in out["violations"]] == ["ua_pad_not_inserted"]
+
+
+@pytest.mark.parametrize("ua_pins, code, kinds", [
+    ("", 1, ["ua_pins_undeclared"]),
+    ("ua_pins: [vref]\n", 1, ["ua_pins_undeclared"]),
+    ("ua_pins: vout\n", 2, None),
+])
+def test_cosim_refuses_a_ua_pin_the_analog_spec_leaves_out(
+        tmp_path, monkeypatch, capsys, ua_pins, code, kinds):
+    # #491: with the pin missing there, the analog benches never saw the pad
+    ws = _pad_cosim_ws(tmp_path)
+    (ws / "analog" / "spec" / "spec.yaml").write_text(
+        "top: blk\nsupply: {vdd: 3.3}\n" + ua_pins, encoding="utf-8")
+    seen = []
+    _no_toolchain(monkeypatch)
+    monkeypatch.setattr(check_cosim.cocotblib, "run_cocotb", _fake_cocotb(
+        ws, {}, seen))
+    assert check_cosim.main(["--workspace", str(ws)]) == code
+    out = json.loads(capsys.readouterr().out)
+    assert not seen, out
+    if kinds is None:
+        assert "ua_pins" in out["error"]
+    else:
+        assert [v["kind"] for v in out["violations"]] == kinds
+        assert out["violations"][0]["refs"] == ["vout"]
 
 
 def test_cosim_refuses_a_padded_netlist_that_lost_its_pad(

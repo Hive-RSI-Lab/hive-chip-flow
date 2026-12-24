@@ -133,6 +133,16 @@ def ua_pins_of(spec: dict) -> list[str]:
     return out
 
 
+def undeclared_ua_pins(mapped, spec: dict) -> list[str]:
+    """The pins of `mapped` (an interface.yaml `ua_pins` map's keys) that
+    the analog spec leaves out of its own `ua_pins`, sorted, compared
+    without case as ngspice does. The analog gates read only the spec's
+    list, so each one returned is benched without its pad (#491). Raises
+    ua_pins_of's ValueError on a malformed list."""
+    listed = {p.lower() for p in ua_pins_of(spec)}
+    return sorted(str(p) for p in mapped if str(p).lower() not in listed)
+
+
 def board_of(spec: dict) -> dict[str, float]:
     """spec.yaml `ua_pad` (the optional board load) as {board_c?, board_r?},
     {} when absent. Each value must be a finite number > 0; any other key

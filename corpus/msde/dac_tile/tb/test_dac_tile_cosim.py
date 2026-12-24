@@ -37,7 +37,9 @@ LIBNGSPICE = os.environ["LIBNGSPICE_PATH"]
 VDD = 3.3
 CLK_NS = 20
 RESET_CYCLES = 4
-CODE_HOLD_NS = 200      # ~ 30 tau of the 5k x 1 pF pad pole
+# Longer than t_settle_pad's 250 ns bound (analog/spec.yaml): through the ua
+# pad model vout may take that long to reach a code's level.
+CODE_HOLD_NS = 300
 TOGGLES = 3
 SYNC_NS = 20.0
 DURATION_NS = (RESET_CYCLES + 12) * CLK_NS \

@@ -314,11 +314,70 @@ def test_malformed_ua_pins_is_refused(tmp_path):
         pass
 
 
-def test_corpus_rungs_pass_split():
+def _nested_analog(ws: Path, text: str) -> None:
+    spec = ws / "analog" / "spec" / "spec.yaml"
+    spec.parent.mkdir(parents=True, exist_ok=True)
+    spec.write_text(text, encoding="utf-8")
+
+
+def _pad_ws(tmp_path, ua_pins: str = "  vctrl: 1\n") -> Path:
+    return make_ws(tmp_path, interface=INTERFACE + "ua_pins:\n" + ua_pins)
+
+
+def test_pad_the_nested_analog_spec_leaves_out_fails(tmp_path):
+    # #491: the analog gates put the pad model only on the ports their own
+    # spec.yaml lists, so a pin mapped here alone is benched bare
+    ws = _pad_ws(tmp_path)
+    _nested_analog(ws, "top: pll\nsupply: {vdd: 3.3}\n")
+    payload, _out = check_split.run(["--workspace", str(ws)])
+    assert payload["status"] == "violations"
+    [v] = payload["violations"]
+    assert (v["kind"], v["severity"], v["refs"]) == (
+        "ua_pins_undeclared", "error", ["vctrl"])
+    assert "vctrl" in v["msg"]
+    assert v["file"] == "analog/spec/spec.yaml"  # the file to fix
+    assert payload["analog_ua_pins"]["checked"] is True
+
+    _nested_analog(ws, "top: pll\nsupply: {vdd: 3.3}\nua_pins: [vctrl]\n")
+    payload, _out = check_split.run(["--workspace", str(ws)])
+    assert payload["status"] == "pass"
+
+
+def test_only_the_undeclared_pad_is_named_and_case_does_not_matter(tmp_path):
+    ws = _pad_ws(tmp_path, "  Vctrl: 0\n  bias_ref: 1\n")
+    _nested_analog(ws, "top: pll\nua_pins: [VCTRL]\n")
+    payload, _out = check_split.run(["--workspace", str(ws)])
+    assert [v["refs"] for v in payload["violations"]] == [["bias_ref"]]
+
+
+def test_no_nested_analog_spec_yet_says_the_pads_are_unchecked(tmp_path):
+    payload, _out = check_split.run(["--workspace", str(_pad_ws(tmp_path))])
+    assert payload["status"] == "pass"
+    assert payload["analog_ua_pins"]["checked"] is False
+    assert "analog/spec/spec.yaml" in payload["analog_ua_pins"]["reason"]
+
+
+@pytest.mark.parametrize("bad", ["{vctrl: 1}", "[]", "[vctrl, VCTRL]"])
+def test_malformed_nested_ua_pins_is_refused(tmp_path, bad):
+    ws = _pad_ws(tmp_path)
+    _nested_analog(ws, f"top: pll\nua_pins: {bad}\n")
+    with pytest.raises(CheckError, match="ua_pins"):
+        check_split.run(["--workspace", str(ws)])
+
+
+def test_corpus_rungs_pass_split(tmp_path):
+    # in the nested layout a run has: a rung folder keeps its analog spec at
+    # analog/spec.yaml, where split does not read its ua_pins
+    sys.path.insert(0, str(REPO / "tests"))
+    import faults
     for rung in ("dac_tile", "sensor_counted"):
-        ws = REPO / "corpus" / "msde" / rung
+        (tmp_path / rung).mkdir()
+        ws = faults.make_scratch_workspace(
+            tmp_path / rung, REPO / "corpus" / "msde" / rung, "msde", rung,
+            block=rung)
         payload, _out = check_split.run(["--workspace", str(ws)])
         assert payload["status"] == "pass", (rung, payload["violations"])
+        assert payload["analog_ua_pins"]["checked"] is True, rung
 
 
 # --- #169: the digital side's spec/cdc.yaml against the interface ---------

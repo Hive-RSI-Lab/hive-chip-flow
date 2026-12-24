@@ -1,6 +1,9 @@
 top: dac_tile_analog
 supply:
   vdd: 3.3
+# vout leaves the tile on ua[0] (../interface.yaml ua_pins), so every bench
+# runs bare and through the engine's TT ua pad model.
+ua_pins: [vout]
 devices: [xmpm, xmnm, xmpl, xmnl, xrmsb, xr2lsb, xrlsb, xr2msb]
 corners: default
 # vout is high for bits low: each bit drives its ladder leg through a CMOS
@@ -14,6 +17,12 @@ measures:
     bounds: {min: 0.48, max: 0.72}
   - name: vout_11
     bounds: {max: 0.05}
+  - name: t_settle
+    bounds: {max: 4.5e-08}
+    pad: bare
+  - name: t_settle_pad
+    bounds: {max: 2.5e-07}
+    pad: pad
 # The crossing pins' timing limits for the macro_lib gate: both are inputs
 # to the DAC's inverters (vout leaves on ua[0], not a crossing pin).
 macro_timing:
@@ -36,4 +45,5 @@ post_layout_bounds:
   vout_01: {min: 1.85, max: 2.52}
   vout_10: {min: 0.48, max: 0.72}
   vout_11: {max: 0.05}
-  t_settle: {max: 4.5e-08}
+  t_settle: {max: 4.5e-08, pad: bare}
+  t_settle_pad: {max: 2.5e-07, pad: pad}

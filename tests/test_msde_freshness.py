@@ -190,11 +190,11 @@ PLANTED = {
                               lambda d: _set(d, ["pads"], ["vout", "vref"])),
         {"split", "release"}),
     # reference_cell reads the analog spec's top; cosim names the frame's
-    # macro model after it (#208)
+    # macro model after it (#208); split reads its ua_pins (#491)
     "top in analog/spec/spec.yaml": (
         lambda ws: _edit_yaml(ws / "analog" / "spec" / "spec.yaml",
                               lambda d: _set(d, ["top"], "blk_ana")),
-        {"cosim", "top_harden"} | AFTER_TOP_HARDEN),
+        {"split", "cosim", "top_harden"} | AFTER_TOP_HARDEN),
     "analog netlist": (
         lambda ws: (lambda: _w(ws / "analog" / "netlist" / "blk_analog.cir",
                                ".subckt blk_analog ctrl vout\n.ends\n")),

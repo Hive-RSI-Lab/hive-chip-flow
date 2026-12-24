@@ -43,6 +43,15 @@ and with `pad_missing_from_ua_pins` when a pad the analog side declares is
 not in ua_pins. A malformed `ua_pins` (not a mapping) or `pads` (not a list
 of names) is refused (exit 2).
 
+The same pads in the nested analog spec (#491). The analog side's own gates
+put the pad model on a bench only for the ports its spec.yaml lists under
+`ua_pins` (padlib.ua_pins_of), and never read interface.yaml. A pin mapped
+here and left out there is simulated bare in every analog bench. Once
+analog/spec/spec.yaml exists, each interface.yaml ua_pins key missing from
+its `ua_pins` fails as `ua_pins_undeclared`; before it, the report's
+`analog_ua_pins.checked` is false with the reason, and the spec's arrival
+stales this gate (invalidation.yaml). check_cosim refuses the same.
+
 Async crossings (#169). The digital side's cdc gate takes an input port
 it is not told about as synchronous to its primary clock, so an
 asynchronous analog output sampled by one flop would read clean there.
@@ -73,6 +82,7 @@ ENGINE = SCRIPTS.parent
 sys.path.insert(0, str(ENGINE / "lib"))
 import boundary  # noqa: E402
 import checklib  # noqa: E402
+import padlib  # noqa: E402
 from checklib import CheckError  # noqa: E402
 
 import yaml  # noqa: E402
@@ -90,6 +100,7 @@ SIGNAL_FIELDS = ("direction", "level", "domain", "width", "load")
 # The nested digital workspace's spec and cdc file (#169).
 DIGITAL_NESTED_SPEC = "digital/spec/spec.yaml"
 DIGITAL_CDC = "digital/spec/cdc.yaml"
+ANALOG_NESTED_SPEC = "analog/spec/spec.yaml"
 # interface.yaml's domain for an analog output with no clock (splitter.md)
 ASYNC_DOMAIN = "clk_free"
 # A name that is itself a Tiny Tapeout analog pad: ua, ua[k], ua_*, uaK.
@@ -230,6 +241,16 @@ def load_ua_pins(path: Path) -> set[str]:
     return {str(p).lower() for p in ua}
 
 
+def undeclared_analog_pads(ua_pins: set[str], path: Path) -> list[str]:
+    """The interface's ua pins that the nested analog spec at `path` leaves
+    out of its own `ua_pins`. A malformed list there is a CheckError."""
+    spec = _load_yaml_mapping(path, "nested analog spec")
+    try:
+        return padlib.undeclared_ua_pins(ua_pins, spec)
+    except ValueError as exc:
+        raise CheckError(f"{path}: {exc}") from exc
+
+
 def load_analog_pads(path: Path) -> set[str]:
     """Lower-cased names in analog_spec.yaml's optional `pads:` list - the
     analog pins the analog side says go out on a ua pad."""
@@ -313,9 +334,9 @@ def run(argv=None):
 
     violations = []
 
-    def bad(kind: str, refs: list[str], msg: str):
+    def bad(kind: str, refs: list[str], msg: str, file: str = INTERFACE_REL):
         violations.append(checklib.violation(
-            "split", "error", INTERFACE_REL, None, kind, refs, msg, "check_split"))
+            "split", "error", file, None, kind, refs, msg, "check_split"))
 
     for kind, name, msg in typed_findings(interface_path, interface, ws,
                                           boundary.load_levels()):
@@ -369,6 +390,24 @@ def run(argv=None):
            f"ua_pins does not map it; add '{name}: <ua index>' under ua_pins "
            "or it never reaches a pad")
 
+    # The analog side's gates read their own spec's ua_pins, not this map
+    # (#491).
+    nested_analog = ws / ANALOG_NESTED_SPEC
+    if nested_analog.is_file():
+        for name in undeclared_analog_pads(ua_pins, nested_analog):
+            bad("ua_pins_undeclared", [name],
+               f"interface.yaml's ua_pins maps {name!r} to a chip pad but "
+               f"{ANALOG_NESTED_SPEC} does not list it under ua_pins, so "
+               "every analog bench runs without that pad's load; add it "
+               f"there (ua_pins: [{name}]) and re-run the analog gates",
+               file=ANALOG_NESTED_SPEC)
+        analog_ua_pins = {"checked": True, "file": ANALOG_NESTED_SPEC}
+    else:
+        analog_ua_pins = {
+            "checked": False, "file": ANALOG_NESTED_SPEC,
+            "reason": f"no {ANALOG_NESTED_SPEC} yet: its ua_pins are "
+                      "checked once it exists"}
+
     if (ws / DIGITAL_NESTED_SPEC).is_file():
         for kind, name, msg in nested_port_findings(interface,
                                                     ws / DIGITAL_NESTED_SPEC):
@@ -386,7 +425,8 @@ def run(argv=None):
                          "cdc ports are checked once it exists"}
 
     payload = checklib.report(SCRIPT, interface_path, violations,
-                              signals=sorted(interface), cdc=cdc)
+                              signals=sorted(interface), cdc=cdc,
+                              analog_ua_pins=analog_ua_pins)
     return payload, args.out
 
 
