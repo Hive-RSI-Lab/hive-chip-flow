@@ -50,6 +50,7 @@ from pathlib import Path
 
 import numpy as np
 import yaml
+import yamlio
 
 from checklib import CheckError
 from netlistlib import spice_number
@@ -89,7 +90,7 @@ class Excursion:
 
 
 def load_limits(path: Path = LIMITS_FILE) -> dict:
-    limits = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    limits = yamlio.safe_load(Path(path).read_text(encoding="utf-8"))
     classes = limits.get("classes") or {}
     for model, info in limits["models"].items():
         cls = info.get("class")
@@ -133,7 +134,7 @@ def load_sidecar(path: Path) -> list[dict]:
     """The decks of a block's stress sidecar, each bench resolved beside it
     and each repeating window a whole number of cycles."""
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        data = yamlio.safe_load(path.read_text(encoding="utf-8"))
     except yaml.YAMLError as exc:
         raise CheckError(f"{path.name} is not valid YAML: {exc}") from exc
     decks = (data or {}).get("decks") if isinstance(data, dict) else None

@@ -23,6 +23,7 @@ sys.path.insert(0, str(REPO / "engine" / "scripts"))
 sys.path.insert(0, str(REPO / "engine" / "lib"))
 
 import check_timing  # noqa: E402
+import yamlio  # noqa: E402
 
 UNPLANTED: dict[tuple[str, str], str] = {}
 
@@ -38,7 +39,7 @@ UNPLANTED_KINDS: dict[str, str] = {
 
 
 def _gates() -> dict[str, set[str]]:
-    data = yaml.safe_load(GATES.read_text(encoding="utf-8"))
+    data = yamlio.safe_load(GATES.read_text(encoding="utf-8"))
     return {skill: set(rows) for skill, rows in data["gates"].items()}
 
 
@@ -47,7 +48,7 @@ def _planted() -> dict[str, dict[str, list[str]]]:
     out: dict[str, dict[str, list[str]]] = {}
     for manifest in sorted(CORPUS.glob("*/*/faults/manifest.yaml")):
         skill, rung = manifest.parts[-4], manifest.parts[-3]
-        data = yaml.safe_load(manifest.read_text(encoding="utf-8"))
+        data = yamlio.safe_load(manifest.read_text(encoding="utf-8"))
         for fault in data["faults"]:
             out.setdefault(skill, {}).setdefault(fault["gate"], []).append(
                 f"{rung}/{fault['name']}")
@@ -94,7 +95,7 @@ def _expected_timing_kinds(corpus: Path) -> dict[str, list[str]]:
     out: dict[str, list[str]] = {}
     for manifest in sorted(corpus.glob("*/*/faults/manifest.yaml")):
         rung = manifest.parts[-3]
-        data = yaml.safe_load(manifest.read_text(encoding="utf-8"))
+        data = yamlio.safe_load(manifest.read_text(encoding="utf-8"))
         for fault in data["faults"]:
             kind = (fault.get("expect") or {}).get("kind")
             if fault["gate"] in TIMING_GATES and kind:
@@ -140,7 +141,7 @@ def _corpus_copy(tmp_path: Path) -> Path:
 
 def _edit_counter8(corpus: Path, edit) -> None:
     path = corpus / "vde" / "counter8" / "faults" / "manifest.yaml"
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data = yamlio.safe_load(path.read_text(encoding="utf-8"))
     data["faults"] = edit(data["faults"])
     path.write_text(yaml.safe_dump(data), encoding="utf-8")
 

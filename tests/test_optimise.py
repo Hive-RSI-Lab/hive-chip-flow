@@ -155,6 +155,10 @@ def test_numeric_reaches_bounds_from_a_wrong_start(tmp_path, monkeypatch):
     optimise.run_start(["--workspace", str(ws), "--target", "sizing/sizing.yaml"])
     eda = make_identity_fake_eda(tmp_path)
     monkeypatch.setattr(sim_run, "EDA_BIN", eda)
+    asked = []
+    real_root = sim_run.toolchain_root
+    monkeypatch.setattr(sim_run, "toolchain_root",
+                        lambda e: asked.append(e) or real_root(e))
     payload, _ = optimise.run_numeric(
         ["--workspace", str(ws), "--popsize", "8", "--maxiter", "20", "--seed", "1"])
     assert payload["status"] == "pass", payload
@@ -166,6 +170,12 @@ def test_numeric_reaches_bounds_from_a_wrong_start(tmp_path, monkeypatch):
 
     tsv_lines = (ws / optimise.TSV_PATH).read_text().splitlines()
     assert len(tsv_lines) > 2  # header + start row + at least one DE trial
+    # the toolchain's path is asked for once and by each full corner run,
+    # not by every trial (a process each, #761)
+    assert len(tsv_lines) > 10 > len(asked), (len(tsv_lines), len(asked))
+    trial_decks = list((ws / "log" / "optimise").rglob("trial/**/*.cir"))
+    pdk = sim_run.pdk_root(tmp_path / "fake_toolchain")
+    assert trial_decks and all(str(pdk) in d.read_text() for d in trial_decks)
     assert tsv_lines[1].split("\t")[-1] == "starting sizing, full corner set"
     assert tsv_lines[2].split("\t")[-1] == "starting sizing"
 

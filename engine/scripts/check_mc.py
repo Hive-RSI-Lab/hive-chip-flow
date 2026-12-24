@@ -37,6 +37,10 @@ When `mc.enabled: true`:
    instance (add_resistor_mismatch, RES_MISMATCH; listed in
    `res_mismatch`), and lists each resistor with no documented term
    (rm1-rm4, tm*, nwell, *_s, ppolyf_u_1k/2k/3k) as `no_term`.
+   Each of those, each npn and nfet_06v0_nvt (no term in the PDK either) and
+   each resistor whose own `mis_r` calls no random function gets one
+   `mc_device_no_mismatch` warning by name: the sigma and yield reported
+   leave its spread out (unvaried_devices). It never changes the verdict.
 
 2. Where it runs. Every bench is run nominal (mismatch off) over sim_pvt's
    own sweep (sim_run.spec_sweep), then MC at tt and MC at each bench's
@@ -581,6 +585,67 @@ def add_resistor_mismatch(text: str) -> tuple[str, list[dict]]:
                           f"mis_r={resistor_sigma_expr(model, params)}")
         done.append(entry)
     return "\n".join(lines), done
+
+
+# ngspice's random functions in a parameter expression.
+_RANDOM_RE = re.compile(r"(?<![\w.])(?:a?gauss|a?unif|limit)\s*\(",
+                        re.IGNORECASE)
+# Transistors whose PDK subckt carries no mismatch term; every other fet and
+# pnp of _PAR_MODEL_RE does (sm141064.spice).
+_NO_TERM_BJT_FET_RE = re.compile(r"^(?:npn_\d\dp\d\dx\d\dp\d\d"
+                                 r"|nfet_06v0_nvt)$", re.IGNORECASE)
+
+
+def unvaried_devices(text: str) -> list[dict]:
+    """The PDK resistors and transistors of one written MC text (what
+    mc_rewrite returns) that Monte Carlo added no mismatch to: [{instance,
+    model, why}], with `subckt` for one inside a subckt definition. A mis_r
+    that only names a parameter is listed even though the parameter may be
+    random: which value reaches it depends on scope and on the bench, and a
+    warning too many beats a device left out unsaid. One row per written instance, whatever its multiplier and
+    however many times its subckt is called. A file the text includes is not
+    opened."""
+    _, walk = _subckt_blocks(text)
+    lines = text.split("\n")
+    rows = []
+    for inside, group in walk:
+        found = _instance(group, lines)
+        if found is None:       # a .subckt line
+            continue
+        name, model, _ = found
+        own = _all_params(group, lines).get("mis_r")
+        if _NO_TERM_BJT_FET_RE.match(model):
+            why = "the PDK's model carries no mismatch term"
+        elif _NO_TERM_RES_RE.match(model):
+            why = "the PDK documents no mismatch term for this resistor"
+        elif model.lower() not in RES_MISMATCH:
+            continue
+        elif own is None:
+            why = ("it writes no r_length/r_width, which its mismatch term "
+                   "is made from")
+        elif not _RANDOM_RE.search(own):
+            why = (f"it writes its own mis_r={own}, which is kept and calls "
+                   "no random function itself: it varies only if a "
+                   "parameter or function it names is random")
+        else:
+            continue
+        rows.append({"instance": name, "model": model,
+                     **({"subckt": inside} if inside else {}), "why": why})
+    return rows
+
+
+def unvaried_violation(row: dict, file: str) -> dict:
+    """The mc_device_no_mismatch warning for one unvaried_devices row."""
+    inside = row.get("subckt")
+    where = f"subckt {inside} of {file}" if inside else file
+    return checklib.violation(
+        "mc", "warning", None, None, "mc_device_no_mismatch",
+        [row["instance"], row["model"], *([inside] if inside else []), file],
+        f"Monte Carlo added no mismatch to {row['instance']} "
+        f"({row['model']}) in {where}: {row['why']}. The sigmas and the "
+        "yield of this run leave out the spread of a device that does not "
+        "vary", "check_mc", instance=row["instance"],
+        model=row["model"], subckt=inside, deck=file)
 
 
 def mc_rewrite(text: str, others: Iterable[str] = ()
@@ -1797,6 +1862,9 @@ def run(argv=None):
     except padlib.PadRefused:
         pad = None
     conditions = padlib.conditions_of(spec) if pad else [None]
+    written = mc_net.read_text(encoding="utf-8")
+    unvaried = [unvaried_violation(row, netlist_path.name)
+                for row in unvaried_devices(written)]
     benches = []
     for bench_path, bounds_path in bench_list:
         template_text, bench_par, bench_res = mc_rewrite(
@@ -1804,6 +1872,8 @@ def run(argv=None):
             [netlist_text])
         par_added += [dict(d, bench=bench_path.name) for d in bench_par]
         res_mismatch += [dict(d, bench=bench_path.name) for d in bench_res]
+        unvaried += [unvaried_violation(row, bench_path.name)
+                     for row in unvaried_devices(template_text)]
         bounds = [x for x in simlib.load_bounds(bounds_path)
                   if x["measure"].lower() not in nominal_only]
         for condition in conditions:
@@ -1825,7 +1895,6 @@ def run(argv=None):
 
     # Read the written decks back before anything runs: a device whose `par`
     # is not its multiplier gives every sample below the wrong sigma.
-    written = mc_net.read_text(encoding="utf-8")
     wrong = {}
     for b in benches:
         for row in par_mismatches([written, b["text"]], sizing):
@@ -2221,6 +2290,8 @@ def run(argv=None):
                                   "measures")} for o in outcomes]
     total = len(outcomes)
     hits = sum(1 for o in outcomes if o["passed"])
+    # Last, after every finding that decides the gate: warnings only.
+    violations += unvaried
     payload = checklib.report(
         SCRIPT, ws / "netlist", violations, top=top, applicable=True,
         runs=runs, samples=total, hits=hits,

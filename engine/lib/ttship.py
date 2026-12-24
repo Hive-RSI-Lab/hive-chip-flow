@@ -67,6 +67,7 @@ import shutil
 from pathlib import Path
 
 import yaml
+import yamlio
 
 import cocotblib
 import speclib
@@ -274,7 +275,7 @@ def librelane_pdk_hash(version: str, pdk: str) -> str | None:
     hashes = Path(librelane.__file__).parent / "pdk_hashes.yaml"
     if not hashes.is_file():
         return None
-    data = yaml.safe_load(hashes.read_text(encoding="utf-8")) or {}
+    data = yamlio.safe_load(hashes.read_text(encoding="utf-8")) or {}
     return data.get(PDK_FAMILY.get(pdk, pdk))
 
 
@@ -544,8 +545,8 @@ def stamped_info(ws: Path, text: str) -> str:
     input and stays as it is; only the staged copy carries this."""
     spec_path = Path(ws) / "spec" / "spec.yaml"
     try:
-        spec = yaml.safe_load(spec_path.read_text(encoding="utf-8")) if spec_path.is_file() else None
-        doc = yaml.safe_load(text)
+        spec = yamlio.safe_load(spec_path.read_text(encoding="utf-8")) if spec_path.is_file() else None
+        doc = yamlio.safe_load(text)
     except yaml.YAMLError as exc:
         raise ShipError(f"cannot read the author's sources: {exc}") from exc
     if not isinstance(doc, dict) or not isinstance(doc.get("project"), dict):
@@ -587,7 +588,7 @@ def stamped_info(ws: Path, text: str) -> str:
     out = "".join(lines)
     want = {**doc, "project": {**doc["project"], "author": author}}
     try:
-        same = yaml.safe_load(out) == want
+        same = yamlio.safe_load(out) == want
     except yaml.YAMLError:
         same = False
     if not same:
@@ -628,7 +629,7 @@ def completed_info(text: str, project: dict) -> str:
     each ui/uo/uio bit it has none for, and for ua[1..5] when it has ua[0]. A key already there is kept as it is
     (release's tt_info_rejected judges it)."""
     try:
-        doc = yaml.safe_load(text)
+        doc = yamlio.safe_load(text)
     except yaml.YAMLError as exc:
         raise ShipError(f"info.yaml is not valid YAML: {exc}") from exc
     if not isinstance(doc, dict) or not isinstance(doc.get("project"), dict):
@@ -686,7 +687,7 @@ def completed_info(text: str, project: dict) -> str:
     if add_version:
         want["yaml_version"] = INFO_YAML_VERSION
     try:
-        same = yaml.safe_load(out) == want
+        same = yamlio.safe_load(out) == want
     except yaml.YAMLError:
         same = False
     if not same:
@@ -701,7 +702,7 @@ def _project_set(text: str, key: str, value, what: str) -> str:
     comments stay; `what` names it in the errors. A file already holding
     `value` is returned as it is."""
     try:
-        doc = yaml.safe_load(text)
+        doc = yamlio.safe_load(text)
     except yaml.YAMLError as exc:
         raise ShipError(f"info.yaml is not valid YAML: {exc}") from exc
     if not isinstance(doc, dict) or not isinstance(doc.get("project"), dict):
@@ -732,7 +733,7 @@ def _project_set(text: str, key: str, value, what: str) -> str:
     out = "".join(lines)
     want = {**doc, "project": {**doc["project"], key: value}}
     try:
-        same = yaml.safe_load(out) == want
+        same = yamlio.safe_load(out) == want
     except yaml.YAMLError:
         same = False
     if not same:
@@ -802,7 +803,7 @@ def named_info(text: str, spec: dict | None) -> str:
     if not names:
         return text
     try:
-        doc = yaml.safe_load(text)
+        doc = yamlio.safe_load(text)
     except yaml.YAMLError as exc:
         raise ShipError(f"info.yaml is not valid YAML: {exc}") from exc
     pin = doc.get("pinout") if isinstance(doc, dict) else None
@@ -834,7 +835,7 @@ def named_info(text: str, spec: dict | None) -> str:
         done.add(key)
     out = "".join(lines)
     try:
-        same = done == set(want) and yaml.safe_load(out) == {
+        same = done == set(want) and yamlio.safe_load(out) == {
             **doc, "pinout": {**pin, **want}}
     except yaml.YAMLError:
         same = False
@@ -961,7 +962,7 @@ def stage(ws: Path, dest: Path, sign: dict,
 def _load_spec(path: Path) -> dict | None:
     """The spec at `path` as a dict, None when it is missing or unreadable."""
     try:
-        spec = yaml.safe_load(path.read_text(encoding="utf-8"))
+        spec = yamlio.safe_load(path.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError):
         return None
     return spec if isinstance(spec, dict) else None
@@ -1091,7 +1092,7 @@ def powered_project(ws: Path, top: str) -> str | None:
     if not (spec_path.is_file() and wrapper.is_file()):
         return None
     try:
-        spec = yaml.safe_load(spec_path.read_text(encoding="utf-8")) or {}
+        spec = yamlio.safe_load(spec_path.read_text(encoding="utf-8")) or {}
         if (ttlib.wrapper_name(spec) != top
                 or ttlib.generate_tt_wrapper(spec) != wrapper.read_text(encoding="utf-8")):
             return None
@@ -1220,7 +1221,7 @@ def stage_analog(ws: Path, dest: Path, sign: dict,
 def _jobs(repo: Path):
     """(workflow file, [its steps]) for every job in repo's workflows."""
     for wf in sorted((repo / ".github" / "workflows").glob("*.y*ml")):
-        doc = yaml.safe_load(wf.read_text(encoding="utf-8")) or {}
+        doc = yamlio.safe_load(wf.read_text(encoding="utf-8")) or {}
         for job in (doc.get("jobs") or {}).values():
             yield wf.relative_to(repo).as_posix(), [
                 s for s in (job or {}).get("steps") or [] if isinstance(s, dict)]
@@ -1229,7 +1230,7 @@ def _jobs(repo: Path):
 def _steps(repo: Path):
     """(workflow file, step) for every step in repo's workflows."""
     for wf in sorted((repo / ".github" / "workflows").glob("*.y*ml")):
-        doc = yaml.safe_load(wf.read_text(encoding="utf-8")) or {}
+        doc = yamlio.safe_load(wf.read_text(encoding="utf-8")) or {}
         for job in (doc.get("jobs") or {}).values():
             for step in (job or {}).get("steps") or []:
                 if isinstance(step, dict):
@@ -1592,7 +1593,7 @@ def _author_problems(repo: Path) -> list[str]:
     if not info.is_file():
         return [f"tt_author_blank: no info.yaml in {repo}"]
     try:
-        doc = yaml.safe_load(info.read_text(encoding="utf-8"))
+        doc = yamlio.safe_load(info.read_text(encoding="utf-8"))
     except yaml.YAMLError as exc:
         return [f"tt_author_blank: info.yaml is not valid YAML: {exc}"]
     if not _project_author(doc):
@@ -1608,7 +1609,7 @@ TT_MODULE_RE = re.compile(r"(?:^|[\s])module[\s]{1,}([\w]+)")
 @functools.lru_cache(maxsize=None)
 def _tt_tile_sizes(pdk: str) -> dict:
     """TT's tile sizes for `pdk`, from the vendored tech/ (VENDORED.md)."""
-    return yaml.safe_load((TT_SUPPORT_TOOLS / "tech" / pdk / "tile_sizes.yaml")
+    return yamlio.safe_load((TT_SUPPORT_TOOLS / "tech" / pdk / "tile_sizes.yaml")
                           .read_text(encoding="utf-8"))
 
 
@@ -1630,7 +1631,7 @@ def tt_info_errors(repo: Path, pdk: str = "gf180mcuD") -> list[str]:
     one of them declares top_module. [] when TT would load it."""
     repo = Path(repo)
     try:
-        doc = yaml.safe_load((repo / "info.yaml").read_text(encoding="utf-8"))
+        doc = yamlio.safe_load((repo / "info.yaml").read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError, UnicodeDecodeError) as exc:
         return [f"info.yaml can't be read: {exc}"]
     if not isinstance(doc, dict):
@@ -1678,7 +1679,7 @@ def _info_problems(repo: Path, spec: dict | None) -> list[str]:
         problems.append(f"tt_info_incomplete: {what}")
 
     try:
-        doc = yaml.safe_load((repo / "info.yaml").read_text(encoding="utf-8"))
+        doc = yamlio.safe_load((repo / "info.yaml").read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError):
         doc = None
     if not isinstance(doc, dict):

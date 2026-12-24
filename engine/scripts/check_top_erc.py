@@ -58,7 +58,7 @@ import speclib  # noqa: E402
 import ttlib  # noqa: E402
 from checklib import CheckError  # noqa: E402
 
-import yaml  # noqa: E402
+import yamlio  # noqa: E402
 
 SCRIPT = "check_top_erc"
 TOOL = "top_erc"
@@ -456,7 +456,7 @@ def run(argv=None):
     if isinstance(vdd, bool) or not isinstance(vdd, (int, float)) or vdd <= 0:
         raise CheckError(f"{analog_spec} has no positive supply.vdd")
     vdd = float(vdd)
-    interface = yaml.safe_load(interface_path.read_text(encoding="utf-8")) or {}
+    interface = yamlio.safe_load(interface_path.read_text(encoding="utf-8")) or {}
 
     pdk_root = check_lvs._pdk_root()
     library = parse_subckts((pdk_root / ttlib.PDK_NAME /

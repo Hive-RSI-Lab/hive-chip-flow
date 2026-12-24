@@ -95,7 +95,7 @@ import manifestlib  # noqa: E402
 import safelib  # noqa: E402
 import statelib  # noqa: E402
 
-import yaml  # noqa: E402
+import yamlio  # noqa: E402
 
 DEFAULT_GATES = ENGINE / "reference" / "gates.yaml"
 MAX_REPORT_AGE_H = 24.0
@@ -114,7 +114,7 @@ def load_gates(path: Path) -> dict:
     text = path.read_text(encoding="utf-8")
     gates = _GATES_CACHE.get(text)
     if gates is None:
-        data = yaml.safe_load(text)
+        data = yamlio.safe_load(text)
         gates = data.get("gates", {})
         if not gates:
             raise RuntimeError(f"no gates defined in {path}")

@@ -143,8 +143,8 @@ def pin_budget(tiles: str = DEFAULT_TILES,
 def tile_die_area(tiles: str = DEFAULT_TILES) -> str:
     if not TILE_SIZES_YAML.is_file():
         raise TTError(f"no vendored tile_sizes.yaml at {TILE_SIZES_YAML}")
-    import yaml
-    data = yaml.safe_load(TILE_SIZES_YAML.read_text(encoding="utf-8"))
+    import yamlio
+    data = yamlio.safe_load(TILE_SIZES_YAML.read_text(encoding="utf-8"))
     if tiles not in data:
         raise TTError(f"{TILE_SIZES_YAML}: no entry for tiles={tiles!r} "
                       f"(known: {sorted(data)})")

@@ -41,6 +41,7 @@ import re
 from pathlib import Path
 
 import yaml
+import yamlio
 
 from checklib import CheckError
 
@@ -100,7 +101,7 @@ def load(ws: Path, gate: str) -> dict[str, dict]:
     if not path.is_file():
         return out
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        data = yamlio.safe_load(path.read_text(encoding="utf-8"))
     except yaml.YAMLError as exc:
         raise CheckError(f"{RULINGS_REL} is not valid YAML: {exc}"
                          + FIX) from exc

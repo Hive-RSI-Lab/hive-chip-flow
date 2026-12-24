@@ -69,6 +69,7 @@ import re
 from pathlib import Path
 
 import yaml
+import yamlio
 
 CHECK_KINDS = {"sim", "formal", "both", "measure"}
 
@@ -1161,7 +1162,7 @@ def load_spec(path: Path) -> dict:
     if not p.is_file():
         raise CheckError(f"no spec.yaml at {p}")
     try:
-        data = yaml.safe_load(p.read_text(encoding="utf-8"))
+        data = yamlio.safe_load(p.read_text(encoding="utf-8"))
     except yaml.YAMLError as exc:
         raise CheckError(f"{p} is not valid YAML: {exc}") from exc
     if not isinstance(data, dict):

@@ -99,6 +99,7 @@ import checklib  # noqa: E402
 import layoutlib  # noqa: E402
 import layout_gen  # noqa: E402
 import speclib  # noqa: E402
+import yamlio  # noqa: E402
 from checklib import CheckError  # noqa: E402
 
 SCRIPT = "check_analog_erc"
@@ -663,7 +664,7 @@ def load_waivers(ws: Path) -> list[dict]:
     if not path.is_file():
         return []
     try:
-        doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        doc = yamlio.safe_load(path.read_text(encoding="utf-8")) or {}
     except yaml.YAMLError as exc:
         raise CheckError(f"{WAIVERS_REL} is not YAML: {exc}") from exc
     if not isinstance(doc, dict) or set(doc) - {"waivers"} \

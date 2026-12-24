@@ -90,7 +90,7 @@ sys.path.insert(0, str(ENGINE / "lib"))
 import checklib  # noqa: E402
 from checklib import CheckError  # noqa: E402
 
-import yaml  # noqa: E402
+import yamlio  # noqa: E402
 
 SCRIPT = "corners"
 DEFAULT_YAML = ENGINE / "reference" / "corners.yaml"
@@ -113,7 +113,7 @@ _PARSED: dict[str, object] = {}
 
 def _parse(text: str):
     if text not in _PARSED:
-        _PARSED[text] = yaml.safe_load(text)
+        _PARSED[text] = yamlio.safe_load(text)
     return copy.deepcopy(_PARSED[text])
 
 
@@ -172,7 +172,7 @@ def rc_knobs(path: Path | str = RC_KNOBS_YAML) -> dict[str, dict]:
     p = Path(path)
     if not p.is_file():
         raise CheckError(f"no pex_rc_knobs.yaml at {p}")
-    knobs = (yaml.safe_load(p.read_text(encoding="utf-8")) or {}).get("knobs")
+    knobs = (yamlio.safe_load(p.read_text(encoding="utf-8")) or {}).get("knobs")
     if not isinstance(knobs, dict) or not knobs:
         raise CheckError(f"{p}: 'knobs' must be a non-empty mapping")
     for name, k in knobs.items():
@@ -191,7 +191,7 @@ def rc_variants(path: Path | str = RC_VARIANTS_YAML) -> dict[str, dict]:
     p = Path(path)
     if not p.is_file():
         raise CheckError(f"no pex_rc_variants.yaml at {p}")
-    table = (yaml.safe_load(p.read_text(encoding="utf-8")) or {}).get("variants")
+    table = (yamlio.safe_load(p.read_text(encoding="utf-8")) or {}).get("variants")
     if not isinstance(table, dict) or not table:
         raise CheckError(f"{p}: 'variants' must be a non-empty mapping")
     for name, v in table.items():

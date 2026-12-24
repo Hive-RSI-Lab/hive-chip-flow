@@ -132,7 +132,6 @@ import sys
 import time
 from pathlib import Path
 
-import yaml
 
 SCRIPTS = Path(__file__).resolve().parent
 ENGINE = SCRIPTS.parent
@@ -144,6 +143,7 @@ import qorlib  # noqa: E402
 import speclib  # noqa: E402
 import statelib  # noqa: E402
 import ttlib  # noqa: E402
+import yamlio  # noqa: E402
 from checklib import CheckError  # noqa: E402
 
 SCRIPT = "check_harden"
@@ -345,7 +345,7 @@ def signoff_metrics(metrics: dict, signoff: dict, run_dir: Path, top: str,
     """(table, violations): each of gates.yaml's harden_metrics against its
     limit. signoff is speclib.harden_signoff(spec)."""
     if limits is None:
-        limits = yaml.safe_load(
+        limits = yamlio.safe_load(
             GATES_YAML.read_text(encoding="utf-8"))["harden_metrics"]
     table, violations = {}, []
 
@@ -576,7 +576,7 @@ def corner_drv_metrics(metrics: dict, signoff: dict, run_dir: Path, top: str,
     row's analog_pad and not counted. Like a waiver, they excuse only pins
     the report names."""
     if limits is None:
-        limits = yaml.safe_load(
+        limits = yamlio.safe_load(
             GATES_YAML.read_text(encoding="utf-8"))["top_harden_metrics"]
     waived = signoff.get("drv_pins_waived", {})
     table, violations = {}, []

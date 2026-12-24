@@ -224,8 +224,12 @@ def pytest_runtest_teardown(item, nextitem):
     """gdsfactory keeps every cell a test builds in one global layout, and
     each later build pays for the pile (#649: the PLL generate tests took
     0.3 s alone but 1.5-3 s each late in the suite). Clear it after each
-    test that loaded gdsfactory; a test that needs a cell builds its own."""
+    test file that loaded gdsfactory, not after each test: one file's cases
+    draw the same transistors again and again, and gdsfactory hands back the
+    ones it has (#761). A test that needs a cell builds its own."""
     import sys
+    if nextitem is not None and nextitem.path == item.path:
+        return
     gf = sys.modules.get("gdsfactory")
     if gf is not None:
         gf.clear_cache()

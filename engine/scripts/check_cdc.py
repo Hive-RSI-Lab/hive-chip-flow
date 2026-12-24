@@ -134,6 +134,7 @@ import checklib  # noqa: E402
 import speclib  # noqa: E402
 import ttlib  # noqa: E402
 import yaml  # noqa: E402
+import yamlio  # noqa: E402
 from checklib import CheckError  # noqa: E402
 
 SCRIPT = "check_cdc"
@@ -165,7 +166,7 @@ def load_cdc_yaml(ws: Path) -> dict:
     if not path.is_file():
         return {"ports": {}, "waivers": []}
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        data = yamlio.safe_load(path.read_text(encoding="utf-8")) or {}
     except yaml.YAMLError as exc:
         raise CheckError(f"{CDC_REL} is not valid YAML: {exc}") from exc
     if not isinstance(data, dict) or set(data) - {"ports", "waivers"}:

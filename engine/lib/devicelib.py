@@ -26,7 +26,7 @@ from __future__ import annotations
 import importlib
 from pathlib import Path
 
-import yaml
+import yamlio
 
 import layoutlib
 
@@ -345,7 +345,7 @@ def load(path: Path | None = None) -> dict[str, dict]:
     p = Path(path) if path else DEVICES_YAML
     if not p.is_file():
         return {}
-    data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    data = yamlio.safe_load(p.read_text(encoding="utf-8")) or {}
     return {str(k).lower(): v for k, v in (data.get("devices") or {}).items()}
 
 

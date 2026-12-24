@@ -102,7 +102,7 @@ import regmaplib  # noqa: E402
 import speclib  # noqa: E402
 from checklib import CheckError  # noqa: E402
 
-import yaml  # noqa: E402
+import yamlio  # noqa: E402
 
 SCRIPT = "check_lint"
 EDA_BIN = REPO / "bin" / "eda"
@@ -200,7 +200,7 @@ def load_allowlist(ws: Path) -> Allowlist:
     p = ws / ALLOW_REL
     if not p.is_file():
         return Allowlist()
-    data = yaml.safe_load(p.read_text(encoding="utf-8")) or []
+    data = yamlio.safe_load(p.read_text(encoding="utf-8")) or []
     if not isinstance(data, list):
         raise CheckError(f"{p} must be a YAML list of {{rule, reason, file?, "
                          "signal?, line?}}")
