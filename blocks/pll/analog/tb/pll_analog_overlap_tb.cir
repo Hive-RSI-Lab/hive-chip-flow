@@ -39,7 +39,8 @@ set noaskquit
 set qmax = "0"
 foreach vc 0.3 $&vmid $&vhi
   alter vvc dc = $vc
-  tran 10p 140n 0 10p
+  * max step: the 100 ps edges / 25 (docs/xsim.md)
+  tran 10p 140n 0 4p
   meas tran qev integ i(vvc) from=99n to=139n
   let x = abs(qev)*1e15
   if x gt $qmax

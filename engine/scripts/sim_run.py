@@ -567,21 +567,34 @@ def run_workspace_benches(ws: Path, eda_bin: Path | None = None,
                 "sim_run"))
         coarse = netlistlib.tran_step_coarse(template_text)
         if coarse:
+            across = netlistlib.measures_across_coarse_edges(
+                template_text, [b["measure"] for b in bounds
+                                if b.get("severity", "error") == "error"])
+            step = (f"{bench_path.name}: the transient's max step "
+                    f"({coarse['tmax']:.3g} s, its tmax or ngspice's default "
+                    f"min(tstep, span/50)) is coarser than its fastest "
+                    f"source edge ({coarse['edge']:.3g} s) / "
+                    f"{netlistlib.EDGE_STEPS}. ")
+            tmax = (f"Give the tran line a tmax of at most "
+                    f"{coarse['limit']:.3g} (`.tran tstep tstop 0 tmax`)")
+            msg = step + (
+                f"Bounded measures read across such an edge: "
+                f"{', '.join(across)}. Their value carries the step's error, "
+                f"so the bound proves nothing: the comparator's tail-current "
+                f"peak read 10% high at the default step, an average over "
+                f"its edge 3% low. {tmax}, or, for a measure that is not "
+                f"about the edge, a FROM/TO window in plain numbers that "
+                f"leaves every edge out" if across else
+                f"No measure with an error-severity bound reads a peak, an "
+                f"average or an integral across such an edge, but one with a "
+                f"warning bound may, and a crossing of a fast wave still "
+                f"carries step error. {tmax}, or check with xsim "
+                f"(docs/xsim.md) that the measure does not move with it")
             unselected.append(checklib.violation(
-                check, "warning", f"tb/{bench_path.name}", None,
-                "tran_step_coarse", [f"{coarse['tmax']:.3g}",
-                                     f"{coarse['edge']:.3g}"],
-                f"{bench_path.name}: the transient's max step "
-                f"({coarse['tmax']:.3g} s, its tmax or ngspice's default "
-                f"min(tstep, span/50)) is coarser than its fastest source "
-                f"edge ({coarse['edge']:.3g} s) / "
-                f"{netlistlib.EDGE_STEPS}. A measure taken during an edge "
-                f"(a peak current, a crossing) then carries step error: "
-                f"the comparator's tail-current peak read 10% high at the "
-                f"default step. Give the tran line a tmax of at most "
-                f"{coarse['limit']:.3g} (`.tran tstep tstop 0 tmax`), or "
-                f"check with xsim (docs/xsim.md) that the measure does not "
-                f"move with it", "sim_run"))
+                check, "error" if across else "warning",
+                f"tb/{bench_path.name}", None, "tran_step_coarse",
+                [f"{coarse['tmax']:.3g}", f"{coarse['edge']:.3g}", *across],
+                msg, "sim_run"))
         conditions = all_conditions
         if pad is not None:
             try:

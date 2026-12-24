@@ -18,6 +18,7 @@ and comment/control lines are not devices.
 from __future__ import annotations
 
 import functools
+import math
 import re
 from pathlib import Path
 
@@ -726,30 +727,34 @@ def sim_tolerances(texts: list[str]) -> dict[str, float]:
     return out
 
 
+def _tran_run(toks: list[str]) -> dict:
+    """{tstep, tstart, tstop, tmax} of one tran line's arguments, `tmax`
+    its own or ngspice's default min(tstep, (tstop - tstart) / 50). Raises
+    ValueError for one that is not a plain number."""
+    nums = []
+    for tok in toks:
+        if tok.lower() == "uic":
+            break
+        v = spice_number(tok)
+        if v is None:
+            raise ValueError(f"tran argument {tok!r} is not a number")
+        nums.append(v)
+    if len(nums) < 2:
+        raise ValueError("a tran line needs tstep and tstop")
+    tstep, tstop = nums[0], nums[1]
+    tstart = nums[2] if len(nums) > 2 else 0.0
+    return {"tstep": tstep, "tstart": tstart, "tstop": tstop,
+            "tmax": nums[3] if len(nums) > 3
+            else min(tstep, (tstop - tstart) / 50.0)}
+
+
 def tran_max_steps(texts: list[str]) -> list[float]:
     """The effective max step of every `.tran`/control `tran` line in
     `texts`: its own tmax, else ngspice's default min(tstep,
     (tstop - tstart) / 50). Raises ValueError for a tstep/tstop/tstart/tmax
     that is not a plain number."""
-    out = []
-    for text in texts:
-        for toks in _directive_args(text, TRAN_RE):
-            nums = []
-            for tok in toks:
-                if tok.lower() == "uic":
-                    break
-                v = spice_number(tok)
-                if v is None:
-                    raise ValueError(f"tran argument {tok!r} is not a number")
-                nums.append(v)
-            if len(nums) < 2:
-                raise ValueError("a tran line needs tstep and tstop")
-            tstep, tstop = nums[0], nums[1]
-            tstart = nums[2] if len(nums) > 2 else 0.0
-            out.append(nums[3] if len(nums) > 3
-                       else min(tstep, (tstop - tstart) / 50.0))
-    return out
-
+    return [_tran_run(toks)["tmax"] for text in texts
+            for toks in _directive_args(text, TRAN_RE)]
 
 
 # A transient's max step against its fastest source edge (#105's comparator
@@ -758,7 +763,58 @@ def tran_max_steps(texts: list[str]) -> list[float]:
 # at a max step of edge/10 it was still 3.5% off, at edge/25 within 0.2% of
 # Xyce. A bench must hold its max step to EDGE_STEPS steps per edge.
 EDGE_STEPS = 25
-SOURCE_FN_RE = re.compile(r"\b(pulse|pwl)\s*\(([^()]*)\)", re.IGNORECASE)
+# a source's argument list, in parentheses or bare to the line's end; an
+# expression in braces or quotes is one argument
+SOURCE_FN_RE = re.compile(
+    r"\b(pulse|pwl)\b\s*(?:\(((?:\{+[^{}]*\}+|'[^']*'|[^(){}'])*)\)"
+    r"|((?:\{+[^{}]*\}+|'[^']*'|[^(){}'])+)$)", re.IGNORECASE)
+COMMENT_RE = re.compile(r"\s*;|\s\$\s")     # ngspice's end-of-line comments
+SOURCE_ARG_RE = re.compile(r"\{+[^{}]*\}+|'[^']*'|[^\s,]+")
+# a PWL that repeats (r=) or starts late (td=): its points are not the
+# times its edges happen at
+PWL_SHIFT_RE = re.compile(r"\b(r|td)\s*=", re.IGNORECASE)
+
+
+def _source_edge_times(text: str, tstep: float = 0.0) -> list[dict]:
+    """{dur, start, period} of every readable edge source_edges names.
+    `start` is the first one's time and `period` how often it comes back
+    (None: once). A start that cannot be read is None: the edge happens, at
+    a time this text does not say. ngspice gives a PULSE with a zero rise
+    the transient's `tstep` as its rise, so the fall comes that much later."""
+    out = []
+    for line in join_continuations(text):
+        if line.lstrip()[:1].lower() not in ("v", "i"):
+            continue
+        line = COMMENT_RE.split(line)[0]
+        for m in SOURCE_FN_RE.finditer(line):
+            toks = SOURCE_ARG_RE.findall(m.group(2) or m.group(3) or "")
+            if m.group(1).lower() == "pulse":
+                own = []
+                td, tr, tf, pw, per = (
+                    [spice_number(t) for t in toks[2:7]] + [None] * 5)[:5]
+                if len(toks) > 6 and per is None:
+                    td = None           # it repeats, and not known how often
+                if tr:
+                    own.append({"dur": tr, "start": td, "period": per or None})
+                if tf:
+                    # no pw: ngspice holds the pulse to the end of the run
+                    fall = (float("inf") if len(toks) < 6 else
+                            None if None in (td, tr, pw) else
+                            td + (tr or tstep) + pw)
+                    own.append({"dur": tf, "start": fall,
+                                "period": per or None})
+                out += own
+                continue
+            shifted = PWL_SHIFT_RE.search(line[m.start():])
+            pts = list(zip(toks[0::2], toks[1::2]))
+            for (t0, v0), (t1, v1) in zip(pts, pts[1:]):
+                a, b = spice_number(t0), spice_number(t1)
+                n0, n1 = spice_number(v0), spice_number(v1)
+                same = (n0 == n1) if None not in (n0, n1) else v0 == v1
+                if a is not None and b is not None and b > a and not same:
+                    out.append({"dur": b - a, "start": None if shifted else a,
+                                "period": None})
+    return out
 
 
 def source_edges(text: str) -> list[float]:
@@ -766,23 +822,308 @@ def source_edges(text: str) -> list[float]:
     tf) and the duration of every PWL segment that changes value, in
     `text`. A zero edge (ngspice then uses tstep) and an edge written as an
     expression or a parameter are left out: no number can be read."""
+    return [e["dur"] for e in _source_edge_times(text)]
+
+
+def _edge_in_window(edge: dict, lo: float, hi: float) -> bool:
+    """Whether any occurrence of `edge` overlaps lo..hi (lo == hi: a
+    point). One that only touches an end of the window does not."""
+    start, dur, period = edge["start"], edge["dur"], edge["period"]
+    if start is None:
+        return True
+    eps = 1e-6 * dur
+    if period and lo > start + dur:
+        start += max(0, math.floor((lo - start - dur) / period)) * period
+        if start + dur <= lo + eps:
+            start += period
+    return start < hi - eps and start + dur > lo + eps
+
+
+# Measures that read the waveform's own values over a stretch of the run, so
+# a step that jumps an edge inside that stretch moves them. The comparator's
+# bench at a step as long as its clock edge (50 ps): i(vsns) AVG 3% low, its
+# INTEG 4% low, and the MAX 10% high at a fifth of the edge (docs/xsim.md).
+WINDOW_MEASURES = frozenset({"max", "min", "pp", "max_at", "min_at", "avg",
+                             "rms", "integ"})
+POINT_MEASURES = frozenset({"find", "deriv", "derivative"})
+TRAN_MEASURE_RE = re.compile(
+    r"^\s*\.?meas(?:ure)?\s+tran\s+(\S+)\s+(\S+)(.*)$", re.IGNORECASE)
+# .control functions that boil a whole vector down to one number
+REDUCE_RE = re.compile(
+    r"\b(vecmax|vecmin|maximum|minimum|mean|stddev|length)\s*\(", re.IGNORECASE)
+# an analysis other than tran: what follows it in .control reads its vectors
+OTHER_RUN_RE = re.compile(
+    r"^\s*(?:setplot\s+)?(?:op|dc|ac|noise|disto|sp|pz|tf|sens|pss)(?:\d|\s|$)",
+    re.IGNORECASE)
+COMPARE = r"(?:\b(?:gt|ge|lt|le|eq|ne)\b|[<>]=?)"
+# a name, with any loop variable inside it (`pk_$i`)
+NAME = r"[A-Za-z_]\w*(?:\$&?\{?\w+\}?\w*)*"
+NAME_RE = re.compile(rf"(?<![\w.]){NAME}")
+LOOP_VAR_RE = re.compile(r"\$&?\{?(\w+)\}?")
+# a line that gives a name its value: let/set, any .meas, an echoed result
+NAME_SET_RE = re.compile(
+    rf"^\s*(?:(let|set)\s+|\.?meas(?:ure)?\s+\w+\s+)({NAME})(.*)$",
+    re.IGNORECASE)
+ECHO_RE = re.compile(r"^\s*echo\b(.*)$", re.IGNORECASE)
+ECHO_PAIR_RE = re.compile(rf"({NAME})\s*=\s*\$&?\{{?({NAME})")
+BLOCK_RE = re.compile(r"^\s*(if|while|dowhile|foreach|repeat|end)\b(.*)$",
+                      re.IGNORECASE)
+PROBE_RE = re.compile(r"\b[vi]\s*\([^()]*\)", re.IGNORECASE)
+# one element of a vector (`x[3]`; `x[1,9]` is a row or a stretch of it)
+ELEMENT_RE = re.compile(r"(?:\b[vi]\s*\([^()]*\)|\b[A-Za-z_]\w*)\s*\[[^\],]*\]",
+                        re.IGNORECASE)
+BARE_NAME_RE = re.compile(r"(?<![\w.$&{])[A-Za-z_]\w*(?!\w*\s*\()")
+WORDS = frozenset({"gt", "ge", "lt", "le", "eq", "ne", "and", "or", "not",
+                   "pi", "e", "yes", "no", "true", "false", "kelvin",
+                   "echarge", "boltz", "planck"})
+# .control lines, and the deck's .csparam, that make a plain vector
+MADE_RE = re.compile(r"^\s*(?:\.csparam|compose)\s+(\w+)", re.IGNORECASE)
+
+
+def _loop_values(lines: list[str]) -> dict[str, list[str]]:
+    """{variable: the values it takes} of every foreach in `lines` whose
+    values are all written out."""
+    out: dict[str, list[str]] = {}
+    unread = set()
+    for line in lines:
+        m = re.match(r"^\s*foreach\s+(\w+)\s+(.*)$", line, re.IGNORECASE)
+        if m:
+            var, vals = m.group(1).lower(), COMMENT_RE.split(m.group(2))[0]
+            out.setdefault(var, []).extend(vals.lower().split())
+            if re.search(r"[$({`]", vals):
+                unread.add(var)
+    return {k: v for k, v in out.items() if k not in unread}
+
+
+def _same_name(a: str, b: str, loops: dict[str, list[str]]) -> bool:
+    """Whether two names can be the same one. A loop variable inside either
+    (`pk_$i`) stands for each value its foreach gives it (`loops`), or for
+    any text when that is not known."""
+    def like(p: str, s: str) -> bool:
+        out, at = "", 0
+        for m in LOOP_VAR_RE.finditer(p):
+            vals = loops.get(m.group(1))
+            out += re.escape(p[at:m.start()]) + (
+                (r"[\w$&{}]+" if "&" not in m.group() else   # $&k: a number
+                 rf"(?:\d+|{LOOP_VAR_RE.pattern})") if vals is None else
+                "(?:" + "|".join([*map(re.escape, vals),
+                                  LOOP_VAR_RE.pattern]) + ")")
+            at = m.end()
+        return re.fullmatch(out + re.escape(p[at:]), s) is not None
+    return a == b or ("$" in a and like(a, b)) or ("$" in b and like(b, a))
+
+
+def _names_behind(lines: list[str], names: list[str]) -> set[str] | None:
+    """`names` and every name their values are worked out from, followed
+    back through `lines`' let/set/.meas/echo lines. One given a constant
+    (`let ok = 1`) or counted up (`let n = n + 1`) rests on the if/while
+    around it. A node inside v(...) or i(...) is not a name. None when one
+    of `names` is given a value by no line this reads (a `print`): what is
+    behind it is then unknown."""
+    def used_in(text: str) -> set[str]:
+        text = re.sub(r"\btran\d+\.", " ", PROBE_RE.sub(" ", text), flags=re.I)
+        return {n.lower() for n in NAME_RE.findall(text)}
+
+    loops = _loop_values(lines)
+    sets: dict[str, set[str]] = {}
+    blocks: list[set[str]] = []
+    for line in lines:
+        b, m, e = (r.match(line) for r in (BLOCK_RE, NAME_SET_RE, ECHO_RE))
+        if b:
+            word = b.group(1).lower()
+            if word != "end":
+                blocks.append(used_in(b.group(2))
+                              if word in ("if", "while", "dowhile") else set())
+            elif blocks:
+                blocks.pop()
+        elif m:
+            used = used_in(m.group(3))
+            n = m.group(2).lower()
+            sets.setdefault(n, set()).update(
+                used, *(() if used - WORDS - {n} else blocks))
+        elif e:
+            pairs = [(a.lower(), {c.lower()})
+                     for a, c in ECHO_PAIR_RE.findall(e.group(1))]
+            words = used_in(e.group(1))
+            for n, used in pairs or [(n, words) for n in words]:
+                sets.setdefault(n, set()).update(
+                    used, *(() if used - WORDS - {n} else blocks))
+    todo, seen = [n.lower() for n in names], set()
+    if any(not any(_same_name(n, k, loops) for k in sets) for n in todo):
+        return None
+    while todo:
+        n = todo.pop()
+        if n not in seen:
+            seen.add(n)
+            for k, used in sets.items():
+                if _same_name(n, k, loops):
+                    todo += used
+    return seen
+
+
+def _drop_comparisons(expr: str) -> str:
+    """`expr` without its comparisons (`v(q) gt 1`, `(time-4n) lt 0`): each
+    is a 0/1 that says when, not how much."""
+    out, group = [], ""
+    stack: list[tuple[list[str], str]] = []
+    # a name right before a parenthesis goes with it: `v(`, `abs(`
+    for tok in re.findall(r"\w*\s*\(|\)|[^()\w]+|\w+", expr):
+        if tok.endswith("("):
+            stack.append((out, tok))
+            out = []
+        elif tok == ")" and stack:
+            group = "".join(out)
+            out, head = stack.pop()
+            out.append(" " if re.search(COMPARE, group, re.I)
+                       else f"{head}{group})")
+        else:
+            out.append(tok)
+    text = "".join(out)
+    return " " if re.search(COMPARE, text, re.I) else text
+
+
+def _call_args(text: str) -> tuple[list[tuple[str, str]], str]:
+    """([(function, argument)] of the REDUCE_RE calls in `text`, `text`
+    with those calls taken out)."""
+    calls, rest, at = [], "", 0
+    while m := REDUCE_RE.search(text, at):
+        depth, end = 1, m.end()
+        while end < len(text) and depth:
+            depth += {"(": 1, ")": -1}.get(text[end], 0)
+            end += 1
+        calls.append((m.group(1).lower(), text[m.end():end - (not depth)]))
+        rest, at = rest + text[at:m.start()] + " ", end
+    return calls, rest + text[at:]
+
+
+class _ControlVectors:
+    """Which .control names hold a transient's waveform and which hold
+    times, kept up to date let by let."""
+
+    def __init__(self) -> None:
+        self.set: set[str] = set()
+        self.waves: set[str] = set()
+        self.times = {"time"}
+
+    def picks_time(self, expr: str) -> bool:
+        """`expr` uses a time as a value (`outside*time`), not only as one
+        side of a comparison (`v(q)*(time gt 6n)`)."""
+        return re.search(rf"\b(?:{'|'.join(sorted(self.times))})\b",
+                         _drop_comparisons(expr), re.I) is not None
+
+    def is_wave(self, expr: str) -> bool:
+        """`expr` is a waveform's own values, not a number and not only
+        when a wave is past a level (`100*(v(q) gt 1)`)."""
+        expr = _drop_comparisons(expr)
+        expr = ELEMENT_RE.sub(" ", expr)
+        if PROBE_RE.search(expr) or "@" in expr or "#branch" in expr.lower():
+            return True
+        # a name nothing here has set is a node's own vector
+        return any(n in self.waves or n not in self.set | self.times | WORDS
+                   for n in map(str.lower, BARE_NAME_RE.findall(expr)))
+
+    def let(self, name: str, rest: str, in_tran: bool) -> None:
+        name = name.lower()
+        self.set.add(name)
+        if rest.lstrip().startswith("["):
+            return                      # one element: a number
+        expr = _call_args(rest.partition("=")[2])[1]
+        timed = in_tran and self.picks_time(expr)
+        wave = in_tran and not timed and self.is_wave(expr)
+        (self.times.add if timed else self.times.discard)(name)
+        (self.waves.add if wave else self.waves.discard)(name)
+
+
+def _wave_reads(lines: list[str]) -> list[dict]:
+    """{name, kind, lo, hi, run} of every measure in `lines` that reads a
+    waveform's own values over lo..hi of the transient `run` (_tran_run)."""
+    trans = [(line, _tran_run(toks)) for line in lines
+             for toks in _directive_args(line, TRAN_RE)]
+    deck = next((r for line, r in reversed(trans)
+                 if line.lstrip().startswith(".")), None)
+    last = deck or (trans[0][1] if trans else None)
+    run, vec, out = last, _ControlVectors(), []
+    vec.set.update(m.group(1).lower() for m in map(MADE_RE.match, lines) if m)
+    ran, looped = [], False             # the transients tran1, tran2, ... hold
+
+    def add(name, kind, over, lo=None, hi=None):
+        out.append({"name": name, "kind": kind.upper(), "run": over,
+                    "lo": over["tstart"] if lo is None else lo,
+                    "hi": over["tstop"] if hi is None else hi})
+
+    for line in lines:
+        dot = line.lstrip().startswith(".")
+        m, n = TRAN_MEASURE_RE.match(line), NAME_SET_RE.match(line)
+        if m:
+            over = (deck if dot else None) or last
+            name, kind = m.group(1), m.group(2).lower()
+            tail = re.sub(r"\bwhen\s+time\s*=", "at=", m.group(3), flags=re.I)
+            opts = dict(re.findall(r"\b(from|to|at)=(\S+)", re.sub(
+                r"\s*=\s*", "=", tail.lower())))
+            if over and kind in WINDOW_MEASURES:
+                add(name, kind, over, *(spice_number(opts.get(k, ""))
+                                        for k in ("from", "to")))
+            elif over and kind in POINT_MEASURES:
+                at = spice_number(opts.get("at", ""))
+                if at is not None:      # else a crossing, or a loop's time
+                    add(name, kind, over, at, at)
+        if n:
+            if (n.group(1) or "").lower() == "let":
+                for kind, arg in _call_args(n.group(3))[0] if run else ():
+                    if kind != "length" and vec.is_wave(arg) and not (
+                            kind != "mean" and vec.picks_time(arg)):
+                        add(n.group(2), kind, run)
+                vec.let(n.group(2), n.group(3), run is not None)
+            else:
+                vec.set.add(n.group(2).lower())
+        elif not dot and TRAN_RE.match(line):
+            run = last = _tran_run(_directive_args(line, TRAN_RE)[0])
+            ran.append(run)
+        elif re.match(r"^\s*run\b", line, re.I):
+            run = last = deck or last
+            ran.append(run)
+        elif plot := re.match(r"^\s*setplot\s+tran(\d*)", line, re.I):
+            nth = int(plot.group(1) or 0)
+            if 0 < nth <= len(ran) and not looped:
+                last = ran[nth - 1]
+            run = last
+        elif OTHER_RUN_RE.match(line):
+            run = None
+        elif (b := BLOCK_RE.match(line)) and b.group(1).lower() != "end":
+            looped = True               # plots can no longer be counted
+    return out
+
+
+def measures_across_coarse_edges(text: str, scored: list[str]) -> list[str]:
+    """The measures behind the `scored` names that read a peak, an average,
+    an integral or a point value during a source edge their transient's max
+    step is too coarse for (shorter than EDGE_STEPS steps), each as `NAME
+    KIND`. Empty when tran_step_coarse(text) is None.
+
+    A FROM/TO that is missing or not a plain number runs to that end of the
+    transient, and a vecmax, vecmin, maximum, minimum, mean or stddev of a
+    waveform in .control has no window to read, so both count as covering
+    every edge. A crossing (TRIG/TARG, WHEN, or a vecmax that picks a time
+    out: `vecmax(outside*time)`) is never listed: whether the step moves it
+    depends on how fast the measured wave crosses, which no deck text says.
+    Nor is a point value at a time that is not a plain number. A measure in
+    .control belongs to the last transient above it."""
+    if not scored or tran_step_coarse(text) is None:
+        return []
+    lines = join_continuations(text)
+    behind, loops = _names_behind(lines, scored), _loop_values(lines)
     out = []
-    for line in join_continuations(text):
-        if line.lstrip()[:1].lower() not in ("v", "i"):
+    for read in _wave_reads(lines):
+        name, run = read["name"], read["run"]
+        if behind is not None and not any(
+                _same_name(name.lower(), b, loops) for b in behind):
             continue
-        for m in SOURCE_FN_RE.finditer(line):
-            toks = re.split(r"[\s,]+", m.group(2).strip())
-            if m.group(1).lower() == "pulse":
-                times = [spice_number(t) for t in toks[3:5]]
-                out += [t for t in times if t]
-                continue
-            pts = list(zip(toks[0::2], toks[1::2]))
-            for (t0, v0), (t1, v1) in zip(pts, pts[1:]):
-                a, b = spice_number(t0), spice_number(t1)
-                n0, n1 = spice_number(v0), spice_number(v1)
-                same = (n0 == n1) if None not in (n0, n1) else v0 == v1
-                if a is not None and b is not None and b > a and not same:
-                    out.append(b - a)
+        label = f"{name} {read['kind']}"
+        if label not in out and any(
+                e["dur"] < EDGE_STEPS * run["tmax"] * (1 - 1e-9)
+                and _edge_in_window(e, read["lo"], read["hi"])
+                for e in _source_edge_times(text, run["tstep"])):
+            out.append(label)
     return out
 
 

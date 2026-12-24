@@ -50,7 +50,10 @@ A measure taken during a source edge (a peak current, a crossing, a
 `WHEN` on a ramp) needs a transient max step of at most the fastest edge
 over 25: `.tran tstep tstop 0 tmax`. ngspice's default, min(tstep,
 span/50), read the comparator's tail-current peak 10% high (docs/xsim.md).
-The sim gates warn `tran_step_coarse` on a bench that is coarser.
+The sim gates fail a coarser bench (`tran_step_coarse`) when a bounded peak,
+average or integral is read across a source edge, and warn otherwise: set
+the tmax, or, for a measure that is not about the edge, a FROM/TO window in
+plain numbers that leaves every edge out.
 A long bench run many times (an mc offset ramp) may use a coarser step
 only where xsim shows its measure does not move: the comparator's
 offset bench runs at the edge over 5, and docs/xsim.md has the sweep.
