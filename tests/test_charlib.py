@@ -555,50 +555,18 @@ def test_known_answer_extracted_at_real_loads(cell, slews, loads, tmp_path):
     _assert_power_band(report, cell)
 
 
-def _power_groups(cell):
-    out = {}
-    for pin in cell.sub("pin"):
-        for ip in pin.sub("internal_power"):
-            key = (pin.args, (ip.attr("related_pin") or "").strip('"'),
-                   (ip.attr("when") or "").strip('"'))
-            for g in ip.groups:
-                out[key + (g.name,)] = g
-    return out
-
-
 def _assert_power_band(report, cell):
     got, _, ship = _compare(report, cell)
-    band = charlib.POWER_BAND_SHIPPED
-    ours, theirs = _power_groups(got), _power_groups(ship)
-    assert ours and set(ours) <= set(theirs), set(ours) - set(theirs)
-    out = []
-    for key, g in ours.items():
-        s = theirs[key]
-        tol = band["hidden" if g.attr("index_2") is None else "output"]
-        slews = charlib.numbers(g.attr("index_1"))
-        if g.attr("index_2") is None:
-            ship_idx = charlib.numbers(s.attr("index_1"))
-            pairs = [(sl, None, v,
-                      charlib.table(s)[0][charlib._nearest(ship_idx, sl)])
-                     for sl, v in zip(slews, charlib.table(g)[0])]
-        else:
-            loads = charlib.numbers(g.attr("index_2"))
-            pairs = [(sl, ld, charlib.table(g)[i][j], charlib._lookup(s, sl, ld))
-                     for i, sl in enumerate(slews) for j, ld in enumerate(loads)]
-        out += [f"{' '.join(map(str, key))} slew {sl} load {ld}: {v:.6g} vs "
-                f"{sv:.6g} ({100 * (v - sv) / sv:+.1f}%)"
-                for sl, ld, v, sv in pairs
-                if abs(v - sv) > max(tol["rel"] * abs(sv), tol["abs_pj"])]
-    assert not out, "out of band:\n" + "\n".join(out)
-    low, high = band["leakage_ratio"]
-    shipped = {(g.attr("when") or "").strip('"'): float(g.attr("value").strip('"'))
-               for g in ship.sub("leakage_power")}
-    states = report["corners"]["tt_025C"]["power"]["leakage"]["states"]
-    assert len(states) == 2 ** len(
+    rows = charlib.compare_power(got, charlib.write_liberty(ship))
+    want = {"output power", "leakage"}
+    if any(p.sub("internal_power") for p in ship.sub("pin")
+           if p.attr("direction") == "input"):
+        want.add("hidden power")  # an inverter's input has none
+    assert {r["quantity"] for r in rows} == want
+    out = [r for r in rows if not r["ok"]]
+    assert not out, "out of band:\n" + "\n".join(map(str, out))
+    assert sum(r["quantity"] == "leakage" for r in rows) == 2 ** len(
         [p for p in got.sub("pin") if p.attr("direction") == "input"])
-    for row in states:
-        ratio = row["value_uw"] / shipped[row["when"]]
-        assert low < ratio <= high, (row, shipped[row["when"]])
 
 
 @pytest.mark.slow
@@ -833,7 +801,7 @@ def test_dffq_extracted_clock_to_q_setup_hold(tmp_path):
     for r in diffs:
         assert r["data_slew"] <= 0.7 and r["clock_slew"] <= 0.7
         assert low <= r["diff"] <= high, r
-    low, high = charlib.TOLERANCE_SHIPPED[("extracted", "min_pulse_width", "any")]
+    low, high = charlib.TOLERANCE_SHIPPED[("extracted", "min_pulse_width", "slew<=0.7ns")]
     widths = {r["table"]: r["ratio"] for r in cons if "ratio" in r}
     assert set(widths) == {"min_pulse_width_high", "min_pulse_width_low"}
     for name, ratio in widths.items():
@@ -1047,6 +1015,184 @@ def test_setup_hold_and_pulse_width_match_an_independent_bisection(tmp_path):
     off = {k: (tables[k], bench[k]) for k in bench
            if abs(tables[k] - bench[k]) > HAND_BAND * abs(bench[k])}
     assert not off, off
+
+
+# --- the comparison with the shipped cell
+
+def _shipped_cell(cell="nand2_1"):
+    text = _shipped().read_text(errors="replace")
+    header, body = charlib.split_library(text, f"{LIB}__{cell}")
+    return header, charlib.parse_liberty(body)
+
+
+def _scale(group, factor):
+    rows = [[v * factor for v in row] for row in charlib.table(group)]
+    group.set_attr("values", ", ".join(
+        '"' + ", ".join(f"{v:.6g}" for v in row) + '"' for row in rows), True)
+
+
+def _drift_run(cell, tmp_path, monkeypatch, capsys, *, name=None,
+               kind="extracted", corner=None):
+    """characterize.py on a finished characterisation that wrote `cell`."""
+    corner = corner or {"name": "tt", "process": "typical", "temp_c": 27,
+                        "supply_pct": 0}
+    lib = tmp_path / "out.lib"
+    lib.write_text("library (x) {\n" + charlib.write_liberty(cell) + "\n}\n")
+    monkeypatch.setattr(charlib, "characterize", lambda *a, **k: {
+        "cell": name or cell.args.strip('"'), "netlist": "x.spice",
+        "netlist_kind": kind, "ok": True, "corners": {corner["name"]: {
+            "lib": str(lib), "vdd": 3.3 * (1 + corner["supply_pct"] / 100),
+            "check": {"failed": []}}}})
+    monkeypatch.setattr(characterize_cli.corners_mod, "default_corners",
+                        lambda *a, **k: [corner])
+    rc = characterize_cli.main(["--cell", "x", "--out", str(tmp_path / "o")])
+    report = json.loads(capsys.readouterr().out)
+    assert rc == 0 and report["status"] == "pass", report
+    return report, report["shipped"][corner["name"]]
+
+
+def _plant(cell):
+    a1 = next(p for p in cell.sub("pin") if p.args == "A1")
+    for g in a1.sub("internal_power")[0].groups:
+        _scale(g, 1.5)
+    zn = next(p for p in cell.sub("pin") if p.args == "ZN")
+    arc = next(t for t in zn.sub("timing") if "A2" in t.attr("related_pin"))
+    _scale(arc.sub("cell_rise")[0], 1.3)
+
+
+def test_drift_from_the_shipped_cell_is_a_warning(tmp_path, monkeypatch, capsys):
+    _, cell = _shipped_cell()
+    report, facts = _drift_run(cell, tmp_path, monkeypatch, capsys)
+    assert report["violations"] == [] and facts["compared"] > 200
+    _plant(cell)
+    report, facts = _drift_run(cell, tmp_path, monkeypatch, capsys)
+    found = report["violations"]
+    assert [(v["kind"], v["severity"]) for v in found] == [
+        ("shipped_drift", "warning")] * 2
+    assert "A2->ZN delay" in found[0]["msg"] and "A1 hidden power" in found[1]["msg"]
+    delay, power = (v["items"] for v in found)
+    assert {p["table"] for p in delay} == {"cell_rise"}
+    assert min(p["load"] for p in delay) >= 0.020
+    assert all(p["ratio"] == pytest.approx(1.3, abs=1e-3) for p in delay)
+    assert {p["table"] for p in power} == {"rise_power", "fall_power"}
+    assert all({"slew", "i", "value", "shipped"} <= set(p) for p in delay + power)
+    assert any("load<20fF" in why for why in facts["skipped"])
+
+
+def test_an_xor_is_compared_sense_by_sense(tmp_path, monkeypatch, capsys):
+    """A positive and a negative arc from each input, about 2x apart."""
+    _, cell = _shipped_cell("xor2_1")
+    report, facts = _drift_run(cell, tmp_path, monkeypatch, capsys)
+    assert report["violations"] == [] and facts["compared"] > 400
+    z = next(p for p in cell.sub("pin") if p.args == "Z")
+    arc = next(t for t in z.sub("timing") if "A1" in t.attr("related_pin")
+               and "negative" in t.attr("timing_sense"))
+    _scale(arc.sub("cell_fall")[0], 1.3)
+    report, _ = _drift_run(cell, tmp_path, monkeypatch, capsys)
+    assert [v["refs"] for v in report["violations"]] == [
+        ["A1->Z (negative_unate)", "tt"]]
+
+
+def test_drift_says_what_it_did_not_compare(tmp_path, monkeypatch, capsys):
+    _, cell = _shipped_cell()
+    _plant(cell)
+
+    def skipped(**kw):
+        report, facts = _drift_run(cell, tmp_path, monkeypatch, capsys, **kw)
+        assert facts["compared"] == 0 and report["violations"] == []
+        return facts["skipped"][0]
+
+    assert "is not in" in skipped(name="my_cell")
+    for change in ({"temp_c": 125}, {"process": "ss"}, {"supply_pct": -10}):
+        corner = {"name": "c", "process": "typical", "temp_c": 25,
+                  "supply_pct": 0, **change}
+        assert "corner" in skipped(corner=corner)
+    report, facts = _drift_run(cell, tmp_path, monkeypatch, capsys,
+                               kind="schematic")
+    assert [v["refs"] for v in report["violations"]] == [["A2->ZN", "tt"]]
+    assert any(why.startswith("power") for why in facts["skipped"])
+
+
+def test_a_refused_comparison_keeps_the_rest(tmp_path, monkeypatch, capsys):
+    """A pin the shipped cell lacks: named, and the run still reports."""
+    _, cell = _shipped_cell()
+    next(p for p in cell.sub("pin") if p.args == "A1").args = "B9"
+    report, facts = _drift_run(cell, tmp_path, monkeypatch, capsys,
+                               name=f"{LIB}__nand2_1")
+    assert any("no pin B9" in why for why in facts["skipped"])
+    assert report["violations"] == []
+
+
+def test_a_measurement_the_run_lost_is_named(tmp_path, monkeypatch, capsys):
+    """No drift to report, but not silence either."""
+    _, cell = _shipped_cell()
+    _, whole = _drift_run(cell, tmp_path, monkeypatch, capsys)
+    assert not any("characterized cell" in why for why in whole["skipped"])
+    zn = next(p for p in cell.sub("pin") if p.args == "ZN")
+    zn.groups = [g for g in zn.groups if g.name != "internal_power"]
+    zn.sub("timing")[0].groups.pop()
+    cell.groups.remove(cell.sub("leakage_power")[1])
+    _, facts = _drift_run(cell, tmp_path, monkeypatch, capsys)
+    why = next(w for w in facts["skipped"] if "characterized cell" in w)
+    assert why.startswith("6 not in") and "->ZN" in why
+    assert facts["compared"] < whole["compared"]
+
+
+def test_a_shipped_zero_is_named_not_divided_by():
+    _, cell = _shipped_cell()
+    _, zero = _shipped_cell()
+    next(p for p in zero.sub("pin") if p.args == "A1").set_attr("capacitance", "0")
+    got = charlib.shipped_drift(cell, charlib.write_liberty(zero), "extracted")
+    assert got["drift"] == [] and any("input_cap" in w for w in got["skipped"])
+
+
+def test_a_shipped_cell_that_does_not_parse_is_named(tmp_path, monkeypatch, capsys):
+    """icgtn_1's statetable: a reason to skip, not to fail a good cell."""
+    _, cell = _shipped_cell()
+    report, facts = _drift_run(cell, tmp_path, monkeypatch, capsys,
+                               name=f"{LIB}__icgtn_1")
+    assert report["violations"] == []
+    assert facts["compared"] == 0 and "stray word" in facts["skipped"][0]
+
+
+def test_a_few_ps_near_zero_delay_is_no_drift():
+    """inv_4 falls in 39 ps there: 9.5 ps is the bench's own tolerance."""
+    _, cell = _shipped_cell("inv_4")
+    text = charlib.write_liberty(cell)
+    fall = next(p for p in cell.sub("pin") if p.args == "ZN").sub(
+        "timing")[0].sub("cell_fall")[0]
+    rows = charlib.table(fall)
+
+    def drift(ns):
+        fall.set_attr("values", ", ".join('"' + ", ".join(
+            f"{v + ns:.6g}" for v in row) + '"' for row in rows), True)
+        return charlib.shipped_drift(cell, text, "extracted")["drift"]
+    assert drift(0.0095) == [] and drift(0.0105)
+
+
+def test_a_pulse_width_at_slow_clocks_has_no_band():
+    """It is the worst over the clock slews, the shipped one is not."""
+    _, cell = _shipped_cell("dffq_1")
+    text = charlib.write_liberty(cell)
+    clk = next(p for p in cell.sub("pin") if p.args == "CLK")
+    # The one worst number is all characterize writes; its tables are the lib's.
+    clk.groups = [g for g in clk.groups if str(g.attr("timing_type", "")).strip(
+        '"') not in ("min_pulse_width", "minimum_period")]
+    clk.set_attr("min_pulse_width_low", "9.811")
+    slow = charlib.shipped_drift(cell, text, "extracted")
+    assert slow["drift"] == []
+    assert any("min_pulse_width slew>0.7ns" in w for w in slow["skipped"])
+    for t in (t for p in cell.sub("pin") for t in p.sub("timing")):
+        for g in t.groups:
+            if g.name.endswith("_constraint") and g.attr("index_2"):
+                rows = charlib.table(g)
+                for key in ("index_1", "index_2"):
+                    g.set_attr(key, '"%s"' % ", ".join(
+                        str(v) for v in charlib.numbers(g.attr(key))[:2]), True)
+                g.set_attr("values", ", ".join(
+                    '"%s"' % ", ".join(map(str, row[:2])) for row in rows[:2]), True)
+    fast = charlib.shipped_drift(cell, text, "extracted")["drift"]
+    assert [(d["where"], d["quantity"]) for d in fast] == [("CLK", "min_pulse_width")]
 
 
 @pytest.mark.slow

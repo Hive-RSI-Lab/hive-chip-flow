@@ -13,6 +13,12 @@ index options pick a subset of the template's own points. --cell-lib holds the
 cell group of a cell the template lib does not have; --reference-cell is the
 PDK cell its index points come from.
 
+A corner at the shipped lib's tt_025C_3v30 (within 2 C) is also compared with the
+shipped cell, when the library has it: a `shipped_drift` warning per arc or pin
+and quantity outside charlib's shipped bands, each point in `items`. It never
+changes the status; the report's `shipped` says what was compared and what was
+not, and why.
+
 Exit 0: every corner's tables passed the self-check. 1: a table is off, written
 as *.rejected.lib, each point in `violations`. 2: refused, with a remediation.
 """
@@ -33,6 +39,72 @@ import layoutlib  # noqa: E402
 
 DEFAULT_LIBRARY = "gf180mcu_fd_sc_mcu7t5v0"
 DEFAULT_TEMPLATE = "tt_025C_3v30"
+
+
+def compare_with_shipped(report: dict, corners: list[dict], library: str,
+                         ref: Path) -> tuple[dict, list[dict]]:
+    """({corner: what was compared and skipped}, shipped_drift warnings)."""
+    want = charlib.SHIPPED_REFERENCE
+    path = ref / "lib" / f"{want['library']}__{want['corner']}.lib"
+    facts, warnings, shipped, unread = {}, [], None, None
+    for corner in corners:
+        name = corner["name"]
+        done = report["corners"][name]
+        why = None
+        if library != want["library"]:
+            why = f"the bands were measured on {want['library']}, not {library}"
+        elif (corner["process"] != want["process"]
+              or abs(corner["temp_c"] - want["temp_c"]) > want["temp_within_c"]
+              or abs(done["vdd"] - want["vdd"]) > 1e-6):
+            why = f"the corner is not {want['corner']}"
+        elif not path.is_file():
+            why = f"no shipped lib at {path.name}"
+        elif shipped is None:
+            try:
+                _, shipped = charlib.split_library(
+                    path.read_text(encoding="utf-8", errors="replace"),
+                    report["cell"])
+            except charlib.Refused as exc:
+                shipped, unread = "", (
+                    f"{report['cell']} is not in {path.name}"
+                    if exc.kind == "cell_not_in_template"
+                    else f"{path.name}: {exc}")
+        if why is None and not shipped:
+            why = unread
+        if why:
+            facts[name] = {"compared": 0, "skipped": [why]}
+            continue
+        cell = charlib.parse_liberty(
+            Path(done["lib"]).read_text(encoding="utf-8")).sub("cell")[0]
+        result = charlib.shipped_drift(cell, shipped, report["netlist_kind"])
+        facts[name] = {"compared": result["compared"],
+                       "skipped": result["skipped"]}
+        warnings += [_drift_warning(report, name, d) for d in result["drift"]]
+    return facts, warnings
+
+
+def _drift_warning(report: dict, corner: str, drift: dict) -> dict:
+    lines = [_drift_point(p) for p in drift["points"]]
+    msg = (f"{corner}: {report['cell']} {drift['where']} {drift['quantity']} is "
+           f"outside the shipped band at {len(lines)} point"
+           f"{'s' if len(lines) > 1 else ''}: {lines[0]}")
+    v = checklib.violation("characterize", "warning", report["netlist"],
+                           report["cell"], "shipped_drift",
+                           [corner, drift["where"]], msg, "charlib")
+    v["items"] = [{"msg": line, **p}
+                  for line, p in zip(lines, drift["points"])]
+    return v
+
+
+def _drift_point(p: dict) -> str:
+    at = [f"when {p['when']}"] if p.get("when") else []
+    at += [f"{label} {p[key]:g} {unit}" + (f" [{p[index]}]" if index in p else "")
+           for key, label, unit, index in (
+               ("slew", "slew", "ns", "i"), ("load", "load", "pF", "j"),
+               ("data_slew", "data slew", "ns", "i"),
+               ("clock_slew", "clock slew", "ns", "j")) if key in p]
+    where = f" at {', '.join(at)}" if at else ""
+    return f"{p['table']}{where}: {p['value']:.5g}, shipped {p['shipped']:.5g}"
 
 
 def run(args) -> dict:
@@ -62,10 +134,12 @@ def run(args) -> dict:
                            f"{name}: {p}", "charlib")
         for name, c in report["corners"].items()
         for p in c["check"]["failed"]]
+    shipped, warnings = compare_with_shipped(report, corners, args.library, ref)
+    violations += warnings
     return {"script": "characterize", "status":
             "pass" if report["ok"] else "violations",
-            "counts": {"total": len(violations)}, "violations": violations,
-            **report}
+            "counts": checklib.summarize(violations), "violations": violations,
+            "shipped": shipped, **report}
 
 
 def main(argv=None) -> int:
