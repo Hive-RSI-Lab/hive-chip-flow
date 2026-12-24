@@ -175,7 +175,8 @@ issues in status `fixing` already have work orders on disk under
 `jobs.py status --workspace <ws> --all` reconciles any job left `running`
 when the session ended - it may have finished or died since; a `dead` job
 (`harden`, the only job gate today) restarts with `jobs.py start`, and
-LibreLane resumes from its last completed step on its own.
+LibreLane resumes from its last completed step on its own. One that is
+`dead` with exit code 2 was refused: do its report's `remediation` first.
 
 ## The fix loop (uniform for every gate)
 

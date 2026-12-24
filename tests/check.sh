@@ -353,9 +353,9 @@ else
 fi
 
 # ------------------------------------------------------------------ check-env
-# `eda check-env` (engine/scripts/check_env.py) already runs both of these
+# `eda check-env` (engine/scripts/check_env.py) already runs all of these
 # as rows in its own report; reading them back here rather than
-# re-implementing either check in bash is what keeps the two from drifting.
+# re-implementing any check in bash is what keeps the two from drifting.
 CHECKENV_JSON="$(mktemp "${TMPDIR:-/tmp}/chip-flow-checkenv.XXXXXX.json")"
 CHECKENV_PARSE="$(mktemp "${TMPDIR:-/tmp}/chip-flow-checkenv-parse.XXXXXX.py")"
 cat > "$CHECKENV_PARSE" <<'PY'
@@ -366,6 +366,15 @@ try:
     err = None
 except Exception as exc:
     rows, err = {}, str(exc)
+# every version row in one: a tool that does not answer, or answers with a
+# version check_env.py's TESTED_VERSIONS does not hold
+bad = [f"{t}: {r.get('detail')}" for t, r in rows.items()
+       if t not in names and not r.get("ok")]
+if err or len(rows) <= len(names):
+    print(f"false\t{err or 'no version rows in check-env output'}")
+else:
+    print(f"{'false' if bad else 'true'}\t"
+          f"{'; '.join(bad) or 'every tool is at a tested version'}")
 for name in names:
     r = rows.get(name)
     if r is None:
@@ -382,19 +391,22 @@ capped check-env "$CHECKENV_CPU_S" "$EDA" check-env \
   --timeout "$CHECKENV_WALL_S" --out "$CHECKENV_JSON"
 if [ -n "$CPU_CAP_VERDICT" ]; then
   checkenv_rows=("false"$'\t'"check-env: $CPU_CAP_NOTE")
-  checkenv_rows+=("${checkenv_rows[0]}")
+  checkenv_rows+=("${checkenv_rows[0]}" "${checkenv_rows[0]}")
 elif [ -s "$CHECKENV_JSON" ]; then
   mapfile -t checkenv_rows < <("$EDA" python3 "$CHECKENV_PARSE" "$CHECKENV_JSON" python-imports mcy)
 else
   checkenv_rows=()
 fi
-if [ "${#checkenv_rows[@]}" -ge 2 ]; then
-  IFS=$'\t' read -r pyimp_ok pyimp_detail <<<"${checkenv_rows[0]}"
-  IFS=$'\t' read -r mcy_ok mcy_detail <<<"${checkenv_rows[1]}"
+if [ "${#checkenv_rows[@]}" -ge 3 ]; then
+  IFS=$'\t' read -r vers_ok vers_detail <<<"${checkenv_rows[0]}"
+  IFS=$'\t' read -r pyimp_ok pyimp_detail <<<"${checkenv_rows[1]}"
+  IFS=$'\t' read -r mcy_ok mcy_detail <<<"${checkenv_rows[2]}"
 else
+  vers_ok=false; vers_detail="eda check-env produced no usable report"
   pyimp_ok=false; pyimp_detail="eda check-env produced no usable report"
   mcy_ok=false; mcy_detail="eda check-env produced no usable report"
 fi
+report "tested-versions" "$vers_ok" "$vers_detail"
 report "python-imports" "$pyimp_ok" "$pyimp_detail"
 report "mcy-presence" "$mcy_ok" "$mcy_detail"
 rm -f "$CHECKENV_JSON" "$CHECKENV_PARSE"

@@ -280,7 +280,8 @@ def versions(ws: Path, skill: str, record: dict) -> dict:
     out.update({k: v for k, v in
                 qorlib.run_versions(ws / harden / "runs" / ttship.RUN_TAG).items()
                 if v is not None})
-    report = ws / "reports" / f"gate-{HARDEN_GATE[skill]}.json"
+    # the recorded copy: a later refused run overwrites the --out one
+    report = ws / "reports" / "recorded" / f"gate-{HARDEN_GATE[skill]}.json"
     if report.is_file():
         try:
             qor = json.loads(report.read_text(encoding="utf-8")).get("qor") or {}

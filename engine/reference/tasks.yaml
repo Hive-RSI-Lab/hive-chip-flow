@@ -66,7 +66,8 @@ verbs:
         why: "the audit trail must show the seam"
       - note: "Never redo a gate that is passed AND fresh - its result is
                committed. Re-run exactly the stale/unknown ones. A job
-               reported dead restarts (jobs.py start); LibreLane resumes
+               reported dead restarts (jobs.py start), after its report's
+               remediation if its exit code is 2; LibreLane resumes
                from its last completed step."
       - recipe: full-run
         why: "re-enter the pipeline at the phase state.json reports"

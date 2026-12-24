@@ -315,7 +315,8 @@ def test_report_mode_validates_schema(tmp_path, capsys):
     bad = tmp_path / "bad.json"
     bad.write_text(json.dumps({"status": "pass"}), encoding="utf-8")
     code = gate.main(["--gate", "lint", "--workspace", str(ws),
-                      "--gates", str(gates_yaml), "--report", str(bad)])
+                      "--gates", str(gates_yaml), "--report", str(bad),
+                      "--no-record"])
     assert code == 2
     out = json.loads(capsys.readouterr().out)
     assert "--report refused" in out["error"]
@@ -332,8 +333,24 @@ def test_report_mode_accepts_a_well_formed_report(tmp_path, capsys):
     rp = tmp_path / "good.json"
     rp.write_text(json.dumps(good), encoding="utf-8")
     code = gate.main(["--gate", "lint", "--workspace", str(ws),
-                      "--gates", str(gates_yaml), "--report", str(rp)])
+                      "--gates", str(gates_yaml), "--report", str(rp),
+                      "--no-record"])
     assert code == 0
+
+
+@pytest.mark.parametrize("flags", [[], ["--commit", "m"],
+                                   ["--no-record", "--commit", "m"]])
+def test_report_mode_never_records_or_commits(tmp_path, capsys, flags):
+    """A report does not say which tool versions made it, so a pass from an
+    untested tool could be recorded through one."""
+    ws = make_ws(tmp_path)
+    before = (ws / "state.json").read_text()
+    code = gate.main(["--gate", "lint", "--workspace", str(ws),
+                      "--gates", str(make_gates_yaml(tmp_path)),
+                      "--report", str(tmp_path / "any.json"), *flags])
+    assert code == 2
+    assert "never recorded" in json.loads(capsys.readouterr().out)["error"]
+    assert (ws / "state.json").read_text() == before
 
 
 # ------------------------------------------------------- concurrent writers

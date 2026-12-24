@@ -169,8 +169,9 @@ verbs:
               result itself when it finishes, same as a foreground gate"
       - note: "Poll jobs.py status to done/dead before moving on - harden
                can run the better part of an hour. A dead job restarts
-               with jobs.py start; LibreLane resumes from its last
-               completed step, never from scratch."
+               with jobs.py start, after its report's remediation if its
+               exit code is 2; LibreLane resumes from its last completed
+               step, never from scratch."
       - gate: timing
         why: "setup+hold slack >=0 at every corner"
       - gate: drc
@@ -354,7 +355,8 @@ verbs:
       - do: "scripts/jobs.py status --workspace {ws} --all"
         why: "poll rather than block; a session that ends with the job
               still running picks it back up here on resume"
-      - note: "A job reported dead restarts with jobs.py start - LibreLane
+      - note: "A job reported dead restarts with jobs.py start, after its
+               report's remediation if its exit code is 2 - LibreLane
                resumes from its own last completed step, never from
                scratch."
 

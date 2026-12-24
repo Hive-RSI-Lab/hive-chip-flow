@@ -57,6 +57,28 @@ gates:
 '''
 
 
+# gate.py as a job runs it, with the tool versions taken as tested: asking
+# every tool costs over a second of CPU a job, and these tests are about how
+# a job starts, ends and is read back.
+VERSIONS_ANSWERED = '''
+import sys
+sys.path.insert(0, {scripts!r})
+import gate
+gate.check_env.require_tested_tools = lambda: None
+raise SystemExit(gate.main())
+'''
+
+
+@pytest.fixture(autouse=True)
+def versions_answered(request, tmp_path_factory, monkeypatch):
+    if request.node.get_closest_marker("real_versions"):
+        return
+    stub = tmp_path_factory.mktemp("gate") / "gate.py"
+    stub.write_text(VERSIONS_ANSWERED.format(scripts=str(SCRIPTS)),
+                    encoding="utf-8")
+    monkeypatch.setattr(jobs_mod, "GATE_PY", stub)
+
+
 def make_ws(tmp_path: Path) -> Path:
     ws = tmp_path / "ws"
     state_mod.State.init(ws, "vde", "counter8")
@@ -87,6 +109,7 @@ def poll_until_not_running(ws: Path, job_id: str, timeout: float = 15.0) -> dict
     raise TimeoutError(f"job {job_id} still {last}")
 
 
+@pytest.mark.real_versions
 def test_start_records_pid_status_becomes_done_state_holds_result(tmp_path):
     ws = make_ws(tmp_path)
     checks_dir = make_checks_dir(tmp_path, "check_sleepy",
@@ -101,7 +124,9 @@ def test_start_records_pid_status_becomes_done_state_holds_result(tmp_path):
     assert data["jobs"][jid]["pid"] == rec["pid"]
     assert data["jobs"][jid]["status"] == "running"
 
-    final = poll_until_not_running(ws, jid)
+    # the one job here that asks the real tools their versions, which takes
+    # seconds on a busy machine
+    final = poll_until_not_running(ws, jid, timeout=180.0)
     assert final["status"] == "done"
 
     data = json.loads((ws / "state.json").read_text(encoding="utf-8"))

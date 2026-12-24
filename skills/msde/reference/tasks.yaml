@@ -113,7 +113,8 @@ verbs:
               the analog GDS as a LibreLane macro; detached, ten minutes or
               more - poll, never block"
       - do: "scripts/jobs.py status --workspace {ws} --all"
-        why: "poll to done/dead; a dead job restarts with jobs.py start"
+        why: "poll to done/dead; a dead job restarts with jobs.py start, after
+              its report's remediation if its exit code is 2"
       - gate: top_drc
         why: "0 violations, magic and klayout, on top/harden's final GDS -
               the standard cells and the macro's geometry together"
