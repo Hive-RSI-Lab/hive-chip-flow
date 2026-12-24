@@ -145,9 +145,9 @@ def ngspice_timeouts(monkeypatch):
     seen: list[float] = []
     real = simlib.run_ngspice
 
-    def recording(eda_bin, deck_path, cwd, timeout):
+    def recording(eda_bin, deck_path, cwd, timeout, **kw):
         seen.append(timeout)
-        return real(eda_bin, deck_path, cwd, timeout)
+        return real(eda_bin, deck_path, cwd, timeout, **kw)
 
     monkeypatch.setattr(simlib, "run_ngspice", recording)
     return seen

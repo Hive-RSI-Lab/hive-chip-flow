@@ -1042,6 +1042,34 @@ def test_auto_reads_cores_and_the_one_minute_load(monkeypatch):
     assert bs.auto_jobs(6, 0.0, 9) == 6       # never past the cores
 
 
+def test_auto_keeps_the_floor_its_caller_asks_for_under_a_load_above_the_cores():
+    import threading
+    import time
+    bs = check_bench_strength
+    assert bs.auto_jobs(20, 65.0, 0) == 1            # no floor asked for
+    assert bs.auto_jobs(20, 65.0, 0, floor=5) == 5
+    assert bs.auto_jobs(20, 8.0, 0, floor=5) == 12   # a floor, not a cap
+    assert bs.auto_jobs(4, 65.0, 0, floor=9) == 4    # never past the cores
+    lock, live = threading.Lock(), {"now": 0, "max": 0}
+    seen = []
+
+    def task(i):
+        with lock:
+            live["now"] += 1
+            live["max"] = max(live["max"], live["now"])
+        time.sleep(0.02)
+        with lock:
+            live["now"] -= 1
+        return i
+
+    out = bs.run_pool(list(range(12)), task, None, cores=lambda: 20,
+                      load1=lambda: 65.0, floor=3,
+                      watch=lambda cap, n, got: seen.append((cap, n, got)))
+    assert out == list(range(12)) and 1 < live["max"] <= 3
+    assert {cap for cap, _, _ in seen} == {3}
+    assert sorted(r for _, _, got in seen for r in got) == list(range(12))
+
+
 def test_auto_pool_never_runs_more_than_the_load_leaves_free(monkeypatch):
     import threading
     import time

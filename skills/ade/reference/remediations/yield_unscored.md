@@ -7,9 +7,10 @@ samples that finished, the design proves it. `timed_out` on the finding and
 on each group says how many.
 
 **Cheapest fix first:** run `mc` again when the machine is quieter, or with
-fewer runs at once (`CHIP_FLOW_MC_JOBS`). Every finished sample is kept in
-`log/mc.samples.jsonl`, so only the timed-out ones simulate. If the same
-seeds time out alone on an idle machine, raise the bench's own
+fewer runs at once: set `CHIP_FLOW_MC_JOBS` to a number, since the default,
+`auto`, keeps a quarter of the cores going however busy the machine is. Every
+finished sample is kept in `log/mc.samples.jsonl`, so only the timed-out ones
+simulate. If the same seeds time out alone on an idle machine, raise the bench's own
 `* sim_timeout_s: N` line, or find what makes ngspice stall on that draw.
 
 **Trap:** a seed that always stalls may be a circuit that never settles.

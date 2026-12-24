@@ -8,9 +8,12 @@ and over."""
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import stat
 import sys
+import time
+from collections import Counter
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -1295,3 +1298,210 @@ def test_real_resistor_mismatch_matches_the_xyce_a_r(tmp_path, model):
     assert len(set(asis["a"])) == 1
     # with mismatch off the rewrite changes no resistance
     assert nom == volts(False, False)
+
+
+# --------------------------------------------------------------------- pace
+
+def _pace(priors=None):
+    t, said = {"now": 0.0}, []
+    pace = check_mc.Pace("samples", priors, clock=lambda: t["now"],
+                         now=lambda: 0.0, say=said.append)
+    return pace, t, said
+
+
+def _replay(pace, t, said, runs, workers):
+    """Play `runs`, [(kind, seconds)], in order through `workers` (a number,
+    or one that depends on the time) on the fake clock, watched as run_pool
+    does it. Returns ([(when, end that line gave)], the real end); the end
+    is read from the line's "(in ...)", so it is good to a minute."""
+    todo, busy, ends = list(runs), {}, []
+
+    def watch(cap, n, results):
+        had = len(said)
+        pace.watch(cap, n, results)
+        for line in said[had:]:
+            m = re.search(r"\(in (?:(\d+) d )?(?:(\d+) h)? ?(?:(\d+) min)?\)",
+                          line)
+            if m:
+                d, h, mins = (int(x or 0) for x in m.groups())
+                ends.append((t["now"],
+                             t["now"] + 60 * (mins + 60 * (h + 24 * d))))
+
+    while todo or busy:
+        cap = workers(t["now"]) if callable(workers) else workers
+        while todo and len(busy) < cap:
+            kind, secs = todo.pop(0)
+            busy[pace.begin(kind)] = t["now"] + secs
+        watch(cap, len(busy), [])
+        k = min(busy, key=busy.get)
+        n = len(busy)
+        t["now"] = max(t["now"], busy.pop(k))
+        pace.end(k)
+        watch(cap, n, [{}])
+    return ends, t["now"]
+
+
+def _off(ends, real):
+    """The worst line: how far its end was off, as a share of the time that
+    was really left (a minute's rounding aside)."""
+    return max((max(0.0, abs(end - real) - 60) / max(real - when, 60)
+                for when, end in ends), default=None)
+
+
+A, B = ("a.cir", "tt"), ("b.cir", "tt")
+
+
+@pytest.mark.parametrize("runs", [
+    [(A, 3.0)] * 800 + [(B, 180.0)] * 800,      # short bench first
+    [(B, 180.0)] * 800 + [(A, 3.0)] * 800,      # long bench first
+], ids=["short-first", "long-first"])
+@pytest.mark.parametrize("workers", [5, 1])
+def test_pace_times_each_bench_by_its_own_runs(runs, workers):
+    # one mean over the runs so far said 16 min for the first of these at 5
+    # workers, 8 h 8 min in truth, and never said otherwise
+    pace, t, said = _pace({A: 3.0, B: 180.0})
+    pace.plan(Counter(k for k, _ in runs))
+    ends, real = _replay(pace, t, said, runs, workers)
+    assert ends[0][0] == 0.0                    # from the first line on
+    assert _off(ends, real) < 0.05, (ends, real)
+    assert len(said) == 1                       # right, so said once
+
+
+def test_pace_corrects_a_wrong_prior_at_a_steady_worker_count():
+    # the box got three times slower after the nominal sweep: the first
+    # samples show it for the bench still to come too
+    runs = [(A, 9.0)] * 800 + [(B, 540.0)] * 800
+    pace, t, said = _pace({A: 3.0, B: 180.0})
+    pace.plan(Counter(k for k, _ in runs))
+    ends, real = _replay(pace, t, said, runs, 5)
+    assert ends[1][0] <= 2 * pace.SAY_EVERY_S
+    assert _off(ends[1:], real) < 0.1, (ends, real)
+    # the sweep ran A at tt_25c only, its samples run at tt (r2r_dac)
+    pace, t, said = _pace({("a.cir", "tt_25c"): 3.0, B: 180.0})
+    pace.plan(Counter(k for k, _ in runs))
+    ends, real = _replay(pace, t, said, runs, 5)
+    assert ends[1][0] <= 2 * pace.SAY_EVERY_S
+    assert _off(ends[1:], real) < 0.1, (ends, real)
+    # B alone is slower: seen once B runs
+    runs = [(A, 3.0)] * 800 + [(B, 540.0)] * 800
+    pace, t, said = _pace({A: 3.0, B: 180.0})
+    pace.plan(Counter(k for k, _ in runs))
+    ends, real = _replay(pace, t, said, runs, 5)
+    late = [e for e in ends if e[0] >= 480 + 540]     # B's first run is in
+    assert late and _off(late, real) < 0.1, (ends, real)
+
+
+def test_pace_follows_the_worker_count_and_speaks_every_five_minutes():
+    pace, t, said = _pace({A: 60.0})
+    pace.plan({A: 100})
+    ends, real = _replay(pace, t, said, [(A, 60.0)] * 100,
+                         lambda now: 5 if now < 130 else 1)
+    assert "100 runs, 5 workers, estimated end" in said[0]
+    assert "(in 20 min)" in said[0]
+    assert "1 worker, " in said[1]
+    assert _off(ends[1:], real) < 0.05
+    when = [w for w, _ in ends]
+    assert all(b - a >= pace.SAY_EVERY_S for a, b in zip(when, when[1:]))
+
+
+@pytest.mark.parametrize("fresh,kept,left", [
+    (10, 1590, "(in 5 min)"), (3, 1597, "(in 1 min)"),
+    (80, 1520, "(in 40 min)")])
+def test_pace_counts_only_the_runs_to_simulate(fresh, kept, left):
+    # kept samples still to come used to count as full runs, and with fewer
+    # fresh runs than workers no end was ever said
+    pace, t, said = _pace({A: 60.0})
+    pace.plan({A: fresh}, kept=kept)
+    ends, real = _replay(pace, t, said, [(A, 60.0)] * fresh, 2)
+    assert f"{kept} of 1600 runs done ({kept} kept" in said[0]
+    if fresh > 3:
+        assert left in said[0]
+    assert ends and _off(ends, real) < 0.05
+
+
+def test_pace_does_not_promise_an_end_before_the_longest_run():
+    pace, t, said = _pace({A: 60.0, B: 3600.0})
+    pace.plan({A: 10, B: 1})
+    _replay(pace, t, said, [(A, 60.0)] * 10 + [(B, 3600.0)], 5)
+    assert "(in 1 h 0 min)" in said[0]
+
+
+def test_pace_names_the_benches_it_has_to_guess():
+    # the nominal sweep itself has no earlier times to go by
+    pace, t, said = _pace()
+    ss = ("a.cir", "ss")
+    pace.plan({A: 1, ss: 1, B: 1})
+    _replay(pace, t, said, [(A, 60.0), (ss, 60.0), (B, 600.0)], 1)
+    assert said[0].endswith("3 runs, 1 worker; estimated end once the first "
+                            "are in")
+    assert "1 of 3 runs done" in said[1]
+    assert said[1].endswith("a guess: 1 bench not timed yet")
+
+
+def test_pace_takes_a_corner_not_picked_yet_from_its_bench():
+    pace, t, said = _pace({A: 50.0, ("a.cir", "ss"): 70.0, B: 10.0})
+    pace.plan({("a.cir", None): 60})
+    pace.watch(1, 1, [])
+    assert "(in 1 h 0 min)" in said[0]
+
+
+def test_kept_samples_are_read_before_the_pool_and_left_out_of_the_pace(
+        tmp_path, monkeypatch, capsys):
+    ws = make_ws(tmp_path, "mc: {enabled: true, runs: 12, yield_min: 0.1}\n")
+    monkeypatch.setattr(sim_run, "EDA_BIN", make_fake_eda(tmp_path, passing()))
+    args = ["--workspace", str(ws), "--jobs", "2"]
+    check_mc.main(args)
+    first = json.loads(capsys.readouterr().out)
+    path = ws / check_mc.SAMPLES_REL
+    rows = path.read_text(encoding="utf-8").splitlines()
+    path.write_text("\n".join(rows[:5]) + "\n", encoding="utf-8")
+    check_mc.main(args)
+    got = capsys.readouterr()
+    again = json.loads(got.out)
+    assert again["reused_samples"] == 5
+    assert again["groups"] == first["groups"]
+    said = [x for x in got.err.splitlines() if "Monte Carlo samples: " in x]
+    assert "kept from an earlier run" in said[-1]
+    # every one kept: nothing to simulate and nothing to say about it
+    check_mc.main(args)
+    got = capsys.readouterr()
+    assert json.loads(got.out)["groups"] == first["groups"]
+    assert "Monte Carlo samples: " not in got.err
+
+
+def test_a_loaded_box_keeps_the_floor_and_the_gate_says_its_pace(
+        tmp_path, monkeypatch, capsys):
+    """#740: 20 cores at load 65 left one worker, and nothing said so."""
+    ws = make_ws(tmp_path, "mc: {enabled: true, runs: 12, yield_min: 0.1}\n")
+    monkeypatch.setattr(sim_run, "EDA_BIN", make_fake_eda(tmp_path, passing()))
+    bs = check_mc.bench_strength
+    monkeypatch.setattr(bs.os, "cpu_count", lambda: 20)
+    monkeypatch.setattr(bs.os, "getloadavg", lambda: (65.0, 65.0, 65.0))
+    monkeypatch.delenv(check_mc.JOBS_ENV, raising=False)
+    # run_pool's defaults were bound at import; they read bs.os when called
+    limits, slow = [], [0.3]    # so no run ends before the first line is out
+    real = sim_run.simlib.run_ngspice
+
+    def recording(*a, **k):
+        limits.append(k.get("threads"))
+        time.sleep(slow[0])
+        return real(*a, **k)
+
+    monkeypatch.setattr(sim_run.simlib, "run_ngspice", recording)
+    code = check_mc.main(["--workspace", str(ws)])
+    got = capsys.readouterr()
+    out = json.loads(got.out)
+    assert code == 0, out
+    lines = got.err.splitlines()
+    nominal = [x for x in lines if "nominal sweep: " in x]
+    samples = [x for x in lines if "Monte Carlo samples: " in x]
+    assert "5 workers" in nominal[0]              # a quarter of 20 cores
+    assert f"{out['samples']} runs, 5 workers" in samples[0]
+    assert "5 workers, estimated end " in samples[0]
+    assert limits and set(limits) == {1}          # one thread per run
+    # the same report as one run at a time
+    slow[0] = 0
+    (ws / check_mc.SAMPLES_REL).unlink()
+    check_mc.main(["--workspace", str(ws), "--jobs", "1"])
+    serial = json.loads(capsys.readouterr().out)
+    assert serial["groups"] == out["groups"]
