@@ -20,6 +20,12 @@ on:
 permissions:
   contents: read
 
+# A new push to a PR ends the run on its old head. Every other run is a
+# group of its own, so nothing on main is cut short or waits here.
+concurrency:
+  group: test-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   # bin/chip-flow test, one part per job (bin/chip-flow test SHARD): the
   # engine suite, and each shard of the corpus step
@@ -75,11 +81,21 @@ jobs:
   score:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     continue-on-error: true
+    # One at a time: each starts from the cache the one before it saved. A
+    # merge never ends the score in progress; of those waiting, GitHub
+    # keeps only the newest, which scores the older merges' changes too.
+    concurrency:
+      group: score-main
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     # A cold cache re-runs every known block's gates, hardens included,
     # and the fault rungs (about two hours); a warm one only what the merge
-    # staled. The step's own limit is below the job's so the cache is
-    # saved even from a run cut short.
+    # staled. The gates get CHIP_FLOW_SCORE_STEP_BUDGET seconds; one still
+    # running then is stopped, and the run says which and gives no score:
+    # steps that did not run would read as not clean. The next run goes on
+    # from the steps and the Monte Carlo samples this one finished (#753).
+    # The step's own limit leaves room after that for the fault rungs, and
+    # is below the job's so the cache is saved whatever happens.
     timeout-minutes: 330
     steps:
       - uses: actions/checkout@v4
@@ -87,25 +103,34 @@ jobs:
           persist-credentials: false
       # The score's step and fault caches (bin/score.py's cache_root, under
       # ~/.cache/chip-flow here) are keyed by the hash of what each run
-      # read, so any older one is safe to start from: restore the newest,
-      # save a new one every run (a cache key can't be overwritten).
+      # read, and mc/ holds each finished Monte Carlo sample under the hash
+      # of its own inputs, so any older one is safe to start from: restore
+      # the newest, save a new one every run (a cache key can't be
+      # overwritten).
       - uses: actions/cache/restore@v4
         with:
           path: |
             ~/.cache/chip-flow/steps
             ~/.cache/chip-flow/faults
+            ~/.cache/chip-flow/mc
           key: chip-flow-score-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: chip-flow-score-
       - uses: ./.github/actions/toolchain
       - name: the score (.hive/project.json's score command)
         timeout-minutes: 310
         shell: bash
+        env:
+          CHIP_FLOW_SCORE_STEP_BUDGET: 15600
         run: |
           cmd=$(python3 -c 'import json; print(json.load(open(".hive/project.json"))["score"]["command"])')
           start=$SECONDS
-          bash -c "$cmd" 2>&1 | tee "$RUNNER_TEMP/score.log"
-          rc=${PIPESTATUS[0]}
+          rc=0
+          bash -c "$cmd" 2>&1 | tee "$RUNNER_TEMP/score.log" || rc=${PIPESTATUS[0]}
           echo "$cmd: $((SECONDS - start))s, exit $rc" | tee -a "$GITHUB_STEP_SUMMARY"
+          if cut=$(grep -F 'out of budget' "$RUNNER_TEMP/score.log"); then
+            echo "no score, the gates ran out of time:$cut" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
           test "$rc" = 0
           n=$(tail -n 1 "$RUNNER_TEMP/score.log" | awk '{ print $NF }')
           [[ "$n" =~ ^-?[0-9]+(\.[0-9]+)?$ ]]
@@ -116,4 +141,5 @@ jobs:
           path: |
             ~/.cache/chip-flow/steps
             ~/.cache/chip-flow/faults
+            ~/.cache/chip-flow/mc
           key: chip-flow-score-${{ github.run_id }}-${{ github.run_attempt }}

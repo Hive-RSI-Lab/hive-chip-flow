@@ -412,6 +412,15 @@ def cache_dir() -> Path:
     return cache_root() / "steps"
 
 
+def mc_samples(block: str, tag: str) -> Path:
+    """Where check-all has the mc gate keep one workspace's finished samples
+    (check_mc.samples_file), so a run cut short is not all lost. One file for
+    a workspace, whatever the step's sources: each sample is kept under a
+    digest of its own inputs, and a finished run drops those it did not
+    use."""
+    return cache_root() / "mc" / block / tag / "mc.samples.jsonl"
+
+
 def _key(block: str, step: str, src: str) -> str:
     return hashlib.sha256(f"{block}\0{step}\0{src}".encode()).hexdigest()
 

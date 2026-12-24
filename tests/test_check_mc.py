@@ -7,6 +7,7 @@ could otherwise "pass" a gate that is secretly running one sample over
 and over."""
 from __future__ import annotations
 
+import fcntl
 import itertools
 import json
 import re
@@ -233,35 +234,224 @@ def test_finished_samples_are_kept_and_read_back(tmp_path, monkeypatch, capsys):
     assert len(seeds_ran(tmp_path)) == more["samples"]
 
 
-@pytest.mark.parametrize("change", ["netlist", "bench", "bounds", "rules",
-                                    "pdk"])
+def test_a_copy_of_the_block_reads_the_samples_of_a_shared_file(
+        tmp_path, monkeypatch, capsys):
+    # check-all runs the gate in a scratch copy it then deletes, another
+    # folder each time: nothing a sample is kept under may name the folder.
+    shared = tmp_path / "cache" / "mc.samples.jsonl"
+    monkeypatch.setenv(check_mc.SAMPLES_ENV, str(shared))
+    monkeypatch.setattr(sim_run, "EDA_BIN", make_slow_eda(
+        tmp_path, passing(), {}))
+    ws = make_ws(tmp_path, "mc: {enabled: true, runs: 12, yield_min: 0.1}\n")
+    net = sim_run.find_netlist(ws)
+    (net.parent / "part.inc").write_text("* a part\n")
+    (ws / "models.inc").write_text("* a model from outside netlist/\n")
+    net.write_text(".include part.inc\n.include ../models.inc\n"
+                   + net.read_text())
+    copies = [Path(shutil.copytree(ws, tmp_path / n / "ws"))
+              for n in ("one", "two", "three")]
+    _, first = run_mc(copies[0], capsys)
+    assert first["reused_samples"] == 0 and first["reused_cpu_s"] == 0
+    assert not (copies[0] / check_mc.SAMPLES_REL).exists()
+    lines = shared.read_text().splitlines()
+    assert len(lines) == first["samples"]
+    # a run killed after four samples, one of them half written
+    shared.write_text("\n".join(lines[:4])[:-9])
+    shutil.rmtree(copies[0])
+    seeds_ran(tmp_path)
+    _, second = run_mc(copies[1], capsys)
+    assert second["reused_samples"] == 3
+    assert len(seeds_ran(tmp_path)) == first["samples"] - 3
+    assert judged(second) == judged(first)
+    assert second["reused_cpu_s"] == pytest.approx(
+        sum(json.loads(x)["cpu_s"] for x in lines[:3]), abs=0.06)
+    # while another run has the file, this one keeps its own
+    before = shared.read_text()
+    with shared.with_name(shared.name + ".lock").open("w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        _, third = run_mc(copies[2], capsys)
+    assert third["reused_samples"] == 0 and shared.read_text() == before
+    assert (copies[2] / check_mc.SAMPLES_REL).is_file()
+
+
+CHANGES = {
+    "netlist": lambda f: f["net"].write_text(
+        "* another netlist\n" + f["net"].read_text()),
+    "bench": lambda f: f["bench"].write_text(f["bench"].read_text().replace(
+        ".end", "* another bench\n.end", 1)),
+    "bounds": lambda f: f["bounds"].write_text(
+        f["bounds"].read_text().replace("1.8", "1.81")),
+    # the two values the check fills into the deck from the workspace
+    "supply": lambda f: f["spec"].write_text(
+        f["spec"].read_text().replace("vdd: 3.3", "vdd: 3.0")),
+    "sizing": lambda f: f["sizing"].write_text("w_ref: {value: 2.0}\n"),
+    "netlist_dir": lambda f: (f["net"].parent / "part.inc").write_text(
+        "* two\n.include ../../a.inc\n"),
+    # two includes away from the netlist
+    "outside": lambda f: (f["top"] / "b.inc").write_text("* two\n"),
+    # one of two files that are both written `common.inc`
+    "same_name": lambda f: (f["top"] / "x" / "common.inc").write_text(
+        "* two\n"),
+    "spaced_path": lambda f: (f["top"] / "my models" / "a.inc").write_text(
+        "* two\n"),
+    # a file in tb/ and a file beside the netlist that no include names
+    "tb": lambda f: (f["bench"].parent / "wave.txt").write_text("0 1\n"),
+    "netlist_data": lambda f: (f["net"].parent / "table.txt").write_text(
+        "0 1\n"),
+    "pdk_version": lambda f: (f["pdk"] / "SOURCES").write_text("two\n"),
+    # the ways ngspice lets an include be written
+    **{name: lambda f, name=name: (f["top"] / name).write_text("* two\n")
+       for name in ("semi.inc", "it's.inc", "word.lib", "home.inc")},
+    # one corner's file: the path has the corner's name in it
+    "corner_include": lambda f: [
+        p.write_text("* two\n") for p in f["top"].glob("at_*.inc")],
+    "bench_include": lambda f: (f["top"] / "bench.inc").write_text(
+        "* two\n" + (f["top"] / "bench.inc").read_text()),
+    # an include ngspice finds in the folder it runs in, not beside its file
+    "run_dir_include": lambda f: (f["top"] / "deep.inc").write_text(
+        "* two\n"),
+    "pdk_cells": lambda f: (f["pdk"] / "libs.ref" / "cells.spice").write_text(
+        "* two\n"),
+    "models": lambda f: (f["pdk"] / "libs.tech" / "ngspice"
+                         / "design.ngspice").write_text("* another model\n"),
+    "ngspice": lambda f: (f["ngspice"] / "ngspice").write_text(
+        "another version\n"),
+    "scoring_code": lambda f: (f["engine"] / "simlib.py").write_text(
+        (f["engine"] / "simlib.py").read_text() + "\n# another parser\n"),
+}
+
+
 def test_a_changed_input_reads_no_kept_sample_back(
-        tmp_path, monkeypatch, capsys, change):
+        tmp_path, monkeypatch, capsys):
     ws = make_ws(tmp_path, "mc: {enabled: true, runs: 6, yield_min: 0.1}\n")
     monkeypatch.setattr(sim_run, "EDA_BIN", make_slow_eda(
         tmp_path, passing(), {}))
+    toolchain = tmp_path / "fake_toolchain" / "foss"
+    bench, bounds = sim_run.find_benches(ws)[0]
+    f = {"net": sim_run.find_netlist(ws), "bench": bench, "bounds": bounds,
+         "top": ws.parent, "pdk": toolchain / "pdks" / "gf180mcuD",
+         "ngspice": toolchain / "tools" / "ngspice" / "bin",
+         "engine": tmp_path / "engine", "spec": ws / "spec" / "spec.yaml",
+         "sizing": ws / "sizing" / "sizing.yaml"}
+    f["sizing"].parent.mkdir()
+    f["sizing"].write_text("w_ref: {value: 1.0}\n")
+    for folder in (f["top"] / "x", f["top"] / "y", f["top"] / "my models",
+                   f["ngspice"], f["engine"], f["pdk"] / "libs.ref",
+                   f["pdk"] / "libs.tech" / "ngspice"):
+        folder.mkdir(parents=True, exist_ok=True)
+    for engine_dir in check_mc.ENGINE_DIRS:
+        for src in engine_dir.glob("*.py"):
+            shutil.copy(src, f["engine"])
+    monkeypatch.setattr(check_mc, "ENGINE_DIRS", (f["engine"],))
+    for name, text in {
+            "a.inc": ".include b.inc\n.include x/m.inc\n.include y/m.inc\n"
+                     ".include 'my models/a.inc'\n",
+            "b.inc": "* one\n", "x/m.inc": ".include common.inc\n",
+            "y/m.inc": ".include common.inc\n", "x/common.inc": "* one\n",
+            "y/common.inc": "* other\n", "my models/a.inc": "* one\n",
+            "bench.inc": ".inc ../../../deep.inc\n",
+            "deep.inc": "* one\n"}.items():
+        (f["top"] / name).write_text(text)
+    (f["pdk"] / "libs.ref" / "cells.spice").write_text("* one\n")
+    (f["net"].parent / "part.inc").write_text(".include ../../a.inc\n")
+    f["net"].write_text(".include part.inc\n" + f["net"].read_text())
+    (f["pdk"] / "SOURCES").write_text("one\n")
+    for name in ("semi.inc", "it's.inc", "home.inc"):
+        (f["top"] / name).write_text("* one\n")
+    (f["top"] / "word.lib").write_text(".lib sec\n* one\n.endl\n")
+    monkeypatch.setenv("HOME", str(f["top"]))
+    for process in ("typical", "ff", "ss", "sf", "fs"):
+        (f["top"] / f"at_{process}.inc").write_text("* one\n")
+    # the decks run in <ws>/log/mc
+    bench.write_text(bench.read_text().replace(
+        ".end", ".include '../../../bench.inc'\n"
+        ".include ../../../semi.inc; note\n.include ../../../it's.inc\n"
+        ".library ../../../word.lib sec\n.include ~/home.inc\n"
+        ".include '../../../at_{{CORNER}}.inc'\n"
+        ".include '{{PDK}}/libs.ref/cells.spice'\n.end", 1))
     run_mc(ws, capsys)
-    if change == "netlist":
-        net = sim_run.find_netlist(ws)
-        net.write_text("* another netlist\n" + net.read_text())
-    elif change == "bench":
-        bench = sim_run.find_benches(ws)[0][0]
-        bench.write_text(bench.read_text().replace(
-            ".end", "* another bench\n.end", 1))
-    elif change == "bounds":
-        path = sim_run.find_benches(ws)[0][1]
-        path.write_text(path.read_text().replace("1.8", "1.81"))
-        assert "1.81" in path.read_text()
-    elif change == "rules":
-        monkeypatch.setattr(check_mc, "SAMPLE_RULES",
-                            check_mc.SAMPLE_RULES + 1)
-    else:
-        models = (tmp_path / "fake_toolchain" / "foss" / "pdks" / "gf180mcuD"
-                  / "libs.tech" / "ngspice")
-        models.mkdir(parents=True)
-        (models / "design.ngspice").write_text("* another model\n")
     _, out = run_mc(ws, capsys)
-    assert out["reused_samples"] == 0
+    assert out["reused_samples"] == out["samples"]
+    def texts():
+        return {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+
+    # one after another: each run keeps its samples under the changed input
+    reused = {}
+    for change, make in CHANGES.items():
+        before = texts()
+        make(f)
+        assert texts() != before, change
+        _, out = run_mc(ws, capsys)
+        reused[change] = out["reused_samples"]
+    monkeypatch.setattr(check_mc, "SAMPLE_RULES", check_mc.SAMPLE_RULES + 1)
+    _, out = run_mc(ws, capsys)
+    reused["rules"] = out["reused_samples"]
+    assert reused == dict.fromkeys([*CHANGES, "rules"], 0)
+    _, out = run_mc(ws, capsys)
+    assert out["reused_samples"] == out["samples"]
+
+
+def test_the_scoring_code_is_every_module_a_run_goes_through():
+    assert {"sim_run", "simlib", "padlib", "convlib", "corners", "checklib",
+            "speclib"} <= set(check_mc.scoring_code())
+
+
+@pytest.mark.parametrize("line", [
+    b"\xff\xfe not text", b"[1, 2]",
+    b'{"key": "k", "measures": null, "violations": [], "cpu_s": 1}',
+    b'{"key": "k", "measures": {}, "violations": ["x"], "cpu_s": 1}',
+    b'{"key": "k", "measures": {}, "violations": [], "cpu_s": NaN}',
+    b'{"key": "k", "measures": {}, "violations": [], "cpu_s": 1'
+    + b"0" * 400 + b"}", b"[" * 100000,
+    b'{"key": ["k"], "measures": {}, "violations": [], "cpu_s": 1}'])
+def test_a_line_that_is_no_sample_is_dropped(tmp_path, line):
+    path = tmp_path / "mc.samples.jsonl"
+    good = (b'{"key": "good", "measures": {"a": 1.0}, "violations": [], '
+            b'"cpu_s": 0.5}\n')
+    path.write_bytes(line + b"\n" + good)
+    assert list(check_mc.KeptSamples(path).kept) == ["good"]
+    assert len(path.read_text().splitlines()) == 1
+
+
+def test_a_shared_file_that_cannot_be_written_is_not_used(
+        tmp_path, monkeypatch, capsys):
+    (tmp_path / "file").write_text("not a folder\n")
+    monkeypatch.setenv(check_mc.SAMPLES_ENV,
+                       str(tmp_path / "file" / "mc.samples.jsonl"))
+    assert check_mc.samples_file(tmp_path) == (
+        tmp_path / check_mc.SAMPLES_REL, None)
+    assert "can't write" in capsys.readouterr().err
+
+
+def test_a_shared_file_that_turns_unwritable_later_is_not_used(
+        tmp_path, monkeypatch, capsys):
+    # its lock can be taken, but the file itself is a folder
+    ws = make_ws(tmp_path, "mc: {enabled: true, runs: 6, yield_min: 0.1}\n")
+    shared = tmp_path / "shared" / "mc.samples.jsonl"
+    shared.mkdir(parents=True)
+    monkeypatch.setenv(check_mc.SAMPLES_ENV, str(shared))
+    monkeypatch.setattr(sim_run, "EDA_BIN", make_slow_eda(
+        tmp_path, passing(), {}))
+    code, _ = run_mc(ws, capsys)
+    assert code == 0 and (ws / check_mc.SAMPLES_REL).is_file()
+    # the workspace's file is read back, and --fresh drops that one too
+    _, out = run_mc(ws, capsys)
+    assert out["reused_samples"] > 0
+    check_mc.main(["--workspace", str(ws), "--fresh"])
+    assert json.loads(capsys.readouterr().out)["reused_samples"] == 0
+
+
+def test_a_deck_whose_include_is_not_found_keeps_no_sample(
+        tmp_path, monkeypatch, capsys):
+    ws = make_ws(tmp_path, "mc: {enabled: true, runs: 6, yield_min: 0.1}\n")
+    bench = sim_run.find_benches(ws)[0][0]
+    bench.write_text(bench.read_text().replace(
+        ".end", ".include '../../../gone.inc'\n.end", 1))
+    monkeypatch.setattr(sim_run, "EDA_BIN", make_slow_eda(
+        tmp_path, passing(), {}))
+    for _ in range(2):
+        code, out = run_mc(ws, capsys)
+        assert code == 0 and out["reused_samples"] == 0
 
 
 def test_a_measure_made_nominal_only_reads_no_kept_sample_back(

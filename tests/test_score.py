@@ -284,7 +284,7 @@ def test_check_all_fills_the_cache_the_score_reads(tmp_path, monkeypatch):
     root = _repo(tmp_path, monkeypatch)
     ran = []
 
-    def gate(ws, skill, g, logs, tag, timeout=None):
+    def gate(ws, skill, g, logs, tag, timeout=None, samples=None):
         ran.append(g)
         return True, "pass"
     assert _check_all(root, monkeypatch, gate) == 0
@@ -314,7 +314,7 @@ def test_check_all_prints_a_harden_regression_against_the_record(
     diffs = {"lint": qorlib.baseline_diff(None, old),
              "sim": qorlib.baseline_diff(prev, new)}
 
-    def gate(ws, skill, g, logs, tag, timeout=None):
+    def gate(ws, skill, g, logs, tag, timeout=None, samples=None):
         (logs / f"{tag}-{g}.json").write_text(json.dumps(
             {"status": "pass", "facts": {"qor_diff": diffs[g]}}))
         return True, "pass"
@@ -329,8 +329,9 @@ def test_a_step_cut_off_by_the_budget_is_not_clean(tmp_path, monkeypatch):
     import check_all
     root = _repo(tmp_path, monkeypatch)
 
-    def gate(ws, skill, g, logs, tag, timeout=None):
+    def gate(ws, skill, g, logs, tag, timeout=None, samples=None):
         assert timeout is not None and timeout > 0
+        assert samples == score.mc_samples("b", tag)
         if g == "sim":
             raise check_all.OutOfTime
         return True, "pass"
@@ -339,6 +340,35 @@ def test_a_step_cut_off_by_the_budget_is_not_clean(tmp_path, monkeypatch):
     share, line = score.block_share(b, {})
     assert share == 0.5 and "top/sim (not run on these inputs)" in line
     assert not (b.path / score.RECORD).exists()   # a cut-off run is no seed
+
+
+def test_check_all_tells_the_gate_where_to_keep_its_samples(tmp_path, monkeypatch):
+    # and a step that read samples back costs what they took when they ran
+    import check_all
+    fake = tmp_path / "eda"
+    fake.write_text("#!/bin/sh\n"
+                    "while [ $# -gt 0 ]; do [ \"$1\" = --out ] && out=$2; shift; done\n"
+                    "echo \"$CHIP_FLOW_MC_SAMPLES\" > \"$out.where\"\n"
+                    "echo '{\"status\": \"pass\", \"facts\": {\"reused_cpu_s\": 1000}}' > \"$out\"\n")
+    fake.chmod(0o755)
+    monkeypatch.setattr(check_all, "EDA", str(fake))
+    kept = tmp_path / "cache" / "mc.samples.jsonl"
+    ok, why = check_all.run_gate(tmp_path, "s", "mc", tmp_path, "t", None, kept)
+    assert ok, why
+    assert (tmp_path / "t-mc.json.where").read_text().strip() == str(kept)
+    assert check_all.reused_cpu(tmp_path, "t", "mc") == 1000
+    assert check_all.reused_cpu(tmp_path, "t", "sim") == 0
+
+    root = _repo(tmp_path / "r", monkeypatch)
+
+    def gate(ws, skill, g, logs, tag, timeout=None, samples=None):
+        (logs / f"{tag}-{g}.json").write_text(json.dumps(
+            {"facts": {"reused_cpu_s": 1000} if g == "sim" else {}}))
+        return True, "pass"
+    assert _check_all(root, monkeypatch, gate) == 0
+    cpu = sorted(json.loads(p.read_text())["cpu_s"]
+                 for p in score.cache_dir().rglob("*.json"))
+    assert cpu[0] < 100 and cpu[1] >= 1000
 
 
 def _waiver_repo(tmp_path, monkeypatch, **waiver):
@@ -361,7 +391,7 @@ def _waiver_repo(tmp_path, monkeypatch, **waiver):
     return root
 
 
-def _sim_fails(ws, skill, g, logs, tag, timeout=None):
+def _sim_fails(ws, skill, g, logs, tag, timeout=None, samples=None):
     return (False, "fail: 1 failing") if g == "sim" else (True, "pass")
 
 

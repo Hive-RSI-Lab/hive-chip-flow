@@ -39,7 +39,9 @@ person signs off between stages. Submitting a tile is always the person's.
   probes. Slow (it hardens). Each step's outcome goes into a step cache
   outside git, keyed by the hash of what that step read; `--stale` runs
   only the blocks with a step no run covers, `--budget S` stops at S
-  seconds. `--record` also writes the block's `check-all.json`, a seed the
+  seconds. A Monte Carlo step cut short leaves its finished samples in the
+  same cache, and the next run reads back those whose inputs haven't
+  changed. `--record` also writes the block's `check-all.json`, a seed the
   score falls back on where the cache is empty.
 - **Score**, `bin/chip-flow score`, higher is better: for the known blocks
   ([blocks/known.json](blocks/known.json): ihsan-sa/ece298a-r2r-dac,
@@ -48,8 +50,10 @@ person signs off between stages. Submitting a tile is always the person's.
   `bin/eda` and the engine files that gate reads), with no workaround
   listed in [docs/workarounds.md](docs/workarounds.md). It first runs, to the
   end, the blocks with a step no cached or seeded run covers (a measure the
-  Hive cuts off keeps what it finished in the cache for the next try); a
-  step that didn't run counts as not clean. `--no-run` reads
+  Hive cuts off keeps the steps and the Monte Carlo samples it finished in
+  the cache for the next try); a step that didn't run counts as not clean.
+  On CI a run that hits its time limit gives no score: the job fails and
+  names the steps it had no time for. `--no-run` reads
   only. A known block not brought in yet scores 0.
 
 MIT, like upstream (LICENSE); the vendored Tiny Tapeout templates and tools
