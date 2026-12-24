@@ -160,6 +160,10 @@ def test_antenna_finding_names_the_nets_of_the_latest_report(run_dir):
     {"ir_budget_pct": 0}, {"ir_budget_pct": 101}, {"ir_budget_pct": True},
     {"ir_budget_pct": "5"}, {"floating_nets_waived": ["x"]},
     {"floating_nets_waived": {"x": ""}}, {"typo": 1}, "nope",
+    {"power_budget_mw": 0}, {"power_budget_mw": -1}, {"power_budget_mw": True},
+    {"power_budget_mw": "5"}, {"power_budget_mw": None},
+    {"power_budget_mw": float("nan")}, {"power_budget_mw": float("inf")},
+    {"power_budget_mw": 1e6 + 1}, {"power_budget_mw": 10 ** 400},
 ])
 def test_malformed_harden_signoff_is_refused(tmp_path, monkeypatch, capsys, value):
     assert speclib.harden_signoff({"harden_signoff": value}) is None
@@ -181,11 +185,112 @@ def test_malformed_harden_signoff_is_refused(tmp_path, monkeypatch, capsys, valu
     assert "harden_signoff" in out["remediation"]
 
 
-def _flow(metrics):
-    """A librelane stand-in whose run finishes with these metrics."""
+# -- the power budget (#435) ------------------------------------------------
+
+def power_report(run_dir, corner, watts, step="57"):
+    """A corner's power.rpt as OpenSTA prints it, total last but one."""
+    rpt = run_dir / f"{step}-openroad-stapostpnr" / corner / "power.rpt"
+    rpt.parent.mkdir(parents=True, exist_ok=True)
+    rpt.write_text(
+        "Group                  Internal  Switching    Leakage      Total\n"
+        "Clock              9.000000e-01 9.000000e-01 9.000000e-01 "
+        "9.000000e-01  60.0%\n"
+        f"Total              7.000000e-01 8.000000e-01 6.000000e-01 {watts} "
+        "100.0%\n                          73.3%      26.7%       0.0%\n",
+        encoding="utf-8")
+    return str(rpt.relative_to(run_dir))
+
+
+@pytest.mark.parametrize("budget, found", [
+    (1, ["power_over_budget"]), (1.999, ["power_over_budget"]),
+    (2, []), (100, [])])
+def test_total_power_is_held_to_the_budget(run_dir, budget, found):
+    power_report(run_dir, "max_ff_n40C_3v60", "2.000000e-03")
+    table, violations = judge(run_dir, {"power_budget_mw": budget},
+                              power__total=2e-3)
+    assert kinds(violations) == found
+    row = table["power__total"]
+    assert row["value"] == 2e-3 and row["limit"] == budget / 1000
+    assert row["status"] == ("over" if found else "ok")
+    for v in violations:
+        assert v["severity"] == "error"
+        assert v["refs"] == ["power__total"]
+        assert "2 mW" in v["msg"] and f"{budget:g} mW budget" in v["msg"]
+
+
+@pytest.mark.parametrize("value", [None, "2e-3", float("nan"), True, 0, -1.0])
+def test_a_budget_without_a_power_number_is_a_finding(run_dir, value):
+    power_report(run_dir, "max_ff_n40C_3v60", "1.000000e-06")
+    table, violations = judge(run_dir, {"power_budget_mw": 100},
+                              power__total=value)
+    assert kinds(violations) == ["signoff_metric_missing"]
+    assert violations[0]["refs"] == ["power__total"]
+    assert table["power__total"]["status"] == "missing"
+
+
+def test_a_budget_needs_every_signoff_corners_report(run_dir):
+    # without them metrics.json keeps an earlier step's lower number
+    corners = {f"timing__setup__ws__corner:{c}": 1.0
+               for c in ("max_ff_n40C_3v60", "max_ss_125C_3v00")}
+    signoff = {"power_budget_mw": 100}
+    _table, none = judge(run_dir, signoff, power__total=2e-3)
+    assert kinds(none) == ["signoff_metric_missing"]
+    power_report(run_dir, "max_ff_n40C_3v60", "2.000000e-03")
+    table, one = judge(run_dir, signoff, power__total=2e-3, **corners)
+    assert kinds(one) == ["signoff_metric_missing"]
+    assert "max_ss_125C_3v00" in one[0]["msg"]
+    assert "max_ff_n40C_3v60" not in one[0]["msg"]
+    assert table["power__total"]["status"] == "missing"
+    power_report(run_dir, "max_ss_125C_3v00", "1.000000e-03")
+    assert judge(run_dir, signoff, power__total=2e-3, **corners)[1] == []
+
+
+def test_no_budget_leaves_power_alone(run_dir):
+    power_report(run_dir, "max_ff_n40C_3v60", "9.000000e+00")
+    assert judge(run_dir, power__total=9.0) == judge(run_dir)
+    assert "power__total" not in judge(run_dir, power__total=9.0)[0]
+
+
+def test_the_corner_that_draws_most_is_judged(run_dir):
+    # metrics.json holds the last STA corner's total, whichever that is
+    power_report(run_dir, "nom_tt_025C_3v30", "9.000000e-03", step="9")
+    hot = power_report(run_dir, "max_ff_n40C_3v60", "3.000000e-03")
+    power_report(run_dir, "max_ss_125C_3v00", "2.000000e-03")
+    table, violations = judge(run_dir, {"power_budget_mw": 2.5},
+                              power__total=2e-3)
+    assert kinds(violations) == ["power_over_budget"]
+    assert violations[0]["report"] == hot and hot in violations[0]["msg"]
+    assert table["power__total"]["value"] == 3e-3
+    assert judge(run_dir, {"power_budget_mw": 3}, power__total=2e-3)[1] == []
+
+
+def test_the_reports_rounding_never_tips_the_budget(run_dir):
+    power_report(run_dir, "max_ff_n40C_3v60", "1.772530e-03")
+    table, violations = judge(run_dir, {"power_budget_mw": 1.7725294455885887},
+                              power__total=1.7725294455885887e-3)
+    assert violations == []
+    assert table["power__total"]["source"] == "metrics.json"
+
+
+@pytest.mark.parametrize("watts", ["nan", "inf", "-", None, "0.000000e+00", "-1.0e-03"])
+def test_a_corner_report_without_a_total_is_a_finding(run_dir, watts):
+    rpt = power_report(run_dir, "max_ff_n40C_3v60", watts)
+    if watts is None:
+        (run_dir / rpt).write_text("", encoding="utf-8")
+    _table, violations = judge(run_dir, {"power_budget_mw": 100},
+                               power__total=2e-3)
+    assert kinds(violations) == ["signoff_metric_missing"]
+    assert rpt in violations[0]["msg"]
+
+
+def _flow(metrics, power=None):
+    """A librelane stand-in whose run finishes with these metrics (and one
+    corner's power.rpt with this total)."""
     def behavior(cwd):
         run_dir = cwd / "runs" / "run"
         shutil.copytree(RECORDED, run_dir, dirs_exist_ok=True)
+        if power:
+            power_report(run_dir, "max_ff_n40C_3v60", power)
         final = run_dir / "final"
         for fmt in check_harden.EXPECTED_FORMATS:
             if fmt != "metrics.json":
@@ -240,3 +345,24 @@ def test_a_failed_flow_is_not_judged_on_its_partial_metrics(
     assert code == 1, out
     assert kinds(out["violations"]) == ["flow_step_failed"]
     assert out["signoff_metrics"] is None
+
+
+def test_gate_refuses_a_block_over_its_power_budget(tmp_path, monkeypatch, capsys):
+    ws = make_ws(tmp_path)
+    spec_path = ws / "spec" / "spec.yaml"
+    spec = speclib.load_spec(spec_path)
+    metrics = {**recorded(), "power__total": 2e-3}
+    found = {}
+    for budget in (1, 100):
+        spec["harden_signoff"] = {"power_budget_mw": budget}
+        spec_path.write_text(json.dumps(spec), encoding="utf-8")
+        monkeypatch.setattr(check_harden.subprocess, "run",
+                            _fake_run_factory(
+                                _flow(metrics, "2.000000e-03")))
+        code = check_harden.main(["--workspace", str(ws)])
+        out = json.loads(capsys.readouterr().out)
+        found[budget] = "power_over_budget" in kinds(out["violations"])
+        assert "signoff_metric_missing" not in kinds(out["violations"]), out
+        assert code == 1 or not found[budget], out
+        assert out["signoff_metrics"]["power__total"]["value"] == 2e-3
+    assert found == {1: True, 100: False}

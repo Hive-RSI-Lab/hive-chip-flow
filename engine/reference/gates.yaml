@@ -52,7 +52,9 @@ version: 1
 # Limits check_harden.py (so harden and top_harden) holds LibreLane's
 # metrics.json to. A metric that is absent is a finding, never zero. `kind` is
 # the finding kind; ir__drop__worst's limit is a share of the rail, and
-# spec.yaml's harden_signoff.ir_budget_pct overrides the share.
+# spec.yaml's harden_signoff.ir_budget_pct overrides the share. Total power has
+# no row: only a spec with harden_signoff.power_budget_mw sets a limit for it,
+# judged at the STA corner that draws the most (power_over_budget).
 harden_metrics:
   antenna__violating__nets: {max: 0, kind: antenna_violation}
   route__antenna_violation__count: {max: 0, kind: antenna_violation}
@@ -225,8 +227,9 @@ gates:
       description: >-
         The flow finishes with no failing step and produces GDS, LEF,
         netlist, SDF, metrics; the signoff metrics are present and inside
-        harden_metrics' limits; in the final ODB no net lacks a driver, and
-        none lacks a load unless it is a TT wrapper input or waived in
+        harden_metrics' limits, and total power inside the spec's
+        harden_signoff.power_budget_mw when it sets one; in the final ODB no
+        net lacks a driver, and none lacks a load unless it is a TT wrapper input or waived in
         floating_nets_waived (net_undriven, net_unloaded). The floating-net
         metric's names come from an earlier step's log; a signal net they
         name that the final ODB drives, or a final undriven net they miss,
@@ -622,7 +625,9 @@ gates:
         The digital side hardens in the TT tile with the analog GDS as a
         macro: the flow finishes with no failing step and produces GDS,
         LEF, netlist, SDF, metrics; the signoff metrics are present and
-        inside harden_metrics' limits, and no max_slew or max_cap
+        inside harden_metrics' limits, the digital side's total power inside
+        the spec's harden_signoff.power_budget_mw when it sets one (the
+        analog macro's own power is not counted), and no max_slew or max_cap
         violation at any corner (top_harden_metrics). In the final ODB no
         net lacks a driver, and none lacks a load unless it is a TT wrapper
         input or waived in floating_nets_waived (net_undriven,
