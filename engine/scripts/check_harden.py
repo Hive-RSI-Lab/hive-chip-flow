@@ -317,7 +317,7 @@ _POWER_TOTAL_RE = re.compile(r"^Total\s+\S+\s+\S+\s+\S+\s+(\S+)", re.M)
 
 def corner_powers(run_dir: Path) -> dict[str, float | None]:
     """{power.rpt of the last post-route STA step, relative to the run: its
-    corner's total power in W, None when the report has no finite total}."""
+    corner's total power in W, None when the report has no total above 0}."""
     steps = _step_dirs(run_dir, "[0-9]*-openroad-stapostpnr")
     out: dict[str, float | None] = {}
     for rpt in sorted(steps[-1].glob("*/power.rpt")) if steps else []:
@@ -328,7 +328,7 @@ def corner_powers(run_dir: Path) -> dict[str, float | None]:
         except ValueError:
             watts = math.nan
         out[str(rpt.relative_to(run_dir))] = \
-            watts if math.isfinite(watts) else None
+            watts if math.isfinite(watts) and watts > 0 else None
     return out
 
 
@@ -421,11 +421,22 @@ def signoff_metrics(metrics: dict, signoff: dict, run_dir: Path, top: str,
         row = table[name] = {"value": value, "limit": budget / 1000.0}
         reports = corner_powers(run_dir)
         unread = sorted(r for r, watts in reports.items() if watts is None)
-        if value is None or unread:
-            row["status"] = "missing"
-            what = (f"{', '.join(unread)} has no total power" if unread else
-                    f"metrics.json has no number for {name} "
+        # a run without its post-route STA, or with some corners of it only,
+        # leaves an earlier step's power__total in metrics.json
+        prefix = "timing__setup__ws__corner:"
+        absent = sorted({k[len(prefix):] for k in metrics if k.startswith(prefix)}
+                        - {Path(r).parent.name for r in reports})
+        what = None
+        if value is None or value <= 0:
+            what = (f"metrics.json has no number above 0 for {name} "
                     f"({metrics.get(name)!r})")
+        elif unread:
+            what = f"{', '.join(unread)} has no total power above 0"
+        elif not reports or absent:
+            what = ("the last post-route STA step has no power.rpt"
+                    + (f" for {', '.join(absent)}" if absent else ""))
+        if what:
+            row["status"] = "missing"
             finding("signoff_metric_missing",
                     f"{what}: the {budget:g} mW power budget was not judged",
                     refs=[name], metric=name)
@@ -801,7 +812,7 @@ def run(argv=None):
                          "ir_budget_pct (0-100), floating_nets_waived "
                          "({net: reason}), drv_pins_waived ({pin: reason}), "
                          "qor_regressions (warning|error) and "
-                         "power_budget_mw (over 0)"
+                         "power_budget_mw (over 0, at most 1e6)"
                          " - run spec_lint and fix it")
 
     # A macro wired to digital logic is never hardened untimed (#550):

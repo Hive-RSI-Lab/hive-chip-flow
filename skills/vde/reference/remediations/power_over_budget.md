@@ -8,11 +8,18 @@ activity: OpenSTA assumes a toggle rate for every net, so a block that is
 mostly idle draws less than this and a busy one may draw more. Routes to
 `harden`.
 
-**Cheapest fix first:** open that `power.rpt` and see which group leads. A
-large Clock group is flops clocked while they hold their value: give them an
-enable, or slow the clock if the requirement allows it. A large Combinational
-group is wide logic that toggles every cycle: hold its inputs still when the
-result is not used. Re-harden and compare with `chip-flow qor diff`.
+**Cheapest fix first:** slow the clock if the requirement allows it: nearly
+all of this number scales with it. Then open that `power.rpt` and see which
+group leads. For Clock and Sequential, cut flops: narrower counters and
+registers, no copies of the same state. For Combinational, share or narrow
+the wide logic. Re-harden and compare with `chip-flow qor diff`.
+
+An enable on a flop does not help here: the flow inserts no clock gates, so
+the clock pin still toggles and the enable adds a mux.
+
+In a mixed-signal top the number is the digital side's alone. The analog
+macro's liberty carries no power, so add what its em_ir bench draws and set
+the budget with that taken off.
 
 **Trap:** do not raise the budget to get a pass. It comes from what the supply
 or the package can carry, so it changes only when that does.

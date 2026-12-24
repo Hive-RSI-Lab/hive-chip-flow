@@ -95,9 +95,9 @@ compared with the recorded top_harden (reports/recorded/gate-top_harden.json
 of this workspace, #340), never with the digital side's harden, and a
 regression is the same `qor_regression` warning (an error under the digital
 spec's harden_signoff.qor_regressions). The digital spec's
-harden_signoff.power_budget_mw holds the top's total power too
-(`power_over_budget`), the macro's share only as far as its liberty models
-power. A finished harden also fails on a max
+harden_signoff.power_budget_mw holds the top's digital power too
+(`power_over_budget`). The analog macro's power is not in it: the liberties
+macrolib writes model none, so add the em_ir bench's supply current by hand. A finished harden also fails on a max
 slew or max cap violation at any corner of the signoff STA
 (`max_slew_violation`, `max_cap_violation`, naming the pins; gates.yaml's
 top_harden_metrics, check_harden.corner_drv_metrics), so a macro liberty's

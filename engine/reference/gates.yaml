@@ -228,8 +228,8 @@ gates:
         The flow finishes with no failing step and produces GDS, LEF,
         netlist, SDF, metrics; the signoff metrics are present and inside
         harden_metrics' limits, and total power inside the spec's
-        harden_signoff.power_budget_mw when it sets one; in the final ODB no net lacks a driver, and
-        none lacks a load unless it is a TT wrapper input or waived in
+        harden_signoff.power_budget_mw when it sets one; in the final ODB no
+        net lacks a driver, and none lacks a load unless it is a TT wrapper input or waived in
         floating_nets_waived (net_undriven, net_unloaded). The floating-net
         metric's names come from an earlier step's log; a signal net they
         name that the final ODB drives, or a final undriven net they miss,
@@ -623,8 +623,9 @@ gates:
         The digital side hardens in the TT tile with the analog GDS as a
         macro: the flow finishes with no failing step and produces GDS,
         LEF, netlist, SDF, metrics; the signoff metrics are present and
-        inside harden_metrics' limits, total power inside the spec's
-        harden_signoff.power_budget_mw when it sets one, and no max_slew or max_cap
+        inside harden_metrics' limits, the digital side's total power inside
+        the spec's harden_signoff.power_budget_mw when it sets one (the
+        analog macro's own power is not counted), and no max_slew or max_cap
         violation at any corner (top_harden_metrics). In the final ODB no
         net lacks a driver, and none lacks a load unless it is a TT wrapper
         input or waived in floating_nets_waived (net_undriven,

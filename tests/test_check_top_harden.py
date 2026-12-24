@@ -405,6 +405,24 @@ def test_top_override_refuses_a_key_the_engine_owns(tmp_path, rel):
         check_top_harden.top_override(ws)
 
 
+def test_assemble_carries_the_power_budget_into_the_tops_spec(
+        tmp_path, monkeypatch):
+    """check_harden reads top/spec/spec.yaml: a budget dropped there would
+    leave the top's power unjudged (#435)."""
+    import speclib
+    import yaml
+
+    ws = _assemble_ws(tmp_path, monkeypatch)
+    ws.joinpath("digital", "spec", "spec.yaml").write_text(yaml.safe_dump(
+        {**PLL_DSPEC, "harden_signoff": {"power_budget_mw": 2}}),
+        encoding="utf-8")
+    top, spec = check_top_harden.assemble(ws)
+    (top / "spec").mkdir(exist_ok=True)
+    check_top_harden.write_top_spec(top, spec)
+    spec = yaml.safe_load((top / "spec" / "spec.yaml").read_text())
+    assert speclib.harden_signoff(spec) == {"power_budget_mw": 2}
+
+
 def test_assemble_carries_the_digital_override_into_top_harden(
         tmp_path, monkeypatch):
     """top/ is rebuilt every run, so the digital side's override is what

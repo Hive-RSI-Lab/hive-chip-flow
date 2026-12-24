@@ -163,6 +163,7 @@ def test_antenna_finding_names_the_nets_of_the_latest_report(run_dir):
     {"power_budget_mw": 0}, {"power_budget_mw": -1}, {"power_budget_mw": True},
     {"power_budget_mw": "5"}, {"power_budget_mw": None},
     {"power_budget_mw": float("nan")}, {"power_budget_mw": float("inf")},
+    {"power_budget_mw": 1e6 + 1}, {"power_budget_mw": 10 ** 400},
 ])
 def test_malformed_harden_signoff_is_refused(tmp_path, monkeypatch, capsys, value):
     assert speclib.harden_signoff({"harden_signoff": value}) is None
@@ -204,6 +205,7 @@ def power_report(run_dir, corner, watts, step="57"):
     (1, ["power_over_budget"]), (1.999, ["power_over_budget"]),
     (2, []), (100, [])])
 def test_total_power_is_held_to_the_budget(run_dir, budget, found):
+    power_report(run_dir, "max_ff_n40C_3v60", "2.000000e-03")
     table, violations = judge(run_dir, {"power_budget_mw": budget},
                               power__total=2e-3)
     assert kinds(violations) == found
@@ -216,7 +218,7 @@ def test_total_power_is_held_to_the_budget(run_dir, budget, found):
         assert "2 mW" in v["msg"] and f"{budget:g} mW budget" in v["msg"]
 
 
-@pytest.mark.parametrize("value", [None, "2e-3", float("nan"), True])
+@pytest.mark.parametrize("value", [None, "2e-3", float("nan"), True, 0, -1.0])
 def test_a_budget_without_a_power_number_is_a_finding(run_dir, value):
     power_report(run_dir, "max_ff_n40C_3v60", "1.000000e-06")
     table, violations = judge(run_dir, {"power_budget_mw": 100},
@@ -224,6 +226,23 @@ def test_a_budget_without_a_power_number_is_a_finding(run_dir, value):
     assert kinds(violations) == ["signoff_metric_missing"]
     assert violations[0]["refs"] == ["power__total"]
     assert table["power__total"]["status"] == "missing"
+
+
+def test_a_budget_needs_every_signoff_corners_report(run_dir):
+    # without them metrics.json keeps an earlier step's lower number
+    corners = {f"timing__setup__ws__corner:{c}": 1.0
+               for c in ("max_ff_n40C_3v60", "max_ss_125C_3v00")}
+    signoff = {"power_budget_mw": 100}
+    _table, none = judge(run_dir, signoff, power__total=2e-3)
+    assert kinds(none) == ["signoff_metric_missing"]
+    power_report(run_dir, "max_ff_n40C_3v60", "2.000000e-03")
+    table, one = judge(run_dir, signoff, power__total=2e-3, **corners)
+    assert kinds(one) == ["signoff_metric_missing"]
+    assert "max_ss_125C_3v00" in one[0]["msg"]
+    assert "max_ff_n40C_3v60" not in one[0]["msg"]
+    assert table["power__total"]["status"] == "missing"
+    power_report(run_dir, "max_ss_125C_3v00", "1.000000e-03")
+    assert judge(run_dir, signoff, power__total=2e-3, **corners)[1] == []
 
 
 def test_no_budget_leaves_power_alone(run_dir):
@@ -253,7 +272,7 @@ def test_the_reports_rounding_never_tips_the_budget(run_dir):
     assert table["power__total"]["source"] == "metrics.json"
 
 
-@pytest.mark.parametrize("watts", ["nan", "-", None])
+@pytest.mark.parametrize("watts", ["nan", "inf", "-", None, "0.000000e+00", "-1.0e-03"])
 def test_a_corner_report_without_a_total_is_a_finding(run_dir, watts):
     rpt = power_report(run_dir, "max_ff_n40C_3v60", watts)
     if watts is None:
@@ -264,11 +283,14 @@ def test_a_corner_report_without_a_total_is_a_finding(run_dir, watts):
     assert rpt in violations[0]["msg"]
 
 
-def _flow(metrics):
-    """A librelane stand-in whose run finishes with these metrics."""
+def _flow(metrics, power=None):
+    """A librelane stand-in whose run finishes with these metrics (and one
+    corner's power.rpt with this total)."""
     def behavior(cwd):
         run_dir = cwd / "runs" / "run"
         shutil.copytree(RECORDED, run_dir, dirs_exist_ok=True)
+        if power:
+            power_report(run_dir, "max_ff_n40C_3v60", power)
         final = run_dir / "final"
         for fmt in check_harden.EXPECTED_FORMATS:
             if fmt != "metrics.json":
@@ -335,10 +357,12 @@ def test_gate_refuses_a_block_over_its_power_budget(tmp_path, monkeypatch, capsy
         spec["harden_signoff"] = {"power_budget_mw": budget}
         spec_path.write_text(json.dumps(spec), encoding="utf-8")
         monkeypatch.setattr(check_harden.subprocess, "run",
-                            _fake_run_factory(_flow(metrics)))
+                            _fake_run_factory(
+                                _flow(metrics, "2.000000e-03")))
         code = check_harden.main(["--workspace", str(ws)])
         out = json.loads(capsys.readouterr().out)
         found[budget] = "power_over_budget" in kinds(out["violations"])
+        assert "signoff_metric_missing" not in kinds(out["violations"]), out
         assert code == 1 or not found[budget], out
         assert out["signoff_metrics"]["power__total"]["value"] == 2e-3
     assert found == {1: True, 100: False}
