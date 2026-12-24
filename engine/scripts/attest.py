@@ -519,7 +519,7 @@ def _jsonschema():
     try:
         import jsonschema
     finally:
-        del sys.modules[grammar]
+        sys.modules.pop(grammar, None)
     return jsonschema
 
 

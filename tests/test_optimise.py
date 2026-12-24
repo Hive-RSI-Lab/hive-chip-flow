@@ -173,6 +173,9 @@ def test_numeric_reaches_bounds_from_a_wrong_start(tmp_path, monkeypatch):
     # the toolchain's path is asked for once and by each full corner run,
     # not by every trial (a process each, #761)
     assert len(tsv_lines) > 10 > len(asked), (len(tsv_lines), len(asked))
+    trial_decks = list((ws / "log" / "optimise").rglob("trial/**/*.cir"))
+    pdk = sim_run.pdk_root(tmp_path / "fake_toolchain")
+    assert trial_decks and all(str(pdk) in d.read_text() for d in trial_decks)
     assert tsv_lines[1].split("\t")[-1] == "starting sizing, full corner set"
     assert tsv_lines[2].split("\t")[-1] == "starting sizing"
 

@@ -80,6 +80,14 @@ def test_multi_finger_fet_has_one_whole_gate_per_finger(kind, nf, w):
     assert poly_pieces(cell) == nf
 
 
+@pytest.mark.parametrize("kind,well", [("n", 0), ("p", 1)])
+def test_only_a_p_fet_sits_in_an_n_well(kind, well):
+    draw_fet, _ = layoutlib.gf180_cells()
+    cell = layoutlib.fet(draw_fet, kind, 4.0, 0.5)
+    nwell = layoutlib.layer_boxes(cell, layoutlib.GF180_LAYER["nwell"])
+    assert len(nwell) == well
+
+
 def test_fet_refuses_an_unknown_kind():
     draw_fet, _ = layoutlib.gf180_cells()
     with pytest.raises(layoutlib.LayoutError):
