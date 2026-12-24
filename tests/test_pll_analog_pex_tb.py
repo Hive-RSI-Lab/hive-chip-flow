@@ -232,7 +232,7 @@ def test_dead_pump_prints_no_offset(tmp_path):
 
 @pytest.mark.slow
 def test_vco_too_slow_for_the_window_prints_no_offset(tmp_path):
-    """13 MHz at mid-range, a 77 ns period: no whole period in the 29 ns
+    """13 MHz at mid-range, a 77 ns period: no whole period in the 28 ns
     between one pulse pair and the next, so no offset."""
     v = _stand_in_values(6e6, 20e6, tmp_path)
     assert "spo_ps" not in v, v

@@ -237,7 +237,8 @@ measures:
 # ngspice time limit for pex_sim. The bench's slow-end VCO run steps at
 # 10 ps over 650 ns on the extracted netlist (layout_ref/pll_analog_pex_tb.cir
 # says why): one run took about 100 s on a machine at load 11, past half
-# of the 120 s default, where 25 ps took about 50 s. 900 s leaves room for
+# of the 120 s default, where 25 ps took about 50 s. The two offset runs
+# (220 ns at 4 ps) add about 140 s each at load 45. 900 s leaves room for
 # a busy machine. A run past this limit is still a failure.
 sim_timeout_s: {pex_sim: 900}
 

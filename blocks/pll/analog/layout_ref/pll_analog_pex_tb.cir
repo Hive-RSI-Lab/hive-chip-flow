@@ -77,13 +77,18 @@
 * different amounts.
 *   The VCO cannot be stopped without the pump (pll_en turns off both), and
 * through the wires it couples tens of fC in and out of vctrl every period,
-* where 1 fC is some 70 ps. So the charge is taken between two rising edges
-* of vco_out, around two pulse pairs, with the running charge averaged over
-* the VCO period after each edge, and the same charge from a second run with
-* no pulses is taken off. A fixed time window reads the VCO's phase instead:
-* on one extracted layout it gave -413 ps at a 4 ps step and -94 ps at 2 ps.
-* Without the averaging, 3 ps of error in an edge moves spo_ps by up to 15
-* ps, the coupled current being over 100 uA at the edge.
+* where 1 fC is some 50 ps. So the charge of a pulse pair is taken between
+* two rising edges of vco_out, one after the pair before it and one after the
+* pair itself, with the running charge averaged over the VCO period after
+* each edge, and the same charge from a second run with no pulses is taken
+* off. A fixed time window reads the VCO's phase instead: on one extracted
+* layout it gave -413 ps at a 4 ps step and -94 ps at 2 ps.
+*   The pairs at 20, 60 and 100 ns only settle the bias, which the pump
+* disturbs through the wires (on blocks/pll's layout the pair at 60 ns gives
+* -78 ps and the later ones -176 to -213). spo_ps is the larger of the pairs
+* at 140 and 180 ns, so a layout whose pairs differ reads as its worse one:
+* on one sampled sizing the VCO's own charge drifts by tens of fC from period
+* to period, and single pairs there spread over -280 to -1500 ps.
 *   A pump under 1 uA either way, or a VCO too slow for a whole period
 * between two pulse pairs, prints no spo_ps, so pex_sim refuses it with
 * measure_missing. The two ends of the vctrl range and the corners are
@@ -175,62 +180,79 @@ foreach pt 0 1
   destroy $tp
 end
 * --- static phase offset: UP and DN high together, vctrl held at vdd/2
-* The VCO starts at 3.0 V, as above, and vctrl is at vdd/2 from 14 ns on:
-* from rest at vdd/2 the VCO of blocks/pll's own layout does not start.
-alter @vramp[pulse] = [ 0 -1.35 4n 10n 100n 1 1 ]
-let qon = 0
-let qoff = 0
+* From rest at vdd/2 the VCO of blocks/pll's own layout does not start, with
+* the 0.3 V kick or without it, so vkick takes vctrl to 3.0 V for 3 ns. Not a
+* start at 3.0 V and a ramp down: that leaves the loop filter to discharge
+* into vctrl for the whole run, pC against the fC measured here. The kick
+* disturbs the bias too and moves the period, which the edges follow.
+alter vvc dc = 1.65
+alter @vramp[pulse] = [ 0 0 20n 100n 100n 1 1 ]
+alter @vkick[pulse] = [ 0 1.35 1n 100p 100p 3n 1 ]
 let okw = 1
+foreach k 1 2
+  let qon$k = 0
+  let qoff$k = 0
+end
 foreach amp 3.3 0
   alter @vup[pulse] = [ 0 $amp 20n 100p 100p 1n 40n ]
   alter @vdn[pulse] = [ 0 $amp 20n 100p 100p 1n 40n ]
   * max step: the 100 ps edges / 25 (docs/xsim.md)
-  tran 10p 140n 0 4p
+  tran 10p 220n 0 4p
   set tp = $curplot
-  * window: the pulse pairs at 60 ns and 100 ns; the one at 20 ns settles
+  * marks after the pairs at 100, 140 and 180 ns; the first three settle
   let nx = length(time)
   let nx1 = nx - 1
   let nx2 = nx - 2
   let hv = (v(vco_out) gt 1.65)
   let up1 = (hv[1,$&nx1] - hv[0,$&nx2]) gt 0.5
   let tl = time[1,$&nx1]
-  let n0 = mean(up1 and (tl gt 31n) and (tl lt 59n))*nx1
-  let n1 = mean(up1 and (tl gt 111n) and (tl lt 139n))*nx1
-  let okt = (n0 gt 1.5) and (n1 gt 1.5)
-  let q = 0
+  let n0 = mean(up1 and (tl gt 111n) and (tl lt 139n))*nx1
+  let n1 = mean(up1 and (tl gt 151n) and (tl lt 179n))*nx1
+  let n2 = mean(up1 and (tl gt 191n) and (tl lt 219n))*nx1
+  let okt = (n0 gt 1.5) and (n1 gt 1.5) and (n2 gt 1.5)
+  let d1 = 0
+  let d2 = 0
   if okt
-    meas tran tw0 when v(vco_out)=1.65 rise=1 td=30n
-    meas tran tx0 when v(vco_out)=1.65 rise=2 td=30n
-    meas tran tw1 when v(vco_out)=1.65 rise=1 td=110n
-    meas tran tx1 when v(vco_out)=1.65 rise=2 td=110n
     let qrun = integ(i(vvc))
-    let q0 = 0
-    let q1 = 0
-    meas tran q0 avg qrun from=$&tw0 to=$&tx0
-    meas tran q1 avg qrun from=$&tw1 to=$&tx1
-    let q = q1 - q0
+    foreach tm 110 150 190
+      let t0 = $tm*1n
+      meas tran ta when v(vco_out)=1.65 rise=1 td=$&t0
+      meas tran tb when v(vco_out)=1.65 rise=2 td=$&t0
+      meas tran q$tm avg qrun from=$&ta to=$&tb
+    end
+    let d1 = q150 - q110
+    let d2 = q190 - q150
   end
-  set qs = "$&q"
+  set d1s = "$&d1"
+  set d2s = "$&d2"
   set oks = "$&okt"
   setplot $rp
   if $amp eq 0
-    let qoff = $qs
+    let qoff1 = $d1s
+    let qoff2 = $d2s
   else
-    let qon = $qs
+    let qon1 = $d1s
+    let qon2 = $d2s
   end
   let okw = okw and $oks
   destroy $tp
 end
-let qnet = (qon - qoff)/2
 let iup = $iup
 let idn = $idn
 let okp = okw and (iup gt 1) and (idn gt 1)
 if okp
-  let ip = iup
-  if qnet gt 0
-    let ip = idn
+  let spo = 0
+  foreach k 1 2
+    let qnet = qon$k - qoff$k
+    let ip = iup
+    if qnet gt 0
+      let ip = idn
+    end
+    let spk = qnet*1e18/ip
+    if abs(spk) gt abs(spo)
+      let spo = spk
+    end
   end
-  let spo = qnet*1e18/ip
   set spos = "$&spo"
 end
 let kv = (fhi - flo)/2.7/1e6

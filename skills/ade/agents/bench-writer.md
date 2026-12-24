@@ -83,7 +83,8 @@ runs during the measurement couples more charge into `vctrl` than the pump
 leaves there. Take the running charge averaged over one VCO period before
 and after the pulses, both periods starting at a rising edge; take off the
 same difference from a run with no pulses; divide by the measured pump
-current (`blocks/pll/analog/layout_ref/pll_analog_pex_tb.cir`).
+current. Measure once pulse pairs in a row agree, not at the first one, and
+check that the VCO starts at that `vctrl` (`blocks/pll/analog/layout_ref/pll_analog_pex_tb.cir`).
 
 A jitter or phase-noise bench built on ngspice `trnoise`:
 

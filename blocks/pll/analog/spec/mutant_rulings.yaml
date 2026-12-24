@@ -163,10 +163,10 @@ below_spread:
   - id: xMN_UPI_size_doubled_w
     netlist_line: "XMN_UPI up_b pfd_up vss vss nfet_03v3 w=1e-6 l=2.8e-7"
     measure: cp_overlap_net_charge_fc
-    delta: 0.019934
+    delta: 0.011525
     sigma: 0
     ruling: "a delegate on the person's redirect (Slack ts 1791072039.428359), 2026-10-07 — not the person's own ruling"
-    evidence: "xMN_UPI: w doubled: largest move on a non-near-zero tt measure is 1.99% (cp_overlap_net_charge_fc), under the 2% spread floor; no mc sigma yet, so every measure is held to 2%."
+    evidence: "xMN_UPI: w doubled: largest move on a non-near-zero tt measure was 1.99% (cp_overlap_net_charge_fc at a 10 ps step; 1.15% at the 4 ps the bench runs now), under the 2% spread floor; no mc sigma yet, so every measure is held to 2%."
   - id: xMP_ENB_connection_removed
     netlist_line: "XMP_ENB vbp pll_en vdd vdd pfet_03v3 w=1e-6 l=2.8e-7"
     measure: ol_fc_pn16_nopad_khz
