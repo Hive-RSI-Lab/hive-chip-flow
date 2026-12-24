@@ -1505,3 +1505,130 @@ def test_a_loaded_box_keeps_the_floor_and_the_gate_says_its_pace(
     check_mc.main(["--workspace", str(ws), "--jobs", "1"])
     serial = json.loads(capsys.readouterr().out)
     assert serial["groups"] == out["groups"]
+
+
+# --- the written deck, read back (mc_par_mismatch) --------------------------
+
+PAR_NETLIST = """\
+.subckt unit d
+XM d d 0 0 nfet_03v3 w=2u l=1u
+.ends
+.subckt mirror c b e d
+XQ c b e pnp_10p00x10p00 m=8
+XU d unit m=4
+.ends
+"""
+PAR_BENCH = "XDUT c b e d mirror\n"
+
+
+def _written(netlist: str, bench: str = PAR_BENCH) -> list[str]:
+    """The texts of the MC deck the gate would write for these two."""
+    return [check_mc.mc_rewrite(netlist, [bench])[0],
+            check_mc.mc_rewrite(bench, [netlist])[0]]
+
+
+def _skip_pnp(monkeypatch):
+    """Plant a rewriter regression: pnp_ models are no longer rewritten,
+    while the read-back still knows they need par."""
+    real = check_mc.add_par_for_multiplier
+
+    def broken(text, others=()):
+        new, done = real(text, others)
+        return re.sub(r"(?m)^(\S+ .*\bpnp_\S+.*?)\s+par=\S+", r"\1", new), done
+    monkeypatch.setattr(check_mc, "add_par_for_multiplier", broken)
+
+
+def test_carried_and_flat_multipliers_give_no_par_mismatch():
+    texts = _written(PAR_NETLIST)
+    assert "m=8 par=8" in texts[0] and "mc_mult=4" in texts[0]
+    assert check_mc.par_mismatches(texts) == []
+    # and the walk did reach both: as written, both are wrong
+    rows = check_mc.par_mismatches([PAR_NETLIST, PAR_BENCH])
+    assert [(r["path"].lower(), r["multiplier"], r["par"]) for r in rows] \
+        == [("xdut.xq", 8, 1), ("xdut.xu.xm", 4, 1)]
+
+
+def test_rewriter_that_skips_pnp_is_named(monkeypatch):
+    _skip_pnp(monkeypatch)
+    rows = check_mc.par_mismatches(_written(PAR_NETLIST))
+    assert [(r["path"].lower(), r["model"], r["multiplier"], r["par"])
+            for r in rows] == [("xdut.xq", "pnp_10p00x10p00", 8, 1)]
+
+
+@pytest.mark.parametrize("par, side", [("2", "pessimistic"),
+                                       ("32", "optimistic")])
+def test_par_written_by_hand_that_is_not_m_is_named(par, side):
+    rows = check_mc.par_mismatches(
+        [f"XM1 d g s b nfet_03v3 w=1u l=1u m=8 par={par}\n"])
+    assert [(r["path"].lower(), r["multiplier"], r["par"]) for r in rows] \
+        == [("xm1", 8, float(par))]
+    v = check_mc.par_mismatch_violation(rows[0], "b.cir")
+    assert v["kind"] == "mc_par_mismatch" and v["severity"] == "error"
+    assert "2x" in v["msg"] or "0.5x" in v["msg"]
+    assert side in v["msg"]
+
+
+def test_par_mismatch_leaves_out_an_undefined_subckt_and_ends_on_recursion():
+    assert check_mc.par_mismatches(["XE a elsewhere m=4\n"]) == []
+    assert check_mc.par_mismatches(_written(
+        ".subckt a d\nXB d b\nXM d d 0 0 nfet_03v3 w=2u l=1u\n.ends\n"
+        ".subckt b d\nXA d a\n.ends\n", "XU z a m=2\n")) == []
+
+
+def test_subckt_that_declares_m_itself_is_not_multiplied_twice():
+    net = (".subckt unit d m=1\n"
+           "XM d d 0 0 nfet_03v3 w=2u l=1u m={m}\n.ends\n")
+    texts = _written(net, "XU a unit m=4\n")
+    assert "mc_mult" not in "".join(texts)
+    assert check_mc.par_mismatches(texts) == []
+
+
+def test_unresolved_par_is_reported_without_a_made_up_number():
+    # the same unknown on both sides is equal whatever it is
+    assert check_mc.par_mismatches(
+        ["XM1 d g s b nfet_03v3 m={zz} par={zz}\n"]) == []
+    rows = check_mc.par_mismatches(["XM1 d g s b nfet_03v3 m={zz} par=2\n"])
+    assert [(r["multiplier"], r["par"]) for r in rows] == [(None, None)]
+    assert "cannot be shown equal" in \
+        check_mc.par_mismatch_violation(rows[0], "b.cir")["msg"]
+
+
+@pytest.mark.parametrize("fault", ["hand_par", "rewriter"])
+def test_par_mismatch_fails_the_gate_before_anything_is_simulated(
+        tmp_path, monkeypatch, capsys, fault):
+    ws = make_ws(tmp_path, "mc: {enabled: true, runs: 60, yield_min: 0.9}\n")
+    net = PAR_NETLIST if fault == "rewriter" else PAR_NETLIST.replace(
+        "m=8", "m=8 par=2")
+    (ws / "netlist" / "mirror.cir").write_text(net, encoding="utf-8")
+    tb = ws / "tb" / "mirror_tb.cir"
+    tb.write_text(tb.read_text().replace(
+        "vdd vdd 0", PAR_BENCH + "vdd vdd 0"), encoding="utf-8")
+    if fault == "rewriter":
+        _skip_pnp(monkeypatch)
+    monkeypatch.setattr(sim_run, "EDA_BIN", make_fake_eda(tmp_path, passing()))
+    code, out = run_mc(ws, capsys)
+    assert code == 1, out
+    assert kinds_of(out) == {"mc_par_mismatch"}
+    assert out["applicable"] is True and out["samples"] == 0
+    assert "xdut.xq" in out["violations"][0]["msg"].lower()
+
+
+def _shipped_workspaces():
+    return sorted({p.parent.parent for root in ("blocks", "corpus")
+                   for p in (REPO / root).glob("**/netlist/*.cir")
+                   if (p.parent.parent / "tb").is_dir()})
+
+
+def test_no_shipped_deck_has_a_par_mismatch():
+    spaces = _shipped_workspaces()
+    assert len(spaces) >= 9
+    for ws in spaces:
+        benches = [b.read_text(encoding="utf-8")
+                   for b, _ in sim_run.find_benches(ws)]
+        for net in (ws / "netlist").glob("*.cir"):
+            text = net.read_text(encoding="utf-8")
+            copy = check_mc.mc_rewrite(text, benches)[0]
+            for bench in benches:
+                assert check_mc.par_mismatches(
+                    [copy, check_mc.mc_rewrite(bench, [text])[0]],
+                    sim_run.load_sizing(ws)) == [], ws

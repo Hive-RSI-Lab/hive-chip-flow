@@ -28,6 +28,10 @@ When `mc.enabled: true`:
    netlist where every multiplied device also carries `par=N`, carried down
    through `m=N` subckts (add_par_for_multiplier; listed in `par_added`; a
    subckt defined outside the netlist and bench is listed `unhandled`).
+   The written decks are then read back, expanded from the bench down: a
+   device whose `par` is not its total multiplier (a `par` the netlist
+   writes that differs from its `m`, or a rewrite that missed one) is
+   `mc_par_mismatch`, an error reported before anything is simulated.
    The ngspice deck sets every resistor's `mis_r=0`; the copy writes the
    PDK's Xyce Pelgrom term on each nplus_u/pplus_u/npolyf_u/ppolyf_u
    instance (add_resistor_mismatch, RES_MISMATCH; listed in
@@ -105,10 +109,12 @@ yield.
 from __future__ import annotations
 
 import argparse
+import ast
 import collections
 import hashlib
 import json
 import math
+import operator
 import os
 import re
 import shutil
@@ -128,6 +134,7 @@ import checklib  # noqa: E402
 import corners as corners_mod  # noqa: E402
 import sim_run  # noqa: E402
 import rulingslib  # noqa: E402
+import netlistlib  # noqa: E402
 import padlib  # noqa: E402
 import simlib  # noqa: E402
 import speclib  # noqa: E402
@@ -281,9 +288,15 @@ def _set_par(lines: list[str], group: list[int], value: str) -> None:
     _append_param(lines, group, f"par={value}")
 
 
+def _no_def() -> dict:
+    return {"mos": False, "calls": set(), "own_m": False}
+
+
 def _subckt_blocks(text: str) -> tuple[dict, list]:
-    """Walk one netlist or bench: ({subckt name: {mos, calls}}, [(enclosing
-    subckt or None, line group)] for its `X` instances and .subckt lines)."""
+    """Walk one netlist or bench: ({subckt name: {mos, calls, own_m}},
+    [(enclosing subckt or None, line group)] for its `X` instances and
+    .subckt lines). `own_m`: the header declares `m`, so ngspice hands an
+    instance's `m=N` over as that parameter and multiplies nothing itself."""
     lines = text.split("\n")
     defs: dict[str, dict] = {}
     walk: list = []
@@ -293,7 +306,8 @@ def _subckt_blocks(text: str) -> tuple[dict, list]:
         word = head[0].lower() if head else ""
         if word == ".subckt" and len(head) > 1:
             stack.append(head[1].lower())
-            defs.setdefault(stack[-1], {"mos": False, "calls": set()})
+            d = defs.setdefault(stack[-1], _no_def())
+            d["own_m"] = d["own_m"] or "m" in _all_params(group, lines)
             walk.append((None, group))
         elif word == ".ends":
             if stack:
@@ -317,18 +331,19 @@ def _carriers(texts: list[str]) -> tuple[set[str], dict]:
     depth, over every text the deck includes (a bench may multiply a subckt
     its netlist defines). Also returns the joined definitions."""
     defs: dict[str, dict] = {}
-    roots: set[str] = set()
+    called: set[str] = set()
     for text in texts:
         found, walk = _subckt_blocks(text)
         for name, d in found.items():
-            have = defs.setdefault(name, {"mos": False, "calls": set()})
+            have = defs.setdefault(name, _no_def())
             have["mos"] = have["mos"] or d["mos"]
+            have["own_m"] = have["own_m"] or d["own_m"]
             have["calls"] |= d["calls"]
         lines = text.split("\n")
         for _, group in walk:
             inst = _instance(group, lines)
             if inst and _multiplier(inst[2]) is not None:
-                roots.add(inst[1].lower())
+                called.add(inst[1].lower())
 
     def closure(start: set[str], edges) -> set[str]:
         seen, todo = set(), list(start)
@@ -339,7 +354,8 @@ def _carriers(texts: list[str]) -> tuple[set[str], dict]:
                 todo.extend(edges(name))
         return seen
 
-    reached = closure(roots & set(defs),
+    roots = {n for n in called & set(defs) if not defs[n]["own_m"]}
+    reached = closure(roots,
                       lambda n: defs[n]["calls"] & set(defs))
     holds_mos = {n for n in defs if any(
         defs[c]["mos"] for c in closure(
@@ -359,7 +375,9 @@ def add_par_for_multiplier(text: str, others: Iterable[str] = ()
     device (a carrier, see _carriers) takes a MULT_PARAM parameter, the
     instance sets it to N, nested instances multiply it, and each inner one gets
     par={MULT_PARAM*<own par or m>}. An instance that already writes `par`
-    is left as it is.
+    is left as it is. A subckt whose header declares `m` gets the instance's
+    `m=N` as that parameter, unmultiplied, so its devices' own `m={m}` already
+    says it and no carrier is made of it.
 
     `others` are the other texts of the same deck, read only to find what
     is multiplied and defined across them. Returns (new text, [{instance,
@@ -379,6 +397,8 @@ def add_par_for_multiplier(text: str, others: Iterable[str] = ()
             continue
         name, model, params = _instance(group, lines)
         mval = _multiplier(params)
+        if defs.get(model.lower(), {}).get("own_m"):
+            mval = None
         carried = inside in carriers
         where = {"subckt": inside} if carried else {}
         if _PAR_MODEL_RE.match(model):
@@ -542,6 +562,186 @@ def mc_netlist(netlist_path: Path, out_dir: Path, others: Iterable[str] = ()
     copy = out_dir / f"{netlist_path.stem}__mc_par{netlist_path.suffix}"
     copy.write_text(new_text, encoding="utf-8")
     return copy, done, res
+
+
+# --- the written deck, read back --------------------------------------------
+# The rewrite above is text surgery; what the PDK's mismatch term sees is the
+# `par` each device ends up with. par_mismatches() reads the written copies
+# the way ngspice does - subckts expanded from the bench's instances down,
+# parameters resolved in the caller's scope - and holds each multiplied
+# device's `par` to its total multiplier.
+_CALLS = {"int": math.trunc, "floor": math.floor, "ceil": math.ceil,
+          "nint": round, "min": min, "max": max, "abs": abs,
+          "sqrt": math.sqrt}
+_BINOPS = {ast.Add: operator.add, ast.Sub: operator.sub,
+           ast.Mult: operator.mul, ast.Div: operator.truediv,
+           ast.Pow: operator.pow}
+_SCALED_RE = re.compile(
+    r"(?<![\w.])((?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?[a-z]*)")
+
+
+def _stand_in(*what) -> float:
+    """A fixed number between 1 and 2 for something this gate cannot resolve
+    (a PDK parameter, a `{{TOKEN}}`): the same thing gets the same number, so
+    `m={k} par={k}` still agree and `m={k} par=2` do not."""
+    digest = hashlib.sha256(repr(what).encode()).digest()
+    return 1 + int.from_bytes(digest[:6], "big") / 2**48
+
+
+class _Scope:
+    """The parameters visible at one level of the expanded deck: `values`
+    are known, `exprs` are read on demand, and the rest is the caller's
+    (ngspice looks a name up through the enclosing instances)."""
+
+    def __init__(self, exprs: dict, values: dict | None = None,
+                 parent: _Scope | None = None, salt: int = 0):
+        self.exprs, self.values = exprs, dict(values or {})
+        self.parent, self.open = parent, set()
+        self.salt = parent.salt if parent else salt
+
+    def unknown(self, *what) -> float:
+        return _stand_in(self.salt, *what)
+
+    def name(self, name: str) -> float:
+        if name in self.values:
+            return self.values[name]
+        if name in self.exprs and name not in self.open:
+            self.open.add(name)
+            self.values[name] = self.value(self.exprs[name])
+            self.open.discard(name)
+            return self.values[name]
+        return self.parent.name(name) if self.parent else self.unknown(name)
+
+    def value(self, text: str) -> float:
+        code = re.sub(r"\{\{\s*(\w+)\s*\}\}", r"token__\1", str(text))
+        code = code.strip().strip("'{}").strip().lower().replace("^", "**")
+        code = _SCALED_RE.sub(
+            lambda m: (m.group(1) if (v := netlistlib.spice_number(m.group(1)))
+                       is None else repr(v)), code)
+        try:
+            return float(self._eval(ast.parse(code, mode="eval").body))
+        except (SyntaxError, TypeError, ValueError, ArithmeticError):
+            return self.unknown(code, [self.name(n) for n in
+                                       re.findall(r"\b[a-z_]\w*", code)])
+
+    def _eval(self, node):
+        if isinstance(node, ast.Constant):
+            return float(node.value)
+        if isinstance(node, ast.Name):
+            return self.name(node.id)
+        if isinstance(node, ast.BinOp) and type(node.op) in _BINOPS:
+            return _BINOPS[type(node.op)](self._eval(node.left),
+                                          self._eval(node.right))
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+            return -self._eval(node.operand)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            args = [self._eval(a) for a in node.args]
+            known = _CALLS.get(node.func.id)
+            return known(*args) if known else self.unknown(node.func.id, args)
+        raise ValueError(ast.dump(node))
+
+
+def _deck_tree(texts: Iterable[str]) -> tuple[dict, dict]:
+    """The deck's subckts, {name: {params, calls}}, and the same two for its
+    top level: `params` the header defaults and `.param` lines, `calls` the
+    `X` instances as (name, model, every parameter)."""
+    subs: dict[str, dict] = {}
+    top: dict = {"params": {}, "calls": [], "header": set()}
+    for text in texts:
+        lines = text.split("\n")
+        stack = [top]
+        for group in _logical_lines(text):
+            head = lines[group[0]].split()
+            word = head[0].lower() if head else ""
+            if word == ".subckt" and len(head) > 1:
+                params = _all_params(group, lines)
+                stack.append({"params": params, "calls": [],
+                              "header": set(params)})
+                subs[head[1].lower()] = stack[-1]
+            elif word == ".ends" and len(stack) > 1:
+                stack.pop()
+            elif word == ".param":
+                stack[-1]["params"].update(_all_params(group, lines))
+            elif (inst := _instance(group, lines)) is not None:
+                stack[-1]["calls"].append(
+                    (inst[0], inst[1].lower(), _all_params(group, lines)))
+    return subs, top
+
+
+def par_mismatches(texts: Iterable[str], sizing: dict | None = None
+                   ) -> list[dict]:
+    """Every device in this written deck (the netlist copy and one bench)
+    whose PDK mismatch term reads `par` and whose `par` is not its total
+    multiplier: its own `m` times the `m` of each instance above it. Returns
+    [{path, model, multiplier, par, wrote, devices}], one per written
+    instance and pair of values: `devices` counts the expanded ones, `wrote`
+    is the text of its m and par, and the two numbers are None when they
+    hang on something this gate cannot resolve.
+
+    Only what the deck instantiates is read. A subckt defined outside these
+    texts cannot be read; add_par_for_multiplier lists it `unhandled`."""
+    subs, top = _deck_tree(texts)
+    given = {str(k).lower(): str(v["value"] if isinstance(v, dict) else v)
+             for k, v in (sizing or {}).items()}
+
+    def walk(level: dict, where: str, scope: _Scope, mult: float,
+             path: tuple, above: tuple):
+        for name, model, params in level["calls"]:
+            own = scope.value(params.get("m", "1"))
+            here = (*path, name)
+            if _PAR_MODEL_RE.match(model):
+                yield (where, here, model, params, mult * own,
+                       scope.value(params.get("par", "1")))
+            elif model in subs and model not in above:
+                sub = subs[model]
+                yield from walk(
+                    sub, model, _Scope(sub["params"], {
+                        k: scope.value(v) for k, v in params.items()}, scope),
+                    mult if "m" in sub["header"] else mult * own,
+                    here, (*above, model))
+
+    # Walked twice with other stand-ins: a value that moves between the two
+    # was never resolved, and must not be printed as a number.
+    first, second = (
+        walk(top, "", _Scope({**top["params"], **given}, salt=salt), 1.0,
+             (), ()) for salt in (0, 1))
+    found: dict[tuple, dict] = {}
+    for (where, here, model, params, total, par), (*_, total2, par2) in zip(
+            first, second):
+        if math.isclose(par, total, rel_tol=1e-6):
+            continue
+        known = total == total2 and par == par2
+        key = (where, here[-1], round(total, 6), round(par, 6))
+        found.setdefault(key, {
+            "path": ".".join(here), "model": model,
+            "multiplier": round(total, 6) if known else None,
+            "par": round(par, 6) if known else None,
+            "wrote": f"m={params.get('m', 1)} par={params.get('par', 1)}",
+            "devices": 0})["devices"] += 1
+    return list(found.values())
+
+
+def par_mismatch_violation(row: dict, bench: str) -> dict:
+    """The mc_par_mismatch finding for one par_mismatches row."""
+    mult, par = row["multiplier"], row["par"]
+    if mult is None:
+        said = (f"carries {row['wrote']}, and that par cannot be shown equal "
+                "to its total multiplier")
+    else:
+        said = f"is {mult:g} device(s) in parallel but carries par={par:g}"
+        if mult > 0 and par > 0:
+            said += (f": its mismatch sigma would come out "
+                     f"{math.sqrt(mult / par):.3g}x the real one ("
+                     f"{'pessimistic' if mult > par else 'optimistic'})")
+    also = (f" ({row['devices']} devices the same way)"
+            if row["devices"] > 1 else "")
+    return checklib.violation(
+        "mc", "error", None, None, "mc_par_mismatch",
+        [row["path"], row["model"], bench],
+        f"in the Monte Carlo deck of {bench}, {row['path']} "
+        f"({row['model']}) {said}{also}. Drop the `par` the netlist writes, "
+        "or set it to the total multiplier; if the netlist writes none, "
+        "check_mc's own rewrite is wrong. Nothing was simulated", "check_mc")
 
 
 # --- statistics ------------------------------------------------------------
@@ -1176,6 +1376,20 @@ def run(argv=None):
                 "file": bench_path.name, "stem": bench_path.stem,
                 "condition": condition, "bounds": mine,
                 "text": template_text})
+
+    # Read the written decks back before anything runs: a device whose `par`
+    # is not its multiplier gives every sample below the wrong sigma.
+    written = mc_net.read_text(encoding="utf-8")
+    wrong = {}
+    for b in benches:
+        for row in par_mismatches([written, b["text"]], sizing):
+            wrong.setdefault((row["path"], row["wrote"]),
+                             par_mismatch_violation(row, b["file"]))
+    if wrong:
+        return checklib.report(
+            SCRIPT, ws / "netlist", list(wrong.values()), top=top,
+            applicable=True, samples=0, par_added=par_added,
+            res_mismatch=res_mismatch), args.out
 
     # The worst PVT corner: sim_pvt's own sweep (spec_sweep, the same
     # corner set, scope-outs pinned), run nominal - mismatch off - here,
