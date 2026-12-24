@@ -1,0 +1,161 @@
+{
+ "run": "ttgf0p2-rings",
+ "source": "https://github.com/mattvenn/ttgf0p2-vgaringosc-measurements at 620edf2, Matt Venn, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); medians of the runs in its div8 sweeps, reformatted; 3.300 V core, room temperature not controlled",
+ "points": [
+  {
+   "measure": "f_inv2x161_mhz",
+   "value": 23.7182,
+   "die": "chip1",
+   "vdd": 3.3,
+   "temp_c": 25,
+   "reps": 3
+  },
+  {
+   "measure": "f_inv2x97_mhz",
+   "value": 35.9612,
+   "die": "chip1",
+   "vdd": 3.3,
+   "temp_c": 25,
+   "reps": 3
+  },
+  {
+   "measure": "f_inv2x65_mhz",
+   "value": 49.8658,
+   "die": "chip1",
+   "vdd": 3.3,
+   "temp_c": 25,
+   "reps": 3
+  },
+  {
+   "measure": "f_inv2x49_mhz",
+   "value": 60.2452,
+   "die": "chip1",
+   "vdd": 3.3,
+   "temp_c": 25,
+   "reps": 3
+  },
+  {
+   "measure": "f_inv2x41_mhz",
+   "value": 69.36,
+   "die": "chip1",
+   "vdd": 3.3,
+   "temp_c": 25,
+   "reps": 3
+  },
+  {
+   "measure": "f_inv2x33_mhz",
+   "value": 77.6916,
+   "die": "chip1",
+   "vdd": 3.3,
+   "temp_c": 25,
+   "reps": 3
+  },
+  {
+   "measure": "f_inv2x25_mhz",
+   "value": 98.2752,
+   "die": "chip1",
+   "vdd": 3.3,
+   "temp_c": 25,
+   "reps": 3
+  },
+  {
+   "measure": "f_inv2x21_mhz",
+   "value": 108.944,
+   "die": "chip1",
+   "vdd": 3.3,
+   "temp_c": 25,
+   "reps": 3
+  },
+  {
+   "measure": "f_inv2x17_mhz",
+   "value": 125.5192,
+   "die": "chip1",
+   "vdd": 3.3,
+   "temp_c": 25,
+   "reps": 3
+  },
+  {
+   "measure": "f_inv2x13_mhz",
+   "value": 143.5136,
+   "die": "chip1",
+   "vdd": 3.3,
+   "temp_c": 25,
+   "reps": 3
+  },
+  {
+   "measure": "f_inv2x9_mhz",
+   "value": 160.6612,
+   "die": "chip1",
+   "vdd": 3.3,
+   "temp_c": 25,
+   "reps": 3
+  },
+  {
+   "measure": "f_inv2x7_mhz",
+   "value": 176.8144,
+   "die": "chip1",
+   "vdd": 3.3,
+   "temp_c": 25,
+   "reps": 3
+  },
+  {
+   "measure": "f_inv2x5_mhz",
+   "value": 196.2248,
+   "die": "chip1",
+   "vdd": 3.3,
+   "temp_c": 25,
+   "reps": 3
+  },
+  {
+   "measure": "f_inv2x3_mhz",
+   "value": 220.5104,
+   "die": "chip1",
+   "vdd": 3.3,
+   "temp_c": 25,
+   "reps": 3
+  },
+  {
+   "measure": "f_inv4x5_mhz",
+   "value": 77.2084,
+   "die": "chip1",
+   "vdd": 3.3,
+   "temp_c": 25,
+   "reps": 3,
+   "count": false,
+   "why": "this chip's clksel2[1] pin is shorted to ground, so another ring was running"
+  },
+  {
+   "measure": "f_inv1x5_mhz",
+   "value": 319.5832,
+   "die": "chip1",
+   "vdd": 3.3,
+   "temp_c": 25,
+   "reps": 3
+  },
+  {
+   "measure": "f_inv4x5_mhz",
+   "value": 206.432,
+   "die": "chip2",
+   "vdd": 3.3,
+   "temp_c": 25,
+   "reps": 3,
+   "note": "the author marks this ring unconfirmed: irregular divided output"
+  },
+  {
+   "measure": "f_inv1x5_mhz",
+   "value": 312.038,
+   "die": "chip2",
+   "vdd": 3.3,
+   "temp_c": 25,
+   "reps": 3
+  },
+  {
+   "measure": "f_inv2x3_mhz",
+   "value": 215.991,
+   "die": "chip2",
+   "vdd": 3.3,
+   "temp_c": 25,
+   "reps": 3
+  }
+ ]
+}
