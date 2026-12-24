@@ -446,10 +446,12 @@ def test_ade_release_refuses_after_netlist_edit(tmp_path, capsys):
     assert code == 1, out
     # pex_sim and em_ir read the reference netlist for the extracted
     # cell's pins, erc for each finding's schematic refdes, layout_match
-    # for the matched devices' terminals
-    assert not_ready_gates(out) == {"netlist_lint", "sim_tt", "sim_pvt",
-                                    "bench_strength", "lvs", "pex_sim",
-                                    "em_ir", "erc", "layout_match"}, out
+    # for the matched devices' terminals, drc for the antenna check's port
+    # names, spec_lint for the pins the spec must name
+    assert not_ready_gates(out) == {"spec_lint", "netlist_lint", "sim_tt",
+                                    "sim_pvt", "bench_strength", "drc", "lvs",
+                                    "pex_sim", "em_ir", "erc",
+                                    "layout_match"}, out
 
 
 def test_ade_release_owes_mc_when_the_spec_asks_for_it(tmp_path, capsys):

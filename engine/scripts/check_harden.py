@@ -690,6 +690,17 @@ def timeout_source(cli_value, environ=os.environ) -> str:
             "pass --timeout-s to raise")
 
 
+def recorded_run(path: Path) -> tuple[str, dict | str | None]:
+    """The gate a record is of, and the record: None with no file,
+    "unreadable" when it does not parse."""
+    try:
+        record = json.loads(path.read_text(encoding="utf-8")) \
+            if path.is_file() else None
+    except (OSError, ValueError):
+        record = "unreadable"
+    return path.stem.removeprefix("gate-"), record
+
+
 def run(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--workspace", required=True, help="block workspace")
@@ -944,12 +955,7 @@ def run(argv=None):
     if qor is not None:
         prev_path = Path(args.baseline) if args.baseline else \
             ws / "reports" / "recorded" / "gate-harden.json"
-        recorded = prev_path.stem.removeprefix("gate-")
-        try:
-            prev = json.loads(prev_path.read_text(encoding="utf-8")) \
-                if prev_path.is_file() else None
-        except (OSError, ValueError):
-            prev = "unreadable"
+        recorded, prev = recorded_run(prev_path)
         qor_diff = qorlib.baseline_diff(prev, qor)
         if qor_diff["baseline"] == "no_qor":
             # #556: a passing baseline from before #65 holds no QoR, so

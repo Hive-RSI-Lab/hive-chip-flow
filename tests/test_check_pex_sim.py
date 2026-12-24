@@ -2218,6 +2218,50 @@ def test_a_measure_steady_under_the_half_step_passes_and_records_both_runs(
     assert sh["tolerance"] == 0.005 and sh["runs"][0]["moved"] == []
 
 
+def test_the_half_step_run_gets_twice_the_limit(unlaunchable_eda, tmp_path,
+                                                monkeypatch):
+    """Half the max step is twice the time points: a bench that fits the
+    limit at its own step must not be refused for the rerun's length."""
+    import layoutlib
+    ws = unlaunchable_eda
+    _rc_extract(monkeypatch)
+    _blk(ws)
+    _tran_bench(ws, ".tran 1p 20n\n", {"f": {"min": 1, "max": 3}})
+    limits = {}
+
+    def sim(bench, cwd, timeout, failed_measures):
+        limits["__half_step" in bench.name] = timeout
+        return "f = 2.0\n"
+    monkeypatch.setattr(layoutlib, "run_ngspice", sim)
+    code, out = run_json(["--workspace", str(ws), "--timeout", "30"], tmp_path)
+    assert code == 0, out
+    assert limits == {False: 30.0, True: 60.0}
+
+
+def test_a_half_step_run_past_its_limit_is_a_refusal(unlaunchable_eda,
+                                                     monkeypatch, capsys):
+    import subprocess
+
+    import layoutlib
+    ws = unlaunchable_eda
+    _rc_extract(monkeypatch)
+    _blk(ws)
+    _tran_bench(ws, ".tran 1p 20n\n", {"f": {"min": 1, "max": 3}})
+
+    def sim(bench, cwd, timeout, failed_measures):
+        if "__half_step" in bench.name:
+            raise layoutlib.LayoutError("timed out") from (
+                subprocess.TimeoutExpired("ngspice", timeout))
+        return "f = 2.0\n"
+    monkeypatch.setattr(layoutlib, "run_ngspice", sim)
+    code, out = run_err(["--workspace", str(ws), "--timeout", "30"], capsys)
+    assert code == 2, out
+    assert ("2 times its 30 s limit, the one sim_timeout_s or --timeout sets"
+            in out["remediation"])
+    assert "60 s limit" in out["remediation"]
+    assert "sim_timeout_s: {pex_sim: <seconds>}" in out["remediation"]
+
+
 def test_a_measure_zero_at_one_step_only_is_unconverged(
         unlaunchable_eda, tmp_path, monkeypatch):
     import layoutlib

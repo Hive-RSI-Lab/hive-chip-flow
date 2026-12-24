@@ -224,7 +224,7 @@ PLANTED = {
     "top/macros .subckt": (
         lambda ws: (lambda: _w(ws / "top" / "macros" / "blk_analog.spice",
                                ".subckt blk_analog x\n.ends\n")),
-        {"top_lvs", "top_erc", "top_stress"}),
+        {"top_lvs", "top_erc", "top_stress", "release"}),
     # #164: precheck copies the LEF into its design dir and release stages
     # it; release archives the SDF and SPEF, and top_stress loads each
     # output from the SPEF (#329)
@@ -274,10 +274,28 @@ PLANTED = {
         lambda ws: (lambda: _w(ws / "digital" / "harden" / "runs" / "run" /
                                "final" / "sdc" / "d.sdc", "D2")),
         {"cosim"}),
+    "top/spec/spec.yaml": (
+        lambda ws: (lambda: _w(ws / "top" / "spec" / "spec.yaml",
+                               "top: blk2\n")),
+        {"top_drc", "top_lvs", "top_erc", "top_stress", "precheck",
+         "release"}),
     "top powered netlist": (
         lambda ws: (lambda: _w(ws / "top" / "harden" / "runs" / "run" /
                                "final" / "pnl" / "t.v", "N2")),
-        {"top_lvs", "top_erc", "top_stress"}),
+        {"top_lvs", "top_erc", "top_stress", "precheck", "release"}),
+    # #400: the rest of what release stages into the shuttle tree
+    "top/harden/info.yaml": (
+        lambda ws: (lambda: _w(ws / "top" / "harden" / "info.yaml", "a: 1\n")),
+        {"release"}),
+    "docs/info.md": (
+        lambda ws: (lambda: _w(ws / "docs" / "info.md", "about\n")),
+        {"release"}),
+    "LICENSE": (
+        lambda ws: (lambda: _w(ws / "LICENSE", "terms\n")),
+        {"release"}),
+    "a file under tt/": (
+        lambda ws: (lambda: _w(ws / "tt" / "docs" / "info.md", "about\n")),
+        {"release"}),
 }
 
 
@@ -336,7 +354,8 @@ def test_a_model_byte_stales_the_ade_sims_not_spec_lint(tmp_path, pdk):
                              "drc"))
     stale = stale_after(ws, lambda: _w(
         pdk / "libs.tech/ngspice/sm141064.ngspice", ".model nfet_03v3 pmos\n"))
-    assert stale == {"sim_tt", "mc"}
+    # netlist_lint loads the sized netlist into ngspice on the models
+    assert stale == {"netlist_lint", "sim_tt", "mc"}
 
 
 def test_a_liberty_byte_stales_synth_timing_harden_not_lint(tmp_path, pdk):

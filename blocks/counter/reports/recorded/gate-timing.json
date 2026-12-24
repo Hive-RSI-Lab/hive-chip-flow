@@ -315,7 +315,7 @@
      "c_ratio": 1.4042,
      "pins": 2,
      "magic_in_cell_c_ff": 0.4668,
-     "magic_c_less_pins_ff": 1.1649,
+     "magic_c_less_pins_ff": 1.1648,
      "c_ratio_less_pins": 0.9785,
      "rcx_r_ohm": 17.373,
      "magic_r_ohm": 19.799,
@@ -616,6 +616,6 @@
   "clock_jitter": null
  },
  "strength_at_start": 2,
- "recorded_ts": "2026-12-21T10:35:57",
- "attempts": 23
+ "recorded_ts": "2026-12-21T20:08:06",
+ "attempts": 24
 }

@@ -1,7 +1,7 @@
 {
  "skill": "vde",
  "block": "r2r_dac",
- "ts": "2026-12-21T10:41:40",
+ "ts": "2026-12-23T19:56:39",
  "pdk": {
   "name": "gf180mcuD",
   "open_pdks": "1689ac3f2dc763876eaf967227c7dfe831b031ae",
@@ -54,8 +54,8 @@
    "tool": "drc",
    "version": 1,
    "status": "pass",
-   "attempts": 27,
-   "ts": "2026-12-21T10:39:21",
+   "attempts": 28,
+   "ts": "2026-12-21T20:13:59",
    "inputs": {
     "harden": "harden_signoff:7998e345be7063299427b93a3fe5ab58d3a4c94bf20d4134eef4b0eb07bf2e86",
     "spec_yaml_sans_formal": "json_canonical_sans_formal:9e9f14b5081707356099aa8748b81b20b2ff8b7da4f932d97d0083f497e6c127",
@@ -103,8 +103,8 @@
    "tool": "glsim",
    "version": 1,
    "status": "pass",
-   "attempts": 28,
-   "ts": "2026-12-21T10:40:00",
+   "attempts": 29,
+   "ts": "2026-12-21T20:14:15",
    "inputs": {
     "harden": "harden_signoff:7998e345be7063299427b93a3fe5ab58d3a4c94bf20d4134eef4b0eb07bf2e86",
     "tb": "dir_text:04af66bc6eb7fca3a2248c8ba77586ee3233d41be6fc978dfde7a7fb936be615",
@@ -121,8 +121,8 @@
    "tool": "harden",
    "version": 1,
    "status": "pass",
-   "attempts": 41,
-   "ts": "2026-12-21T10:38:04",
+   "attempts": 42,
+   "ts": "2026-12-21T20:12:19",
    "inputs": {
     "rtl": "dir_text:860c50b565f75723f1b0e83db10b1d3a1344384904f2517c97529b5b50baee13",
     "harden_config": "json_canonical_sans_roots:24d12c8ed343cf4a4cf7b0368b8fcacb97168bc9deb0c642c7ab1d5b7ba6a92d",
@@ -164,8 +164,8 @@
    "tool": "lec",
    "version": 1,
    "status": "pass",
-   "attempts": 27,
-   "ts": "2026-12-21T10:40:07",
+   "attempts": 28,
+   "ts": "2026-12-21T20:14:26",
    "inputs": {
     "harden": "harden_signoff:7998e345be7063299427b93a3fe5ab58d3a4c94bf20d4134eef4b0eb07bf2e86",
     "rtl": "dir_text:860c50b565f75723f1b0e83db10b1d3a1344384904f2517c97529b5b50baee13",
@@ -199,8 +199,8 @@
    "tool": "lvs",
    "version": 1,
    "status": "pass",
-   "attempts": 26,
-   "ts": "2026-12-21T10:39:40",
+   "attempts": 27,
+   "ts": "2026-12-21T20:14:02",
    "inputs": {
     "harden": "harden_signoff:7998e345be7063299427b93a3fe5ab58d3a4c94bf20d4134eef4b0eb07bf2e86",
     "spec_yaml_sans_formal": "json_canonical_sans_formal:9e9f14b5081707356099aa8748b81b20b2ff8b7da4f932d97d0083f497e6c127",
@@ -237,8 +237,8 @@
    "tool": "precheck",
    "version": 1,
    "status": "pass",
-   "attempts": 26,
-   "ts": "2026-12-21T10:41:24",
+   "attempts": 27,
+   "ts": "2026-12-21T20:16:11",
    "inputs": {
     "harden": "harden_signoff:7998e345be7063299427b93a3fe5ab58d3a4c94bf20d4134eef4b0eb07bf2e86",
     "harden_info": "json_canonical:c6a49b39a5b8765eb8101ef5f05b270781902d54b2d164cb729052487c087c45",
@@ -327,8 +327,8 @@
    "tool": "timing",
    "version": 1,
    "status": "pass",
-   "attempts": 36,
-   "ts": "2026-12-21T10:39:50",
+   "attempts": 37,
+   "ts": "2026-12-21T20:12:32",
    "inputs": {
     "harden": "harden_signoff:7998e345be7063299427b93a3fe5ab58d3a4c94bf20d4134eef4b0eb07bf2e86",
     "spec_yaml_sans_formal": "json_canonical_sans_formal:9e9f14b5081707356099aa8748b81b20b2ff8b7da4f932d97d0083f497e6c127",
@@ -387,7 +387,7 @@
    "librelane_pdk": "f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7",
    "tt_support_tools": "a329b99ef7e38e8c7953c06e2a02fb94bf67dbdd",
    "gds": "harden/runs/run/final/gds/tt_um_r2r_dac_digital.gds",
-   "gds_sha256": "218bcd075c7ec4ae2603c8503d17b21b65802485df1947b1f6036d012a702f24",
+   "gds_sha256": "8d137875feab3c342deed9889a6c161579ec00cfc2f36f64b9e995519e956742",
    "lef": "harden/runs/run/final/lef/tt_um_r2r_dac_digital.lef",
    "lef_sha256": "56505371c45c847ad16c07e9ceb3008eafdaa7c96452368d110d630865f59024",
    "gl": "harden/runs/run/final/pnl/tt_um_r2r_dac_digital.pnl.v",
@@ -403,7 +403,7 @@
     "top_module": "tt_um_r2r_dac_digital",
     "pdk": "gf180mcuD",
     "gds_path": "gds/tt_um_r2r_dac_digital.gds",
-    "gds_sha256": "218bcd075c7ec4ae2603c8503d17b21b65802485df1947b1f6036d012a702f24",
+    "gds_sha256": "8d137875feab3c342deed9889a6c161579ec00cfc2f36f64b9e995519e956742",
     "lef_path": "lef/tt_um_r2r_dac_digital.lef",
     "lef_sha256": "56505371c45c847ad16c07e9ceb3008eafdaa7c96452368d110d630865f59024",
     "verilog_path": "gl/tt_um_r2r_dac_digital.v",
@@ -416,7 +416,7 @@
    "pin": "a329b99ef7e38e8c7953c06e2a02fb94bf67dbdd",
    "upstream_ref": "main",
    "head": "a329b99ef7e38e8c7953c06e2a02fb94bf67dbdd",
-   "generated_at": "2026-12-21T15:29:48+00:00",
+   "generated_at": "2026-12-22T01:10:42+00:00",
    "report": "reports/precheck_drift.json"
   },
   "signoff_tools": {
@@ -432,7 +432,7 @@
    }
   },
   "manifest": "release/manifest.json",
-  "manifest_sha256": "3cc86879dffb70e2cbfa879169e171b529b307769914d26c2f0c7088de3f6960"
+  "manifest_sha256": "daaf0811821b68d5a0d7d05c4e7a036c6141c23531265ac5c160869dc74ea0a3"
  },
- "attestation_sha256": "04df3bc9051f6a5fe85b4c60cad0bcb1875d355f0422141bf14040d48b078cb9"
+ "attestation_sha256": "9ee2aa95807a5464a261d77857cad6a01d1a5977f645f536cd0681ea36a078c3"
 }

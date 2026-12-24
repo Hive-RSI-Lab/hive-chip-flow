@@ -418,9 +418,11 @@ def test_only_clock_jitter_and_cover_points_are_optional_kinds():
     # reads the analog side's em_ir result, run from a bench in whichever of
     # the first two holds it, so a block keeps one of them, and a record
     # made before #700 read none of the three.
+    # docs_info, license_file, tt_files (#400): files a block may add for the
+    # Tiny Tapeout repo, which release stages when they are there.
     assert statelib.optional_kinds(statelib.load_map()) == {
         "clock_jitter", "cover_points", "analog_tb", "analog_layout_ref",
-        "analog_em_ir"}
+        "analog_em_ir", "docs_info", "license_file", "tt_files"}
 
 
 def test_gate_freshness_unknown_gate_never_fresh():

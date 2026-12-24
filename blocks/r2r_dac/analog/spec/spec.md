@@ -219,8 +219,8 @@ the H1 checkpoint, not a bound to widen.
 
 After extraction (magic, R and C), the PEX bench re-runs the settling and
 glitch measures at tt at least, to the same bounds (`post_layout_bounds`
-in spec.yaml; the H2 reviewer compares them to layout_ref/*.bounds.json by
-hand - nothing cross-checks them).
+in spec.yaml, which spec_lint holds equal to the bench's
+layout_ref/*.bounds.json).
 
 ## Layout and checks (for P5, from the brief)
 

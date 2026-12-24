@@ -45,7 +45,7 @@
   "top": "r2r_dac_digital",
   "run_tag": "run",
   "resumed": false,
-  "wall_s": 76.92,
+  "wall_s": 206.33,
   "signoff_metrics": {
    "antenna__violating__nets": {
     "value": 0,
@@ -299,12 +299,12 @@
     }
    },
    "config_sha256": "bdeb61490c86ee753764c8c89df36ac1ed0fd15e661d1561bcf86382e738ca05",
-   "resolved_sha256": "6fa587cc3725aaecf0694b87cc707ed3c4d906342c976da431a82b1ef1906c19",
-   "wall_s": 76.92
+   "resolved_sha256": "48687289dc8cf2c2c93325648993ac295ff381405d0ebbc3f5b71b032a2dff48",
+   "wall_s": 206.33
   },
   "qor_diff": {
    "baseline": "recorded",
-   "baseline_ts": "2026-12-21T11:32:18",
+   "baseline_ts": "2026-12-21T15:00:44",
    "summary": "no regressions in 124 compared metric(s)",
    "compared": 124,
    "regressions": [],
@@ -319,7 +319,7 @@
     "count_abs": 0
    },
    "qor_baseline": {
-    "recorded_ts": "2026-12-21T11:32:18",
+    "recorded_ts": "2026-12-21T15:00:44",
     "qor": {
      "metrics": {
       "die_area": 112783,
@@ -479,8 +479,8 @@
       }
      },
      "config_sha256": "bdeb61490c86ee753764c8c89df36ac1ed0fd15e661d1561bcf86382e738ca05",
-     "resolved_sha256": "e5df68ee837e72ebc266c4b61adb143aa0ccb9cde79b177fbcaa6d3b6d37e782",
-     "wall_s": 102.72
+     "resolved_sha256": "6fa587cc3725aaecf0694b87cc707ed3c4d906342c976da431a82b1ef1906c19",
+     "wall_s": 76.92
     }
    }
   },
@@ -652,29 +652,29 @@
   "power_feed": {
    "u_analog": {
     "corner": "ff_125c",
-    "current_from": "2026-12-21T06:34:30",
+    "current_from": "2026-12-22T00:35:52",
     "VPWR": {
-     "current_ma": 1.0133469641,
-     "ir_ma": 10.133469641,
+     "current_ma": 1.0133469639,
+     "ir_ma": 10.133469639,
      "taps": 2,
      "sources": 18,
-     "drop_mv": 9.350786269787152,
+     "drop_mv": 9.35078626794163,
      "wires_over": 0,
      "cuts_over": 0,
      "worst_wire": {
       "layer": "Metal1",
       "from_um": [
+       121.205,
+       266.56
+      ],
+      "to_um": [
        121.98,
        266.1375
       ],
-      "to_um": [
-       122.59,
-       266.56
-      ],
-      "ma": 0.046282682615562086,
+      "ma": 0.046282682606400574,
       "width_um": 0.22999999070707106,
       "limit_ma": 0.15409999377373762,
-      "ratio": 0.30034188504587583
+      "ratio": 0.30034188498642417
      },
      "worst_cut": {
       "cut": "via3",
@@ -683,19 +683,19 @@
        240.4
       ],
       "cuts": 15,
-      "ma": 0.3465962952969346,
+      "ma": 0.34659629522852864,
       "limit_ma": 2.6999999999999997,
-      "ratio": 0.12836899825812392
+      "ratio": 0.1283689982327884
      },
      "ir_v": 0.009517,
      "ir_limit_v": 0.165008
     },
     "VGND": {
-     "current_ma": 1.0220911215,
-     "ir_ma": 10.220911215,
+     "current_ma": 1.0220911213000001,
+     "ir_ma": 10.220911213,
      "taps": 2,
      "sources": 18,
-     "drop_mv": 9.056545177513396,
+     "drop_mv": 9.056545175741237,
      "wires_over": 0,
      "cuts_over": 0,
      "worst_wire": {
@@ -708,10 +708,10 @@
        178.46,
        87.64
       ],
-      "ma": 0.473037220152295,
+      "ma": 0.47303722005973203,
       "width_um": 2.799999632907292,
       "limit_ma": 1.8759997540478857,
-      "ratio": 0.25215206938679613
+      "ratio": 0.25215206933745554
      },
      "worst_cut": {
       "cut": "via3",
@@ -720,9 +720,9 @@
        87.64
       ],
       "cuts": 15,
-      "ma": 0.2992564542763099,
+      "ma": 0.2992564542177518,
       "limit_ma": 2.6999999999999997,
-      "ratio": 0.11083572380604073
+      "ratio": 0.11083572378435252
      },
      "ir_v": 0.009223,
      "ir_limit_v": 0.165008
@@ -737,15 +737,15 @@
   "analog_layout": "dir_text:0e70004ef7ec01fff4a595cd07d638e11de9e4cc13b19173de7d027b54f419c9",
   "analog_netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
   "analog_sizing": "json_canonical:143a2b2839438ea425c0134de50627081e87e3d5ec338449012b3e9fc831a8df",
-  "analog_spec": "json_canonical:bea97fb251ebda8c3059ca750c9247e051bdd64946a521b40eb21ee20fe77e64",
+  "analog_spec": "json_canonical:81a27be9e42c68d2de12f78e6c5f926b7b0d1d418a6b0265881a970b88fcef47",
   "macro_lib": "dir_text:21eb61d0043a7186ce338491ad1696bd6a048bde0664830879fde90126ed7a20",
   "top_sdc": null,
   "digital_sdc": null,
   "top_override": "json_canonical:5168c9dae96881b7c60a057fa870cf8236bf657cec796f9e7a29a26d79bed741",
   "digital_override": "json_canonical:287e8a2e466f0d26930245056d99dcc9dec4f71d106936c4f0bee579012017eb",
   "analog_tb": "dir_text:b0cefb3731f4b3ce1262e4a17578da18761c0bb9e4647f0ad11db73a345f8b0c",
-  "analog_layout_ref": "dir_text:6e31aba95da0d38b6dad0326d91c829718b6a4af745045ca205ab7025a0268e4",
-  "analog_em_ir": "json_canonical:531d46803e5264b6dc6504894301cf60c91fccfb083235e0a26a0408777e4829",
+  "analog_layout_ref": "dir_text:66fc2e14f47f6a8c8cccf61874b2661d3a783d7ef98028090f709998a05683f9",
+  "analog_em_ir": "json_canonical:97f544d152f984759bbbe5bfb058ced9f1c560a040a35f9295bc039733be781e",
   "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
   "pdk_models": "dir_text:84e0f27991c27acae27ec5243fd0d1587f7bfb2655e802ed0eb92a811cf5f7f8",
   "pdk_liberty": "dir_bytes:f09377f057ab484ec9e5a45b205c99a5de399e2bdca886531bf9eefa57783f32",
@@ -755,6 +755,6 @@
   "pdk_netgen": "dir_text:8164f65bb7d1bef6e27af4c13b1c6ede50973cec7aec482556abb23881aceb04"
  },
  "strength_at_start": 2,
- "recorded_ts": "2026-12-21T15:00:44",
- "attempts": 43
+ "recorded_ts": "2026-12-22T07:36:35",
+ "attempts": 44
 }

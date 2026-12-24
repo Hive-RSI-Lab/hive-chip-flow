@@ -4,7 +4,7 @@
  "block": "r2r_dac",
  "workspace": "blocks/r2r_dac",
  "created": "2026-09-25T05:42:01",
- "updated": "2026-12-21T15:11:04",
+ "updated": "2026-12-23T21:00:55",
  "phase": "P4",
  "toolchain": null,
  "gates": {
@@ -219,9 +219,9 @@
   "top_harden": {
    "phase": "P3",
    "status": "pass",
-   "attempts": 43,
+   "attempts": 44,
    "last": {
-    "ts": "2026-12-21T15:00:44",
+    "ts": "2026-12-22T07:36:35",
     "status": "pass",
     "failing_count": 0,
     "total": 0,
@@ -232,15 +232,15 @@
      "analog_layout": "dir_text:0e70004ef7ec01fff4a595cd07d638e11de9e4cc13b19173de7d027b54f419c9",
      "analog_netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
      "analog_sizing": "json_canonical:143a2b2839438ea425c0134de50627081e87e3d5ec338449012b3e9fc831a8df",
-     "analog_spec": "json_canonical:bea97fb251ebda8c3059ca750c9247e051bdd64946a521b40eb21ee20fe77e64",
+     "analog_spec": "json_canonical:81a27be9e42c68d2de12f78e6c5f926b7b0d1d418a6b0265881a970b88fcef47",
      "macro_lib": "dir_text:21eb61d0043a7186ce338491ad1696bd6a048bde0664830879fde90126ed7a20",
      "top_sdc": null,
      "digital_sdc": null,
      "top_override": "json_canonical:5168c9dae96881b7c60a057fa870cf8236bf657cec796f9e7a29a26d79bed741",
      "digital_override": "json_canonical:287e8a2e466f0d26930245056d99dcc9dec4f71d106936c4f0bee579012017eb",
      "analog_tb": "dir_text:b0cefb3731f4b3ce1262e4a17578da18761c0bb9e4647f0ad11db73a345f8b0c",
-     "analog_layout_ref": "dir_text:6e31aba95da0d38b6dad0326d91c829718b6a4af745045ca205ab7025a0268e4",
-     "analog_em_ir": "json_canonical:531d46803e5264b6dc6504894301cf60c91fccfb083235e0a26a0408777e4829",
+     "analog_layout_ref": "dir_text:66fc2e14f47f6a8c8cccf61874b2661d3a783d7ef98028090f709998a05683f9",
+     "analog_em_ir": "json_canonical:97f544d152f984759bbbe5bfb058ced9f1c560a040a35f9295bc039733be781e",
      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
      "pdk_models": "dir_text:84e0f27991c27acae27ec5243fd0d1587f7bfb2655e802ed0eb92a811cf5f7f8",
      "pdk_liberty": "dir_bytes:f09377f057ab484ec9e5a45b205c99a5de399e2bdca886531bf9eefa57783f32",
@@ -252,7 +252,7 @@
     "strength": 2,
     "job": null,
     "facts": {
-     "wall_s": 76.92
+     "wall_s": 206.33
     }
    },
    "history": [
@@ -1470,15 +1470,50 @@
      "facts": {
       "wall_s": 76.92
      }
+    },
+    {
+     "ts": "2026-12-22T07:36:35",
+     "status": "pass",
+     "failing_count": 0,
+     "total": 0,
+     "inputs": {
+      "digital_rtl": "dir_text:860c50b565f75723f1b0e83db10b1d3a1344384904f2517c97529b5b50baee13",
+      "interface": "json_canonical:02469e30056c34cd354de06bbb7104b375d3d33b0c7a4c543cc917934852383d",
+      "digital_spec": "json_canonical:735b21a65d8c17b04ed8d5ffdcdff6568e85a93e4897d269f32f745cff7a2090",
+      "analog_layout": "dir_text:0e70004ef7ec01fff4a595cd07d638e11de9e4cc13b19173de7d027b54f419c9",
+      "analog_netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
+      "analog_sizing": "json_canonical:143a2b2839438ea425c0134de50627081e87e3d5ec338449012b3e9fc831a8df",
+      "analog_spec": "json_canonical:81a27be9e42c68d2de12f78e6c5f926b7b0d1d418a6b0265881a970b88fcef47",
+      "macro_lib": "dir_text:21eb61d0043a7186ce338491ad1696bd6a048bde0664830879fde90126ed7a20",
+      "top_sdc": null,
+      "digital_sdc": null,
+      "top_override": "json_canonical:5168c9dae96881b7c60a057fa870cf8236bf657cec796f9e7a29a26d79bed741",
+      "digital_override": "json_canonical:287e8a2e466f0d26930245056d99dcc9dec4f71d106936c4f0bee579012017eb",
+      "analog_tb": "dir_text:b0cefb3731f4b3ce1262e4a17578da18761c0bb9e4647f0ad11db73a345f8b0c",
+      "analog_layout_ref": "dir_text:66fc2e14f47f6a8c8cccf61874b2661d3a783d7ef98028090f709998a05683f9",
+      "analog_em_ir": "json_canonical:97f544d152f984759bbbe5bfb058ced9f1c560a040a35f9295bc039733be781e",
+      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
+      "pdk_models": "dir_text:84e0f27991c27acae27ec5243fd0d1587f7bfb2655e802ed0eb92a811cf5f7f8",
+      "pdk_liberty": "dir_bytes:f09377f057ab484ec9e5a45b205c99a5de399e2bdca886531bf9eefa57783f32",
+      "pdk_librelane": "dir_text:34d9ac7321e45f53bb312360322931fa53cbee081929f4bd7047d6e84b5fdb37",
+      "pdk_magic": "dir_text:bb3dc892a68f0253f6cd043a405d7983abc93e0f57633146709166d8ea0c3604",
+      "pdk_klayout": "dir_text:876da90e8aab65b830b36eca12bd720adfe8240a0952872419d9f2b4abda605d",
+      "pdk_netgen": "dir_text:8164f65bb7d1bef6e27af4c13b1c6ede50973cec7aec482556abb23881aceb04"
+     },
+     "strength": 2,
+     "job": null,
+     "facts": {
+      "wall_s": 206.33
+     }
     }
    ]
   },
   "cosim": {
    "phase": "P3",
    "status": "pass",
-   "attempts": 28,
+   "attempts": 29,
    "last": {
-    "ts": "2026-12-04T14:15:08",
+    "ts": "2026-12-21T20:26:50",
     "status": "pass",
     "failing_count": 0,
     "total": 0,
@@ -1487,7 +1522,7 @@
      "tb": "dir_text:161fa878cdbb82747f9fe8a8058e1a2756dde08873f6dc83567fb601d6c6194f",
      "digital_rtl": "dir_text:860c50b565f75723f1b0e83db10b1d3a1344384904f2517c97529b5b50baee13",
      "digital_spec": "json_canonical:735b21a65d8c17b04ed8d5ffdcdff6568e85a93e4897d269f32f745cff7a2090",
-     "analog_spec": "json_canonical:bea97fb251ebda8c3059ca750c9247e051bdd64946a521b40eb21ee20fe77e64",
+     "analog_spec": "json_canonical:81a27be9e42c68d2de12f78e6c5f926b7b0d1d418a6b0265881a970b88fcef47",
      "analog_netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
      "analog_sizing": "json_canonical:143a2b2839438ea425c0134de50627081e87e3d5ec338449012b3e9fc831a8df",
      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
@@ -2029,20 +2064,45 @@
        "reason": "the bench's analog side is an ideal model, with no post-layout view to run"
       }
      }
+    },
+    {
+     "ts": "2026-12-21T20:26:50",
+     "status": "pass",
+     "failing_count": 0,
+     "total": 0,
+     "inputs": {
+      "interface": "json_canonical:02469e30056c34cd354de06bbb7104b375d3d33b0c7a4c543cc917934852383d",
+      "tb": "dir_text:161fa878cdbb82747f9fe8a8058e1a2756dde08873f6dc83567fb601d6c6194f",
+      "digital_rtl": "dir_text:860c50b565f75723f1b0e83db10b1d3a1344384904f2517c97529b5b50baee13",
+      "digital_spec": "json_canonical:735b21a65d8c17b04ed8d5ffdcdff6568e85a93e4897d269f32f745cff7a2090",
+      "analog_spec": "json_canonical:81a27be9e42c68d2de12f78e6c5f926b7b0d1d418a6b0265881a970b88fcef47",
+      "analog_netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
+      "analog_sizing": "json_canonical:143a2b2839438ea425c0134de50627081e87e3d5ec338449012b3e9fc831a8df",
+      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
+      "pdk_models": "dir_text:84e0f27991c27acae27ec5243fd0d1587f7bfb2655e802ed0eb92a811cf5f7f8"
+     },
+     "strength": 0,
+     "job": null,
+     "facts": {
+      "corners": {
+       "owed": false,
+       "reason": "the bench's analog side is an ideal model, with no post-layout view to run"
+      }
+     }
     }
    ]
   },
   "top_drc": {
    "phase": "P3",
    "status": "pass",
-   "attempts": 36,
+   "attempts": 37,
    "last": {
-    "ts": "2026-12-21T15:01:50",
+    "ts": "2026-12-22T07:39:44",
     "status": "pass",
     "failing_count": 0,
     "total": 0,
     "inputs": {
-     "top_gds": "dir_text:5fafa3c891a0d83f30ed4259ae37940a274257748898e20cb8aac36000008759",
+     "top_gds": "dir_text:b4b9ab64869d853b79d14f15fb5800b0451cb121353b23e78ede671111671734",
      "top_spec": "json_canonical:ff2d62a33d88a82f3f7624df32fffda80a96e3ae13a19e611ccafbc1dafb330b",
      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
      "pdk_magic": "dir_text:bb3dc892a68f0253f6cd043a405d7983abc93e0f57633146709166d8ea0c3604",
@@ -2759,21 +2819,47 @@
       "magic_count": 0,
       "klayout_count": 0
      }
+    },
+    {
+     "ts": "2026-12-22T07:39:44",
+     "status": "pass",
+     "failing_count": 0,
+     "total": 0,
+     "inputs": {
+      "top_gds": "dir_text:b4b9ab64869d853b79d14f15fb5800b0451cb121353b23e78ede671111671734",
+      "top_spec": "json_canonical:ff2d62a33d88a82f3f7624df32fffda80a96e3ae13a19e611ccafbc1dafb330b",
+      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
+      "pdk_magic": "dir_text:bb3dc892a68f0253f6cd043a405d7983abc93e0f57633146709166d8ea0c3604",
+      "pdk_klayout": "dir_text:876da90e8aab65b830b36eca12bd720adfe8240a0952872419d9f2b4abda605d"
+     },
+     "strength": 0,
+     "job": null,
+     "tools": {
+      "klayout": "0.30.12",
+      "magic": "8.3.684",
+      "netgen": "1.5.323"
+     },
+     "facts": {
+      "magic_count": 0,
+      "klayout_count": 0
+     }
     }
    ]
   },
   "precheck": {
    "phase": "P3",
    "status": "pass",
-   "attempts": 37,
+   "attempts": 38,
    "last": {
-    "ts": "2026-12-21T15:10:58",
+    "ts": "2026-12-22T08:07:30",
     "status": "pass",
     "failing_count": 0,
     "total": 0,
     "inputs": {
-     "top_gds": "dir_text:5fafa3c891a0d83f30ed4259ae37940a274257748898e20cb8aac36000008759",
+     "top_gds": "dir_text:b4b9ab64869d853b79d14f15fb5800b0451cb121353b23e78ede671111671734",
      "top_lef": "dir_text:4cc7c6fb7c5c25386f1e687e40357690485c5fadebe3ad28a35060ad57d8fff8",
+     "top_pnl": "dir_text:d06a160c5445858331b4bb32d96cadd531988e185c82faa8d11d68d00f217426",
+     "top_spec": "json_canonical:ff2d62a33d88a82f3f7624df32fffda80a96e3ae13a19e611ccafbc1dafb330b",
      "interface": "json_canonical:02469e30056c34cd354de06bbb7104b375d3d33b0c7a4c543cc917934852383d",
      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
      "pdk_magic": "dir_text:bb3dc892a68f0253f6cd043a405d7983abc93e0f57633146709166d8ea0c3604",
@@ -3467,22 +3553,43 @@
      "facts": {
       "checks_run": 13
      }
+    },
+    {
+     "ts": "2026-12-22T08:07:30",
+     "status": "pass",
+     "failing_count": 0,
+     "total": 0,
+     "inputs": {
+      "top_gds": "dir_text:b4b9ab64869d853b79d14f15fb5800b0451cb121353b23e78ede671111671734",
+      "top_lef": "dir_text:4cc7c6fb7c5c25386f1e687e40357690485c5fadebe3ad28a35060ad57d8fff8",
+      "top_pnl": "dir_text:d06a160c5445858331b4bb32d96cadd531988e185c82faa8d11d68d00f217426",
+      "top_spec": "json_canonical:ff2d62a33d88a82f3f7624df32fffda80a96e3ae13a19e611ccafbc1dafb330b",
+      "interface": "json_canonical:02469e30056c34cd354de06bbb7104b375d3d33b0c7a4c543cc917934852383d",
+      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
+      "pdk_magic": "dir_text:bb3dc892a68f0253f6cd043a405d7983abc93e0f57633146709166d8ea0c3604",
+      "pdk_klayout": "dir_text:876da90e8aab65b830b36eca12bd720adfe8240a0952872419d9f2b4abda605d"
+     },
+     "strength": 0,
+     "job": null,
+     "facts": {
+      "checks_run": 13
+     }
     }
    ]
   },
   "top_lvs": {
    "phase": "P3",
    "status": "pass",
-   "attempts": 35,
+   "attempts": 36,
    "last": {
-    "ts": "2026-12-21T15:01:53",
+    "ts": "2026-12-22T07:39:55",
     "status": "pass",
     "failing_count": 0,
     "total": 0,
     "inputs": {
-     "top_gds": "dir_text:5fafa3c891a0d83f30ed4259ae37940a274257748898e20cb8aac36000008759",
+     "top_gds": "dir_text:b4b9ab64869d853b79d14f15fb5800b0451cb121353b23e78ede671111671734",
      "top_spec": "json_canonical:ff2d62a33d88a82f3f7624df32fffda80a96e3ae13a19e611ccafbc1dafb330b",
-     "top_macros": "dir_text:5c13f3eadfab6c5372dc8ffbc716a4dd928221213d7593918273f02127748bf5",
+     "top_macros": "dir_text:d2a9ca1cdcd9212e417ed4c5ab161630aec8f744a5292b2170b8e152313b5ce8",
      "top_pnl": "dir_text:d06a160c5445858331b4bb32d96cadd531988e185c82faa8d11d68d00f217426",
      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
      "pdk_magic": "dir_text:bb3dc892a68f0253f6cd043a405d7983abc93e0f57633146709166d8ea0c3604",
@@ -4128,15 +4235,37 @@
       "magic": "8.3.684",
       "netgen": "1.5.323"
      }
+    },
+    {
+     "ts": "2026-12-22T07:39:55",
+     "status": "pass",
+     "failing_count": 0,
+     "total": 0,
+     "inputs": {
+      "top_gds": "dir_text:b4b9ab64869d853b79d14f15fb5800b0451cb121353b23e78ede671111671734",
+      "top_spec": "json_canonical:ff2d62a33d88a82f3f7624df32fffda80a96e3ae13a19e611ccafbc1dafb330b",
+      "top_macros": "dir_text:d2a9ca1cdcd9212e417ed4c5ab161630aec8f744a5292b2170b8e152313b5ce8",
+      "top_pnl": "dir_text:d06a160c5445858331b4bb32d96cadd531988e185c82faa8d11d68d00f217426",
+      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
+      "pdk_magic": "dir_text:bb3dc892a68f0253f6cd043a405d7983abc93e0f57633146709166d8ea0c3604",
+      "pdk_netgen": "dir_text:8164f65bb7d1bef6e27af4c13b1c6ede50973cec7aec482556abb23881aceb04"
+     },
+     "strength": 0,
+     "job": null,
+     "tools": {
+      "klayout": "0.30.12",
+      "magic": "8.3.684",
+      "netgen": "1.5.323"
+     }
     }
    ]
   },
   "release": {
    "phase": "P4",
    "status": "pass",
-   "attempts": 54,
+   "attempts": 55,
    "last": {
-    "ts": "2026-12-21T15:11:04",
+    "ts": "2026-12-23T21:00:55",
     "status": "pass",
     "failing_count": 0,
     "total": 0,
@@ -4149,9 +4278,19 @@
      "analog_sizing": "json_canonical:143a2b2839438ea425c0134de50627081e87e3d5ec338449012b3e9fc831a8df",
      "digital_side_spec": "json_canonical:b4d4ce6522e1867dcc286eae58d46471389ad997bf8092c2c5a71298fb2e46f7",
      "analog_side_spec": "json_canonical:e77fc80a59dd66aa87d97c7911c9a67a90f1325ba0ef1f7a3e0fb2f220436611",
+     "analog_spec": "json_canonical:81a27be9e42c68d2de12f78e6c5f926b7b0d1d418a6b0265881a970b88fcef47",
+     "top_spec": "json_canonical:ff2d62a33d88a82f3f7624df32fffda80a96e3ae13a19e611ccafbc1dafb330b",
+     "top_harden_own": "harden_own:af83ec4b3cadb0d0a5ae7acdf6ca5eb2a49054070ed9eb55c13ac021fc5dfd28",
+     "top_macros": "dir_text:d2a9ca1cdcd9212e417ed4c5ab161630aec8f744a5292b2170b8e152313b5ce8",
+     "top_gds": "dir_text:b4b9ab64869d853b79d14f15fb5800b0451cb121353b23e78ede671111671734",
+     "top_pnl": "dir_text:d06a160c5445858331b4bb32d96cadd531988e185c82faa8d11d68d00f217426",
      "top_lef": "dir_text:4cc7c6fb7c5c25386f1e687e40357690485c5fadebe3ad28a35060ad57d8fff8",
-     "top_sdf": "dir_text:175fcc1794682a9dc7e3c4e0137e657637b74127c3ebedcfbe1c58a4c814e4a1",
-     "top_spef": "dir_text:0d1d2cfa1edd124180bd046a0756105adce6b33d22014b9e5f91aed79ecaa96e",
+     "top_sdf": "dir_text:7d02e217652e8a4d0a22aeb617b0734b5e8d1f6a0bbd6e7432926a737330e3cb",
+     "top_spef": "dir_text:361ecc9e9110caa141da1262974ace0b2a8c815e59916cbbac9906b42cfd0dc8",
+     "tb": "dir_text:161fa878cdbb82747f9fe8a8058e1a2756dde08873f6dc83567fb601d6c6194f",
+     "docs_info": null,
+     "license_file": null,
+     "tt_files": null,
      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2"
     },
     "strength": 0,
@@ -5280,15 +5419,47 @@
      },
      "strength": 0,
      "job": null
+    },
+    {
+     "ts": "2026-12-23T21:00:55",
+     "status": "pass",
+     "failing_count": 0,
+     "total": 0,
+     "inputs": {
+      "interface": "json_canonical:02469e30056c34cd354de06bbb7104b375d3d33b0c7a4c543cc917934852383d",
+      "digital_rtl": "dir_text:860c50b565f75723f1b0e83db10b1d3a1344384904f2517c97529b5b50baee13",
+      "analog_layout": "dir_text:0e70004ef7ec01fff4a595cd07d638e11de9e4cc13b19173de7d027b54f419c9",
+      "digital_spec": "json_canonical:735b21a65d8c17b04ed8d5ffdcdff6568e85a93e4897d269f32f745cff7a2090",
+      "analog_netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
+      "analog_sizing": "json_canonical:143a2b2839438ea425c0134de50627081e87e3d5ec338449012b3e9fc831a8df",
+      "digital_side_spec": "json_canonical:b4d4ce6522e1867dcc286eae58d46471389ad997bf8092c2c5a71298fb2e46f7",
+      "analog_side_spec": "json_canonical:e77fc80a59dd66aa87d97c7911c9a67a90f1325ba0ef1f7a3e0fb2f220436611",
+      "analog_spec": "json_canonical:81a27be9e42c68d2de12f78e6c5f926b7b0d1d418a6b0265881a970b88fcef47",
+      "top_spec": "json_canonical:ff2d62a33d88a82f3f7624df32fffda80a96e3ae13a19e611ccafbc1dafb330b",
+      "top_harden_own": "harden_own:af83ec4b3cadb0d0a5ae7acdf6ca5eb2a49054070ed9eb55c13ac021fc5dfd28",
+      "top_macros": "dir_text:d2a9ca1cdcd9212e417ed4c5ab161630aec8f744a5292b2170b8e152313b5ce8",
+      "top_gds": "dir_text:b4b9ab64869d853b79d14f15fb5800b0451cb121353b23e78ede671111671734",
+      "top_pnl": "dir_text:d06a160c5445858331b4bb32d96cadd531988e185c82faa8d11d68d00f217426",
+      "top_lef": "dir_text:4cc7c6fb7c5c25386f1e687e40357690485c5fadebe3ad28a35060ad57d8fff8",
+      "top_sdf": "dir_text:7d02e217652e8a4d0a22aeb617b0734b5e8d1f6a0bbd6e7432926a737330e3cb",
+      "top_spef": "dir_text:361ecc9e9110caa141da1262974ace0b2a8c815e59916cbbac9906b42cfd0dc8",
+      "tb": "dir_text:161fa878cdbb82747f9fe8a8058e1a2756dde08873f6dc83567fb601d6c6194f",
+      "docs_info": null,
+      "license_file": null,
+      "tt_files": null,
+      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2"
+     },
+     "strength": 0,
+     "job": null
     }
    ]
   },
   "macro_lib": {
    "phase": "P3",
    "status": "pass",
-   "attempts": 25,
+   "attempts": 26,
    "last": {
-    "ts": "2026-12-04T14:25:46",
+    "ts": "2026-12-21T20:26:32",
     "status": "pass",
     "failing_count": 0,
     "total": 0,
@@ -5296,7 +5467,7 @@
      "interface": "json_canonical:02469e30056c34cd354de06bbb7104b375d3d33b0c7a4c543cc917934852383d",
      "analog_netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
      "analog_sizing": "json_canonical:143a2b2839438ea425c0134de50627081e87e3d5ec338449012b3e9fc831a8df",
-     "analog_spec": "json_canonical:bea97fb251ebda8c3059ca750c9247e051bdd64946a521b40eb21ee20fe77e64",
+     "analog_spec": "json_canonical:81a27be9e42c68d2de12f78e6c5f926b7b0d1d418a6b0265881a970b88fcef47",
      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
      "pdk_models": "dir_text:84e0f27991c27acae27ec5243fd0d1587f7bfb2655e802ed0eb92a811cf5f7f8",
      "pdk_liberty": "dir_bytes:f09377f057ab484ec9e5a45b205c99a5de399e2bdca886531bf9eefa57783f32"
@@ -9421,15 +9592,174 @@
        }
       }
      }
+    },
+    {
+     "ts": "2026-12-21T20:26:32",
+     "status": "pass",
+     "failing_count": 0,
+     "total": 0,
+     "inputs": {
+      "interface": "json_canonical:02469e30056c34cd354de06bbb7104b375d3d33b0c7a4c543cc917934852383d",
+      "analog_netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
+      "analog_sizing": "json_canonical:143a2b2839438ea425c0134de50627081e87e3d5ec338449012b3e9fc831a8df",
+      "analog_spec": "json_canonical:81a27be9e42c68d2de12f78e6c5f926b7b0d1d418a6b0265881a970b88fcef47",
+      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
+      "pdk_models": "dir_text:84e0f27991c27acae27ec5243fd0d1587f7bfb2655e802ed0eb92a811cf5f7f8",
+      "pdk_liberty": "dir_bytes:f09377f057ab484ec9e5a45b205c99a5de399e2bdca886531bf9eefa57783f32"
+     },
+     "strength": 1,
+     "job": null,
+     "facts": {
+      "corners": {
+       "tt_025C_3v30": {
+        "lib": "r2r_dac_analog__tt_025C_3v30.lib",
+        "vdd": 3.3,
+        "input_cap_pf": {
+         "dac_code[0]": {
+          "capacitance": 0.031147878787878787,
+          "rise_capacitance": 0.031146060606060604,
+          "fall_capacitance": 0.031147878787878787
+         },
+         "dac_code[1]": {
+          "capacitance": 0.031147878787878787,
+          "rise_capacitance": 0.031146060606060604,
+          "fall_capacitance": 0.031147878787878787
+         },
+         "dac_code[2]": {
+          "capacitance": 0.031147878787878787,
+          "rise_capacitance": 0.031146060606060604,
+          "fall_capacitance": 0.031147878787878787
+         },
+         "dac_code[3]": {
+          "capacitance": 0.031147878787878787,
+          "rise_capacitance": 0.031146060606060604,
+          "fall_capacitance": 0.031147878787878787
+         },
+         "dac_code[4]": {
+          "capacitance": 0.031147878787878787,
+          "rise_capacitance": 0.031146060606060604,
+          "fall_capacitance": 0.031147878787878787
+         },
+         "dac_code[5]": {
+          "capacitance": 0.031147878787878787,
+          "rise_capacitance": 0.031146060606060604,
+          "fall_capacitance": 0.031147878787878787
+         },
+         "dac_code[6]": {
+          "capacitance": 0.031147878787878787,
+          "rise_capacitance": 0.031146060606060604,
+          "fall_capacitance": 0.031147878787878787
+         },
+         "dac_code[7]": {
+          "capacitance": 0.031147878787878787,
+          "rise_capacitance": 0.031146060606060604,
+          "fall_capacitance": 0.031147878787878787
+         }
+        }
+       },
+       "ss_125C_3v00": {
+        "lib": "r2r_dac_analog__ss_125C_3v00.lib",
+        "vdd": 3.0,
+        "input_cap_pf": {
+         "dac_code[0]": {
+          "capacitance": 0.031079000000000002,
+          "rise_capacitance": 0.0310772,
+          "fall_capacitance": 0.031079000000000002
+         },
+         "dac_code[1]": {
+          "capacitance": 0.03107903333333333,
+          "rise_capacitance": 0.0310772,
+          "fall_capacitance": 0.03107903333333333
+         },
+         "dac_code[2]": {
+          "capacitance": 0.03107903333333333,
+          "rise_capacitance": 0.0310772,
+          "fall_capacitance": 0.03107903333333333
+         },
+         "dac_code[3]": {
+          "capacitance": 0.03107903333333333,
+          "rise_capacitance": 0.0310772,
+          "fall_capacitance": 0.03107903333333333
+         },
+         "dac_code[4]": {
+          "capacitance": 0.03107903333333333,
+          "rise_capacitance": 0.0310772,
+          "fall_capacitance": 0.03107903333333333
+         },
+         "dac_code[5]": {
+          "capacitance": 0.03107903333333333,
+          "rise_capacitance": 0.0310772,
+          "fall_capacitance": 0.03107903333333333
+         },
+         "dac_code[6]": {
+          "capacitance": 0.031079099999999995,
+          "rise_capacitance": 0.031077233333333332,
+          "fall_capacitance": 0.031079099999999995
+         },
+         "dac_code[7]": {
+          "capacitance": 0.031079099999999995,
+          "rise_capacitance": 0.031077266666666666,
+          "fall_capacitance": 0.031079099999999995
+         }
+        }
+       },
+       "ff_n40C_3v60": {
+        "lib": "r2r_dac_analog__ff_n40C_3v60.lib",
+        "vdd": 3.6,
+        "input_cap_pf": {
+         "dac_code[0]": {
+          "capacitance": 0.031899166666666666,
+          "rise_capacitance": 0.03189805555555555,
+          "fall_capacitance": 0.031899166666666666
+         },
+         "dac_code[1]": {
+          "capacitance": 0.031899166666666666,
+          "rise_capacitance": 0.03189805555555555,
+          "fall_capacitance": 0.031899166666666666
+         },
+         "dac_code[2]": {
+          "capacitance": 0.031899166666666666,
+          "rise_capacitance": 0.03189805555555555,
+          "fall_capacitance": 0.031899166666666666
+         },
+         "dac_code[3]": {
+          "capacitance": 0.031899166666666666,
+          "rise_capacitance": 0.03189805555555555,
+          "fall_capacitance": 0.031899166666666666
+         },
+         "dac_code[4]": {
+          "capacitance": 0.031899166666666666,
+          "rise_capacitance": 0.03189805555555555,
+          "fall_capacitance": 0.031899166666666666
+         },
+         "dac_code[5]": {
+          "capacitance": 0.031899166666666666,
+          "rise_capacitance": 0.03189805555555555,
+          "fall_capacitance": 0.031899166666666666
+         },
+         "dac_code[6]": {
+          "capacitance": 0.031899166666666666,
+          "rise_capacitance": 0.03189805555555555,
+          "fall_capacitance": 0.031899166666666666
+         },
+         "dac_code[7]": {
+          "capacitance": 0.031899166666666666,
+          "rise_capacitance": 0.03189805555555555,
+          "fall_capacitance": 0.031899166666666666
+         }
+        }
+       }
+      }
+     }
     }
    ]
   },
   "boundary": {
    "phase": "P3",
    "status": "pass",
-   "attempts": 4,
+   "attempts": 5,
    "last": {
-    "ts": "2026-11-30T16:28:20",
+    "ts": "2026-12-21T20:23:58",
     "status": "pass",
     "failing_count": 0,
     "total": 0,
@@ -9437,7 +9767,7 @@
      "interface": "json_canonical:02469e30056c34cd354de06bbb7104b375d3d33b0c7a4c543cc917934852383d",
      "analog_netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
      "analog_sizing": "json_canonical:143a2b2839438ea425c0134de50627081e87e3d5ec338449012b3e9fc831a8df",
-     "analog_spec": "json_canonical:bea97fb251ebda8c3059ca750c9247e051bdd64946a521b40eb21ee20fe77e64",
+     "analog_spec": "json_canonical:81a27be9e42c68d2de12f78e6c5f926b7b0d1d418a6b0265881a970b88fcef47",
      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
      "pdk_models": "dir_text:84e0f27991c27acae27ec5243fd0d1587f7bfb2655e802ed0eb92a811cf5f7f8",
      "pdk_liberty": "dir_bytes:f09377f057ab484ec9e5a45b205c99a5de399e2bdca886531bf9eefa57783f32"
@@ -9548,24 +9878,48 @@
        "ff_n40C_3v60"
       ]
      }
+    },
+    {
+     "ts": "2026-12-21T20:23:58",
+     "status": "pass",
+     "failing_count": 0,
+     "total": 0,
+     "inputs": {
+      "interface": "json_canonical:02469e30056c34cd354de06bbb7104b375d3d33b0c7a4c543cc917934852383d",
+      "analog_netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
+      "analog_sizing": "json_canonical:143a2b2839438ea425c0134de50627081e87e3d5ec338449012b3e9fc831a8df",
+      "analog_spec": "json_canonical:81a27be9e42c68d2de12f78e6c5f926b7b0d1d418a6b0265881a970b88fcef47",
+      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
+      "pdk_models": "dir_text:84e0f27991c27acae27ec5243fd0d1587f7bfb2655e802ed0eb92a811cf5f7f8",
+      "pdk_liberty": "dir_bytes:f09377f057ab484ec9e5a45b205c99a5de399e2bdca886531bf9eefa57783f32"
+     },
+     "strength": 1,
+     "job": null,
+     "facts": {
+      "corners": [
+       "tt_025C_3v30",
+       "ss_125C_3v00",
+       "ff_n40C_3v60"
+      ]
+     }
     }
    ]
   },
   "top_erc": {
    "phase": "P3",
    "status": "pass",
-   "attempts": 14,
+   "attempts": 15,
    "last": {
-    "ts": "2026-12-21T15:01:55",
+    "ts": "2026-12-22T07:40:02",
     "status": "pass",
     "failing_count": 0,
     "total": 16,
     "inputs": {
      "top_pnl": "dir_text:d06a160c5445858331b4bb32d96cadd531988e185c82faa8d11d68d00f217426",
      "top_spec": "json_canonical:ff2d62a33d88a82f3f7624df32fffda80a96e3ae13a19e611ccafbc1dafb330b",
-     "top_macros": "dir_text:5c13f3eadfab6c5372dc8ffbc716a4dd928221213d7593918273f02127748bf5",
+     "top_macros": "dir_text:d2a9ca1cdcd9212e417ed4c5ab161630aec8f744a5292b2170b8e152313b5ce8",
      "interface": "json_canonical:02469e30056c34cd354de06bbb7104b375d3d33b0c7a4c543cc917934852383d",
-     "analog_spec": "json_canonical:bea97fb251ebda8c3059ca750c9247e051bdd64946a521b40eb21ee20fe77e64",
+     "analog_spec": "json_canonical:81a27be9e42c68d2de12f78e6c5f926b7b0d1d418a6b0265881a970b88fcef47",
      "erc_waivers": null,
      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2"
     },
@@ -9885,24 +10239,49 @@
      "facts": {
       "vdd": 3.3
      }
+    },
+    {
+     "ts": "2026-12-22T07:40:02",
+     "status": "pass",
+     "failing_count": 0,
+     "total": 16,
+     "inputs": {
+      "top_pnl": "dir_text:d06a160c5445858331b4bb32d96cadd531988e185c82faa8d11d68d00f217426",
+      "top_spec": "json_canonical:ff2d62a33d88a82f3f7624df32fffda80a96e3ae13a19e611ccafbc1dafb330b",
+      "top_macros": "dir_text:d2a9ca1cdcd9212e417ed4c5ab161630aec8f744a5292b2170b8e152313b5ce8",
+      "interface": "json_canonical:02469e30056c34cd354de06bbb7104b375d3d33b0c7a4c543cc917934852383d",
+      "analog_spec": "json_canonical:81a27be9e42c68d2de12f78e6c5f926b7b0d1d418a6b0265881a970b88fcef47",
+      "erc_waivers": null,
+      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2"
+     },
+     "strength": 0,
+     "job": null,
+     "tools": {
+      "klayout": "0.30.12",
+      "magic": "8.3.684",
+      "netgen": "1.5.323"
+     },
+     "facts": {
+      "vdd": 3.3
+     }
     }
    ]
   },
   "top_stress": {
    "phase": "P3",
    "status": "pass",
-   "attempts": 14,
+   "attempts": 15,
    "last": {
-    "ts": "2026-12-21T15:09:51",
+    "ts": "2026-12-22T08:03:16",
     "status": "pass",
     "failing_count": 0,
     "total": 0,
     "inputs": {
      "top_pnl": "dir_text:d06a160c5445858331b4bb32d96cadd531988e185c82faa8d11d68d00f217426",
-     "top_spef": "dir_text:0d1d2cfa1edd124180bd046a0756105adce6b33d22014b9e5f91aed79ecaa96e",
+     "top_spef": "dir_text:361ecc9e9110caa141da1262974ace0b2a8c815e59916cbbac9906b42cfd0dc8",
      "top_spec": "json_canonical:ff2d62a33d88a82f3f7624df32fffda80a96e3ae13a19e611ccafbc1dafb330b",
-     "top_macros": "dir_text:5c13f3eadfab6c5372dc8ffbc716a4dd928221213d7593918273f02127748bf5",
-     "analog_spec": "json_canonical:bea97fb251ebda8c3059ca750c9247e051bdd64946a521b40eb21ee20fe77e64",
+     "top_macros": "dir_text:d2a9ca1cdcd9212e417ed4c5ab161630aec8f744a5292b2170b8e152313b5ce8",
+     "analog_spec": "json_canonical:81a27be9e42c68d2de12f78e6c5f926b7b0d1d418a6b0265881a970b88fcef47",
      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2"
     },
     "strength": 0,
@@ -10327,6 +10706,35 @@
       "clock_period_ns": 20.0,
       "slot_s": 1e-08
      }
+    },
+    {
+     "ts": "2026-12-22T08:03:16",
+     "status": "pass",
+     "failing_count": 0,
+     "total": 0,
+     "inputs": {
+      "top_pnl": "dir_text:d06a160c5445858331b4bb32d96cadd531988e185c82faa8d11d68d00f217426",
+      "top_spef": "dir_text:361ecc9e9110caa141da1262974ace0b2a8c815e59916cbbac9906b42cfd0dc8",
+      "top_spec": "json_canonical:ff2d62a33d88a82f3f7624df32fffda80a96e3ae13a19e611ccafbc1dafb330b",
+      "top_macros": "dir_text:d2a9ca1cdcd9212e417ed4c5ab161630aec8f744a5292b2170b8e152313b5ce8",
+      "analog_spec": "json_canonical:81a27be9e42c68d2de12f78e6c5f926b7b0d1d418a6b0265881a970b88fcef47",
+      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2"
+     },
+     "strength": 0,
+     "job": null,
+     "facts": {
+      "vdd": 3.3,
+      "supply_v": 3.63,
+      "corners": [
+       "ff",
+       "fs",
+       "sf"
+      ],
+      "temp_c": -40,
+      "edge_s": 2e-11,
+      "clock_period_ns": 20.0,
+      "slot_s": 1e-08
+     }
     }
    ]
   }
@@ -10405,157 +10813,157 @@
    "path": "interface.yaml",
    "kind": "interface",
    "sha256": "json_canonical:02469e30056c34cd354de06bbb7104b375d3d33b0c7a4c543cc917934852383d",
-   "hashed": "2026-12-21T15:11:04"
+   "hashed": "2026-12-23T21:00:55"
   },
   "digital_rtl": {
    "path": "digital/rtl",
    "kind": "digital_rtl",
    "sha256": "dir_text:860c50b565f75723f1b0e83db10b1d3a1344384904f2517c97529b5b50baee13",
-   "hashed": "2026-12-21T15:11:04"
+   "hashed": "2026-12-23T21:00:55"
   },
   "analog_layout": {
    "path": "analog/layout",
    "kind": "analog_layout",
    "sha256": "dir_text:0e70004ef7ec01fff4a595cd07d638e11de9e4cc13b19173de7d027b54f419c9",
-   "hashed": "2026-12-21T15:11:04"
+   "hashed": "2026-12-23T21:00:55"
   },
   "tb": {
    "path": "tb",
    "kind": "tb",
    "sha256": "dir_text:161fa878cdbb82747f9fe8a8058e1a2756dde08873f6dc83567fb601d6c6194f",
-   "hashed": "2026-12-04T14:15:08"
+   "hashed": "2026-12-23T21:00:55"
   },
   "analog_netlist": {
    "path": "analog/netlist",
    "kind": "analog_netlist",
    "sha256": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
-   "hashed": "2026-12-21T15:11:04"
+   "hashed": "2026-12-23T21:00:55"
   },
   "analog_sizing": {
    "path": "analog/sizing/sizing.yaml",
    "kind": "analog_sizing",
    "sha256": "json_canonical:143a2b2839438ea425c0134de50627081e87e3d5ec338449012b3e9fc831a8df",
-   "hashed": "2026-12-21T15:11:04"
+   "hashed": "2026-12-23T21:00:55"
   },
   "top_gds": {
    "path": "top/harden/runs/run/final/gds",
    "kind": "top_gds",
-   "sha256": "dir_text:5fafa3c891a0d83f30ed4259ae37940a274257748898e20cb8aac36000008759",
-   "hashed": "2026-12-21T15:10:58"
+   "sha256": "dir_text:b4b9ab64869d853b79d14f15fb5800b0451cb121353b23e78ede671111671734",
+   "hashed": "2026-12-23T21:00:55"
   },
   "analog_spec": {
    "path": "analog/spec/spec.yaml",
    "kind": "analog_spec",
-   "sha256": "json_canonical:bea97fb251ebda8c3059ca750c9247e051bdd64946a521b40eb21ee20fe77e64",
-   "hashed": "2026-12-21T15:09:51"
+   "sha256": "json_canonical:81a27be9e42c68d2de12f78e6c5f926b7b0d1d418a6b0265881a970b88fcef47",
+   "hashed": "2026-12-23T21:00:55"
   },
   "pdk_version": {
    "path": "${PDK_ROOT}/SOURCES",
    "kind": "pdk_version",
    "sha256": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
-   "hashed": "2026-12-21T15:11:04"
+   "hashed": "2026-12-23T21:00:55"
   },
   "pdk_models": {
    "path": "${PDK_ROOT}/libs.tech/ngspice",
    "kind": "pdk_models",
    "sha256": "dir_text:84e0f27991c27acae27ec5243fd0d1587f7bfb2655e802ed0eb92a811cf5f7f8",
-   "hashed": "2026-12-21T15:00:44"
+   "hashed": "2026-12-22T07:36:35"
   },
   "pdk_liberty": {
    "path": "${PDK_ROOT}/libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib",
    "kind": "pdk_liberty",
    "sha256": "dir_bytes:f09377f057ab484ec9e5a45b205c99a5de399e2bdca886531bf9eefa57783f32",
-   "hashed": "2026-12-21T15:00:44"
+   "hashed": "2026-12-22T07:36:35"
   },
   "digital_spec": {
    "path": "digital/spec/spec.yaml",
    "kind": "digital_spec",
    "sha256": "json_canonical:735b21a65d8c17b04ed8d5ffdcdff6568e85a93e4897d269f32f745cff7a2090",
-   "hashed": "2026-12-21T15:11:04"
+   "hashed": "2026-12-23T21:00:55"
   },
   "macro_lib": {
    "path": "macro_lib",
    "kind": "macro_lib",
    "sha256": "dir_text:21eb61d0043a7186ce338491ad1696bd6a048bde0664830879fde90126ed7a20",
-   "hashed": "2026-12-21T15:00:43"
+   "hashed": "2026-12-22T07:36:35"
   },
   "top_sdc": {
    "path": "top.sdc",
    "kind": "top_sdc",
    "sha256": null,
-   "hashed": "2026-12-21T15:00:43"
+   "hashed": "2026-12-22T07:36:35"
   },
   "digital_sdc": {
    "path": "digital/harden/constraints.sdc",
    "kind": "digital_sdc",
    "sha256": null,
-   "hashed": "2026-12-21T15:00:43"
+   "hashed": "2026-12-22T07:36:35"
   },
   "top_override": {
    "path": "top.override.json",
    "kind": "top_override",
    "sha256": "json_canonical:5168c9dae96881b7c60a057fa870cf8236bf657cec796f9e7a29a26d79bed741",
-   "hashed": "2026-12-21T15:00:43"
+   "hashed": "2026-12-22T07:36:35"
   },
   "digital_override": {
    "path": "digital/harden/config.override.json",
    "kind": "digital_override",
    "sha256": "json_canonical:287e8a2e466f0d26930245056d99dcc9dec4f71d106936c4f0bee579012017eb",
-   "hashed": "2026-12-21T15:00:43"
+   "hashed": "2026-12-22T07:36:35"
   },
   "pdk_librelane": {
    "path": "${PDK_ROOT}/libs.tech/librelane",
    "kind": "pdk_librelane",
    "sha256": "dir_text:34d9ac7321e45f53bb312360322931fa53cbee081929f4bd7047d6e84b5fdb37",
-   "hashed": "2026-12-21T15:00:44"
+   "hashed": "2026-12-22T07:36:35"
   },
   "pdk_magic": {
    "path": "${PDK_ROOT}/libs.tech/magic",
    "kind": "pdk_magic",
    "sha256": "dir_text:bb3dc892a68f0253f6cd043a405d7983abc93e0f57633146709166d8ea0c3604",
-   "hashed": "2026-12-21T15:10:58"
+   "hashed": "2026-12-22T08:07:30"
   },
   "pdk_klayout": {
    "path": "${PDK_ROOT}/libs.tech/klayout",
    "kind": "pdk_klayout",
    "sha256": "dir_text:876da90e8aab65b830b36eca12bd720adfe8240a0952872419d9f2b4abda605d",
-   "hashed": "2026-12-21T15:10:58"
+   "hashed": "2026-12-22T08:07:30"
   },
   "pdk_netgen": {
    "path": "${PDK_ROOT}/libs.tech/netgen",
    "kind": "pdk_netgen",
    "sha256": "dir_text:8164f65bb7d1bef6e27af4c13b1c6ede50973cec7aec482556abb23881aceb04",
-   "hashed": "2026-12-21T15:01:53"
+   "hashed": "2026-12-22T07:39:55"
   },
   "top_spec": {
    "path": "top/spec/spec.yaml",
    "kind": "top_spec",
    "sha256": "json_canonical:ff2d62a33d88a82f3f7624df32fffda80a96e3ae13a19e611ccafbc1dafb330b",
-   "hashed": "2026-12-21T15:09:51"
+   "hashed": "2026-12-23T21:00:55"
   },
   "top_macros": {
    "path": "top/macros",
    "kind": "top_macros",
-   "sha256": "dir_text:5c13f3eadfab6c5372dc8ffbc716a4dd928221213d7593918273f02127748bf5",
-   "hashed": "2026-12-21T15:09:51"
+   "sha256": "dir_text:d2a9ca1cdcd9212e417ed4c5ab161630aec8f744a5292b2170b8e152313b5ce8",
+   "hashed": "2026-12-23T21:00:55"
   },
   "top_pnl": {
    "path": "top/harden/runs/run/final/pnl",
    "kind": "top_pnl",
    "sha256": "dir_text:d06a160c5445858331b4bb32d96cadd531988e185c82faa8d11d68d00f217426",
-   "hashed": "2026-12-21T15:09:51"
+   "hashed": "2026-12-23T21:00:55"
   },
   "digital_side_spec": {
    "path": "digital_spec.yaml",
    "kind": "digital_side_spec",
    "sha256": "json_canonical:b4d4ce6522e1867dcc286eae58d46471389ad997bf8092c2c5a71298fb2e46f7",
-   "hashed": "2026-12-21T15:11:04"
+   "hashed": "2026-12-23T21:00:55"
   },
   "analog_side_spec": {
    "path": "analog_spec.yaml",
    "kind": "analog_side_spec",
    "sha256": "json_canonical:e77fc80a59dd66aa87d97c7911c9a67a90f1325ba0ef1f7a3e0fb2f220436611",
-   "hashed": "2026-12-21T15:11:04"
+   "hashed": "2026-12-23T21:00:55"
   },
   "digital_cdc": {
    "path": "digital/spec/cdc.yaml",
@@ -10567,43 +10975,67 @@
    "path": "top/harden/runs/run/final/lef",
    "kind": "top_lef",
    "sha256": "dir_text:4cc7c6fb7c5c25386f1e687e40357690485c5fadebe3ad28a35060ad57d8fff8",
-   "hashed": "2026-12-21T15:11:04"
+   "hashed": "2026-12-23T21:00:55"
   },
   "top_sdf": {
    "path": "top/harden/runs/run/final/sdf",
    "kind": "top_sdf",
-   "sha256": "dir_text:175fcc1794682a9dc7e3c4e0137e657637b74127c3ebedcfbe1c58a4c814e4a1",
-   "hashed": "2026-12-21T15:11:04"
+   "sha256": "dir_text:7d02e217652e8a4d0a22aeb617b0734b5e8d1f6a0bbd6e7432926a737330e3cb",
+   "hashed": "2026-12-23T21:00:55"
   },
   "top_spef": {
    "path": "top/harden/runs/run/final/spef",
    "kind": "top_spef",
-   "sha256": "dir_text:0d1d2cfa1edd124180bd046a0756105adce6b33d22014b9e5f91aed79ecaa96e",
-   "hashed": "2026-12-21T15:11:04"
+   "sha256": "dir_text:361ecc9e9110caa141da1262974ace0b2a8c815e59916cbbac9906b42cfd0dc8",
+   "hashed": "2026-12-23T21:00:55"
   },
   "erc_waivers": {
    "path": "spec/erc_waivers.yaml",
    "kind": "erc_waivers",
    "sha256": null,
-   "hashed": "2026-12-21T15:01:55"
+   "hashed": "2026-12-22T07:40:02"
   },
   "analog_tb": {
    "path": "analog/tb",
    "kind": "analog_tb",
    "sha256": "dir_text:b0cefb3731f4b3ce1262e4a17578da18761c0bb9e4647f0ad11db73a345f8b0c",
-   "hashed": "2026-12-21T15:00:43"
+   "hashed": "2026-12-22T07:36:35"
   },
   "analog_layout_ref": {
    "path": "analog/layout_ref",
    "kind": "analog_layout_ref",
-   "sha256": "dir_text:6e31aba95da0d38b6dad0326d91c829718b6a4af745045ca205ab7025a0268e4",
-   "hashed": "2026-12-21T15:00:43"
+   "sha256": "dir_text:66fc2e14f47f6a8c8cccf61874b2661d3a783d7ef98028090f709998a05683f9",
+   "hashed": "2026-12-22T07:36:35"
   },
   "analog_em_ir": {
    "path": "analog/reports/recorded/gate-em_ir.json",
    "kind": "analog_em_ir",
-   "sha256": "json_canonical:531d46803e5264b6dc6504894301cf60c91fccfb083235e0a26a0408777e4829",
-   "hashed": "2026-12-21T15:00:44"
+   "sha256": "json_canonical:97f544d152f984759bbbe5bfb058ced9f1c560a040a35f9295bc039733be781e",
+   "hashed": "2026-12-22T07:36:35"
+  },
+  "top_harden_own": {
+   "path": "top/harden",
+   "kind": "top_harden_own",
+   "sha256": "harden_own:af83ec4b3cadb0d0a5ae7acdf6ca5eb2a49054070ed9eb55c13ac021fc5dfd28",
+   "hashed": "2026-12-23T21:00:55"
+  },
+  "docs_info": {
+   "path": "docs/info.md",
+   "kind": "docs_info",
+   "sha256": null,
+   "hashed": "2026-12-23T21:00:55"
+  },
+  "license_file": {
+   "path": "LICENSE",
+   "kind": "license_file",
+   "sha256": null,
+   "hashed": "2026-12-23T21:00:55"
+  },
+  "tt_files": {
+   "path": "tt",
+   "kind": "tt_files",
+   "sha256": null,
+   "hashed": "2026-12-23T21:00:55"
   }
  },
  "open_issues": [
@@ -13336,6 +13768,86 @@
    "gate": "release",
    "status": "pass",
    "attempt": 54,
+   "failing_count": 0
+  },
+  {
+   "ts": "2026-12-21T20:23:58",
+   "event": "gate",
+   "gate": "boundary",
+   "status": "pass",
+   "attempt": 5,
+   "failing_count": 0
+  },
+  {
+   "ts": "2026-12-21T20:26:32",
+   "event": "gate",
+   "gate": "macro_lib",
+   "status": "pass",
+   "attempt": 26,
+   "failing_count": 0
+  },
+  {
+   "ts": "2026-12-21T20:26:50",
+   "event": "gate",
+   "gate": "cosim",
+   "status": "pass",
+   "attempt": 29,
+   "failing_count": 0
+  },
+  {
+   "ts": "2026-12-22T07:36:35",
+   "event": "gate",
+   "gate": "top_harden",
+   "status": "pass",
+   "attempt": 44,
+   "failing_count": 0
+  },
+  {
+   "ts": "2026-12-22T07:39:44",
+   "event": "gate",
+   "gate": "top_drc",
+   "status": "pass",
+   "attempt": 37,
+   "failing_count": 0
+  },
+  {
+   "ts": "2026-12-22T07:39:55",
+   "event": "gate",
+   "gate": "top_lvs",
+   "status": "pass",
+   "attempt": 36,
+   "failing_count": 0
+  },
+  {
+   "ts": "2026-12-22T07:40:02",
+   "event": "gate",
+   "gate": "top_erc",
+   "status": "pass",
+   "attempt": 15,
+   "failing_count": 0
+  },
+  {
+   "ts": "2026-12-22T08:03:16",
+   "event": "gate",
+   "gate": "top_stress",
+   "status": "pass",
+   "attempt": 15,
+   "failing_count": 0
+  },
+  {
+   "ts": "2026-12-22T08:07:30",
+   "event": "gate",
+   "gate": "precheck",
+   "status": "pass",
+   "attempt": 38,
+   "failing_count": 0
+  },
+  {
+   "ts": "2026-12-23T21:00:55",
+   "event": "gate",
+   "gate": "release",
+   "status": "pass",
+   "attempt": 55,
    "failing_count": 0
   }
  ]

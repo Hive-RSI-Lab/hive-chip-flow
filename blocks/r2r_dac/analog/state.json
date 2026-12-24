@@ -4,21 +4,24 @@
  "block": "r2r_dac_analog",
  "workspace": "blocks/r2r_dac/analog",
  "created": "2026-09-25T05:47:00",
- "updated": "2026-12-21T09:38:04",
+ "updated": "2026-12-23T21:00:33",
  "phase": "P5",
  "toolchain": null,
  "gates": {
   "spec_lint": {
    "phase": "P1",
    "status": "pass",
-   "attempts": 22,
+   "attempts": 24,
    "last": {
-    "ts": "2026-11-11T09:19:42",
+    "ts": "2026-12-21T20:00:28",
     "status": "pass",
     "failing_count": 0,
     "total": 0,
     "inputs": {
-     "spec_yaml": "json_canonical:bea97fb251ebda8c3059ca750c9247e051bdd64946a521b40eb21ee20fe77e64"
+     "spec_yaml": "json_canonical:81a27be9e42c68d2de12f78e6c5f926b7b0d1d418a6b0265881a970b88fcef47",
+     "netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
+     "tb": "dir_text:b0cefb3731f4b3ce1262e4a17578da18761c0bb9e4647f0ad11db73a345f8b0c",
+     "layout_ref": "dir_text:66fc2e14f47f6a8c8cccf61874b2661d3a783d7ef98028090f709998a05683f9"
     },
     "strength": 0,
     "job": null
@@ -256,21 +259,53 @@
      },
      "strength": 0,
      "job": null
+    },
+    {
+     "ts": "2026-12-21T19:52:10",
+     "status": "pass",
+     "failing_count": 0,
+     "total": 0,
+     "inputs": {
+      "spec_yaml": "json_canonical:81a27be9e42c68d2de12f78e6c5f926b7b0d1d418a6b0265881a970b88fcef47",
+      "netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
+      "tb": "dir_text:b0cefb3731f4b3ce1262e4a17578da18761c0bb9e4647f0ad11db73a345f8b0c",
+      "layout_ref": "dir_text:66fc2e14f47f6a8c8cccf61874b2661d3a783d7ef98028090f709998a05683f9"
+     },
+     "strength": 0,
+     "job": null
+    },
+    {
+     "ts": "2026-12-21T20:00:28",
+     "status": "pass",
+     "failing_count": 0,
+     "total": 0,
+     "inputs": {
+      "spec_yaml": "json_canonical:81a27be9e42c68d2de12f78e6c5f926b7b0d1d418a6b0265881a970b88fcef47",
+      "netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
+      "tb": "dir_text:b0cefb3731f4b3ce1262e4a17578da18761c0bb9e4647f0ad11db73a345f8b0c",
+      "layout_ref": "dir_text:66fc2e14f47f6a8c8cccf61874b2661d3a783d7ef98028090f709998a05683f9"
+     },
+     "strength": 0,
+     "job": null
     }
    ]
   },
   "netlist_lint": {
    "phase": "P4",
    "status": "pass",
-   "attempts": 18,
+   "attempts": 19,
    "last": {
-    "ts": "2026-11-12T06:35:37",
+    "ts": "2026-12-21T20:05:12",
     "status": "pass",
     "failing_count": 0,
     "total": 0,
     "inputs": {
      "netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
-     "spec_yaml": "json_canonical:bea97fb251ebda8c3059ca750c9247e051bdd64946a521b40eb21ee20fe77e64"
+     "tb": "dir_text:b0cefb3731f4b3ce1262e4a17578da18761c0bb9e4647f0ad11db73a345f8b0c",
+     "spec_yaml_sans_macro_timing": "json_canonical_sans_macro_timing:70a77fe13da7bc67a1f80b5172a40b23e71f4c0c7594748387fe7ae864d5921d",
+     "sizing": "json_canonical:143a2b2839438ea425c0134de50627081e87e3d5ec338449012b3e9fc831a8df",
+     "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
+     "pdk_models": "dir_text:84e0f27991c27acae27ec5243fd0d1587f7bfb2655e802ed0eb92a811cf5f7f8"
     },
     "strength": 0,
     "job": null
@@ -479,22 +514,38 @@
      },
      "strength": 0,
      "job": null
+    },
+    {
+     "ts": "2026-12-21T20:05:12",
+     "status": "pass",
+     "failing_count": 0,
+     "total": 0,
+     "inputs": {
+      "netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
+      "tb": "dir_text:b0cefb3731f4b3ce1262e4a17578da18761c0bb9e4647f0ad11db73a345f8b0c",
+      "spec_yaml_sans_macro_timing": "json_canonical_sans_macro_timing:70a77fe13da7bc67a1f80b5172a40b23e71f4c0c7594748387fe7ae864d5921d",
+      "sizing": "json_canonical:143a2b2839438ea425c0134de50627081e87e3d5ec338449012b3e9fc831a8df",
+      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
+      "pdk_models": "dir_text:84e0f27991c27acae27ec5243fd0d1587f7bfb2655e802ed0eb92a811cf5f7f8"
+     },
+     "strength": 0,
+     "job": null
     }
    ]
   },
   "sim_tt": {
    "phase": "P4",
    "status": "pass",
-   "attempts": 18,
+   "attempts": 19,
    "last": {
-    "ts": "2026-11-12T06:39:42",
+    "ts": "2026-12-21T20:09:30",
     "status": "pass",
     "failing_count": 0,
     "total": 2,
     "inputs": {
      "netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
      "tb": "dir_text:b0cefb3731f4b3ce1262e4a17578da18761c0bb9e4647f0ad11db73a345f8b0c",
-     "spec_yaml": "json_canonical:bea97fb251ebda8c3059ca750c9247e051bdd64946a521b40eb21ee20fe77e64",
+     "spec_yaml_sans_macro_timing": "json_canonical_sans_macro_timing:70a77fe13da7bc67a1f80b5172a40b23e71f4c0c7594748387fe7ae864d5921d",
      "sizing": "json_canonical:143a2b2839438ea425c0134de50627081e87e3d5ec338449012b3e9fc831a8df",
      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
      "pdk_models": "dir_text:84e0f27991c27acae27ec5243fd0d1587f7bfb2655e802ed0eb92a811cf5f7f8"
@@ -856,22 +907,43 @@
        "tt"
       ]
      }
+    },
+    {
+     "ts": "2026-12-21T20:09:30",
+     "status": "pass",
+     "failing_count": 0,
+     "total": 2,
+     "inputs": {
+      "netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
+      "tb": "dir_text:b0cefb3731f4b3ce1262e4a17578da18761c0bb9e4647f0ad11db73a345f8b0c",
+      "spec_yaml_sans_macro_timing": "json_canonical_sans_macro_timing:70a77fe13da7bc67a1f80b5172a40b23e71f4c0c7594748387fe7ae864d5921d",
+      "sizing": "json_canonical:143a2b2839438ea425c0134de50627081e87e3d5ec338449012b3e9fc831a8df",
+      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
+      "pdk_models": "dir_text:84e0f27991c27acae27ec5243fd0d1587f7bfb2655e802ed0eb92a811cf5f7f8"
+     },
+     "strength": 0,
+     "job": null,
+     "facts": {
+      "corners": [
+       "tt"
+      ]
+     }
     }
    ]
   },
   "sim_pvt": {
    "phase": "P4",
    "status": "pass",
-   "attempts": 17,
+   "attempts": 18,
    "last": {
-    "ts": "2026-11-11T09:49:19",
+    "ts": "2026-12-21T20:55:08",
     "status": "pass",
     "failing_count": 0,
     "total": 22,
     "inputs": {
      "netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
      "tb": "dir_text:b0cefb3731f4b3ce1262e4a17578da18761c0bb9e4647f0ad11db73a345f8b0c",
-     "spec_yaml": "json_canonical:bea97fb251ebda8c3059ca750c9247e051bdd64946a521b40eb21ee20fe77e64",
+     "spec_yaml_sans_macro_timing": "json_canonical_sans_macro_timing:70a77fe13da7bc67a1f80b5172a40b23e71f4c0c7594748387fe7ae864d5921d",
      "sizing": "json_canonical:143a2b2839438ea425c0134de50627081e87e3d5ec338449012b3e9fc831a8df",
      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
      "pdk_models": "dir_text:84e0f27991c27acae27ec5243fd0d1587f7bfb2655e802ed0eb92a811cf5f7f8"
@@ -1387,21 +1459,53 @@
        "tt_pff"
       ]
      }
+    },
+    {
+     "ts": "2026-12-21T20:55:08",
+     "status": "pass",
+     "failing_count": 0,
+     "total": 22,
+     "inputs": {
+      "netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
+      "tb": "dir_text:b0cefb3731f4b3ce1262e4a17578da18761c0bb9e4647f0ad11db73a345f8b0c",
+      "spec_yaml_sans_macro_timing": "json_canonical_sans_macro_timing:70a77fe13da7bc67a1f80b5172a40b23e71f4c0c7594748387fe7ae864d5921d",
+      "sizing": "json_canonical:143a2b2839438ea425c0134de50627081e87e3d5ec338449012b3e9fc831a8df",
+      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
+      "pdk_models": "dir_text:84e0f27991c27acae27ec5243fd0d1587f7bfb2655e802ed0eb92a811cf5f7f8"
+     },
+     "strength": 0,
+     "job": null,
+     "facts": {
+      "corners": [
+       "tt_m40c",
+       "tt_25c",
+       "tt_125c",
+       "ff_m40c",
+       "ff_25c",
+       "ff_125c",
+       "ss_m40c",
+       "ss_25c",
+       "ss_125c",
+       "tt_pss",
+       "tt_pff"
+      ]
+     }
     }
    ]
   },
   "drc": {
    "phase": "P5",
    "status": "pass",
-   "attempts": 21,
+   "attempts": 22,
    "last": {
-    "ts": "2026-12-03T22:35:09",
+    "ts": "2026-12-21T20:20:43",
     "status": "pass",
     "failing_count": 0,
     "total": 0,
     "inputs": {
      "layout": "dir_text:0e70004ef7ec01fff4a595cd07d638e11de9e4cc13b19173de7d027b54f419c9",
-     "spec_yaml_sans_macro_timing": "json_canonical_sans_macro_timing:e737f03ad6415abe49da504b418dea8cbfcfa01f788ed943d9c572a57151141c",
+     "netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
+     "spec_yaml_sans_macro_timing": "json_canonical_sans_macro_timing:70a77fe13da7bc67a1f80b5172a40b23e71f4c0c7594748387fe7ae864d5921d",
      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
      "pdk_magic": "dir_text:bb3dc892a68f0253f6cd043a405d7983abc93e0f57633146709166d8ea0c3604",
      "pdk_klayout": "dir_text:876da90e8aab65b830b36eca12bd720adfe8240a0952872419d9f2b4abda605d"
@@ -1707,22 +1811,43 @@
       "magic": "8.3.684",
       "netgen": "1.5.323"
      }
+    },
+    {
+     "ts": "2026-12-21T20:20:43",
+     "status": "pass",
+     "failing_count": 0,
+     "total": 0,
+     "inputs": {
+      "layout": "dir_text:0e70004ef7ec01fff4a595cd07d638e11de9e4cc13b19173de7d027b54f419c9",
+      "netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
+      "spec_yaml_sans_macro_timing": "json_canonical_sans_macro_timing:70a77fe13da7bc67a1f80b5172a40b23e71f4c0c7594748387fe7ae864d5921d",
+      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
+      "pdk_magic": "dir_text:bb3dc892a68f0253f6cd043a405d7983abc93e0f57633146709166d8ea0c3604",
+      "pdk_klayout": "dir_text:876da90e8aab65b830b36eca12bd720adfe8240a0952872419d9f2b4abda605d"
+     },
+     "strength": 0,
+     "job": null,
+     "tools": {
+      "klayout": "0.30.12",
+      "magic": "8.3.684",
+      "netgen": "1.5.323"
+     }
     }
    ]
   },
   "lvs": {
    "phase": "P5",
    "status": "pass",
-   "attempts": 26,
+   "attempts": 27,
    "last": {
-    "ts": "2026-12-03T22:38:26",
+    "ts": "2026-12-21T20:20:54",
     "status": "pass",
     "failing_count": 0,
     "total": 0,
     "inputs": {
      "layout": "dir_text:0e70004ef7ec01fff4a595cd07d638e11de9e4cc13b19173de7d027b54f419c9",
      "netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
-     "spec_yaml_sans_macro_timing": "json_canonical_sans_macro_timing:e737f03ad6415abe49da504b418dea8cbfcfa01f788ed943d9c572a57151141c",
+     "spec_yaml_sans_macro_timing": "json_canonical_sans_macro_timing:70a77fe13da7bc67a1f80b5172a40b23e71f4c0c7594748387fe7ae864d5921d",
      "sizing": "json_canonical:143a2b2839438ea425c0134de50627081e87e3d5ec338449012b3e9fc831a8df",
      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
      "pdk_magic": "dir_text:bb3dc892a68f0253f6cd043a405d7983abc93e0f57633146709166d8ea0c3604",
@@ -2178,15 +2303,38 @@
       "magic": "8.3.684",
       "netgen": "1.5.323"
      }
+    },
+    {
+     "ts": "2026-12-21T20:20:54",
+     "status": "pass",
+     "failing_count": 0,
+     "total": 0,
+     "inputs": {
+      "layout": "dir_text:0e70004ef7ec01fff4a595cd07d638e11de9e4cc13b19173de7d027b54f419c9",
+      "netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
+      "spec_yaml_sans_macro_timing": "json_canonical_sans_macro_timing:70a77fe13da7bc67a1f80b5172a40b23e71f4c0c7594748387fe7ae864d5921d",
+      "sizing": "json_canonical:143a2b2839438ea425c0134de50627081e87e3d5ec338449012b3e9fc831a8df",
+      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
+      "pdk_magic": "dir_text:bb3dc892a68f0253f6cd043a405d7983abc93e0f57633146709166d8ea0c3604",
+      "pdk_netgen": "dir_text:8164f65bb7d1bef6e27af4c13b1c6ede50973cec7aec482556abb23881aceb04",
+      "pdk_klayout": "dir_text:876da90e8aab65b830b36eca12bd720adfe8240a0952872419d9f2b4abda605d"
+     },
+     "strength": 0,
+     "job": null,
+     "tools": {
+      "klayout": "0.30.12",
+      "magic": "8.3.684",
+      "netgen": "1.5.323"
+     }
     }
    ]
   },
   "bench_strength": {
    "phase": "P4",
    "status": "pass",
-   "attempts": 15,
+   "attempts": 16,
    "last": {
-    "ts": "2026-11-12T06:40:54",
+    "ts": "2026-12-21T20:59:30",
     "status": "pass",
     "failing_count": 0,
     "total": 4,
@@ -2194,7 +2342,7 @@
      "netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
      "tb": "dir_text:b0cefb3731f4b3ce1262e4a17578da18761c0bb9e4647f0ad11db73a345f8b0c",
      "mutant_rulings": null,
-     "spec_yaml": "json_canonical:bea97fb251ebda8c3059ca750c9247e051bdd64946a521b40eb21ee20fe77e64",
+     "spec_yaml_sans_macro_timing": "json_canonical_sans_macro_timing:70a77fe13da7bc67a1f80b5172a40b23e71f4c0c7594748387fe7ae864d5921d",
      "sizing": "json_canonical:143a2b2839438ea425c0134de50627081e87e3d5ec338449012b3e9fc831a8df",
      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
      "pdk_models": "dir_text:84e0f27991c27acae27ec5243fd0d1587f7bfb2655e802ed0eb92a811cf5f7f8"
@@ -2208,6 +2356,7 @@
      "reused_mutants": 0,
      "devices_total": 37,
      "devices_mutated": 33,
+     "killed_by_engine_error": 0,
      "killed_by_sensitivity": 4,
      "equivalent": 0,
      "below_spread": 0
@@ -2609,24 +2758,53 @@
       "equivalent": 0,
       "below_spread": 0
      }
+    },
+    {
+     "ts": "2026-12-21T20:59:30",
+     "status": "pass",
+     "failing_count": 0,
+     "total": 4,
+     "inputs": {
+      "netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
+      "tb": "dir_text:b0cefb3731f4b3ce1262e4a17578da18761c0bb9e4647f0ad11db73a345f8b0c",
+      "mutant_rulings": null,
+      "spec_yaml_sans_macro_timing": "json_canonical_sans_macro_timing:70a77fe13da7bc67a1f80b5172a40b23e71f4c0c7594748387fe7ae864d5921d",
+      "sizing": "json_canonical:143a2b2839438ea425c0134de50627081e87e3d5ec338449012b3e9fc831a8df",
+      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
+      "pdk_models": "dir_text:84e0f27991c27acae27ec5243fd0d1587f7bfb2655e802ed0eb92a811cf5f7f8"
+     },
+     "strength": 0,
+     "job": null,
+     "facts": {
+      "total_mutants": 58,
+      "killed": 58,
+      "survived": 0,
+      "reused_mutants": 0,
+      "devices_total": 37,
+      "devices_mutated": 33,
+      "killed_by_engine_error": 0,
+      "killed_by_sensitivity": 4,
+      "equivalent": 0,
+      "below_spread": 0
+     }
     }
    ]
   },
   "pex_sim": {
    "phase": "P5",
    "status": "pass",
-   "attempts": 13,
+   "attempts": 14,
    "last": {
-    "ts": "2026-12-03T23:59:58",
+    "ts": "2026-12-23T03:46:27",
     "status": "pass",
     "failing_count": 0,
     "total": 0,
     "inputs": {
      "layout": "dir_text:0e70004ef7ec01fff4a595cd07d638e11de9e4cc13b19173de7d027b54f419c9",
      "tb": "dir_text:b0cefb3731f4b3ce1262e4a17578da18761c0bb9e4647f0ad11db73a345f8b0c",
-     "layout_ref": "dir_text:6e31aba95da0d38b6dad0326d91c829718b6a4af745045ca205ab7025a0268e4",
+     "layout_ref": "dir_text:66fc2e14f47f6a8c8cccf61874b2661d3a783d7ef98028090f709998a05683f9",
      "netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
-     "spec_yaml_sans_macro_timing": "json_canonical_sans_macro_timing:e737f03ad6415abe49da504b418dea8cbfcfa01f788ed943d9c572a57151141c",
+     "spec_yaml_sans_macro_timing": "json_canonical_sans_macro_timing:70a77fe13da7bc67a1f80b5172a40b23e71f4c0c7594748387fe7ae864d5921d",
      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
      "pdk_models": "dir_text:84e0f27991c27acae27ec5243fd0d1587f7bfb2655e802ed0eb92a811cf5f7f8",
      "pdk_magic": "dir_text:bb3dc892a68f0253f6cd043a405d7983abc93e0f57633146709166d8ea0c3604",
@@ -2644,7 +2822,8 @@
       "tt_25c",
       "ff_125c",
       "ss_m40c",
-      "ss_125c"
+      "ss_125c",
+      "tt_pff"
      ]
     }
    },
@@ -2991,15 +3170,48 @@
        "ss_125c"
       ]
      }
+    },
+    {
+     "ts": "2026-12-23T03:46:27",
+     "status": "pass",
+     "failing_count": 0,
+     "total": 0,
+     "inputs": {
+      "layout": "dir_text:0e70004ef7ec01fff4a595cd07d638e11de9e4cc13b19173de7d027b54f419c9",
+      "tb": "dir_text:b0cefb3731f4b3ce1262e4a17578da18761c0bb9e4647f0ad11db73a345f8b0c",
+      "layout_ref": "dir_text:66fc2e14f47f6a8c8cccf61874b2661d3a783d7ef98028090f709998a05683f9",
+      "netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
+      "spec_yaml_sans_macro_timing": "json_canonical_sans_macro_timing:70a77fe13da7bc67a1f80b5172a40b23e71f4c0c7594748387fe7ae864d5921d",
+      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
+      "pdk_models": "dir_text:84e0f27991c27acae27ec5243fd0d1587f7bfb2655e802ed0eb92a811cf5f7f8",
+      "pdk_magic": "dir_text:bb3dc892a68f0253f6cd043a405d7983abc93e0f57633146709166d8ea0c3604",
+      "pdk_klayout": "dir_text:876da90e8aab65b830b36eca12bd720adfe8240a0952872419d9f2b4abda605d"
+     },
+     "strength": 0,
+     "job": null,
+     "tools": {
+      "klayout": "0.30.12",
+      "magic": "8.3.684",
+      "netgen": "1.5.323"
+     },
+     "facts": {
+      "corners": [
+       "tt_25c",
+       "ff_125c",
+       "ss_m40c",
+       "ss_125c",
+       "tt_pff"
+      ]
+     }
     }
    ]
   },
   "release": {
    "phase": "P6",
    "status": "pass",
-   "attempts": 24,
+   "attempts": 25,
    "last": {
-    "ts": "2026-12-21T09:38:04",
+    "ts": "2026-12-23T21:00:33",
     "status": "pass",
     "failing_count": 0,
     "total": 0,
@@ -3007,7 +3219,7 @@
      "netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
      "layout": "dir_text:0e70004ef7ec01fff4a595cd07d638e11de9e4cc13b19173de7d027b54f419c9",
      "sizing": "json_canonical:143a2b2839438ea425c0134de50627081e87e3d5ec338449012b3e9fc831a8df",
-     "spec_yaml": "json_canonical:bea97fb251ebda8c3059ca750c9247e051bdd64946a521b40eb21ee20fe77e64",
+     "spec_yaml": "json_canonical:81a27be9e42c68d2de12f78e6c5f926b7b0d1d418a6b0265881a970b88fcef47",
      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2"
     },
     "strength": 0,
@@ -3371,22 +3583,37 @@
      },
      "strength": 0,
      "job": null
+    },
+    {
+     "ts": "2026-12-23T21:00:33",
+     "status": "pass",
+     "failing_count": 0,
+     "total": 0,
+     "inputs": {
+      "netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
+      "layout": "dir_text:0e70004ef7ec01fff4a595cd07d638e11de9e4cc13b19173de7d027b54f419c9",
+      "sizing": "json_canonical:143a2b2839438ea425c0134de50627081e87e3d5ec338449012b3e9fc831a8df",
+      "spec_yaml": "json_canonical:81a27be9e42c68d2de12f78e6c5f926b7b0d1d418a6b0265881a970b88fcef47",
+      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2"
+     },
+     "strength": 0,
+     "job": null
     }
    ]
   },
   "erc": {
    "phase": "P5",
    "status": "pass",
-   "attempts": 12,
+   "attempts": 13,
    "last": {
-    "ts": "2026-12-03T22:39:48",
+    "ts": "2026-12-21T20:05:20",
     "status": "pass",
     "failing_count": 0,
     "total": 8,
     "inputs": {
      "layout": "dir_text:0e70004ef7ec01fff4a595cd07d638e11de9e4cc13b19173de7d027b54f419c9",
      "netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
-     "spec_yaml_sans_macro_timing": "json_canonical_sans_macro_timing:e737f03ad6415abe49da504b418dea8cbfcfa01f788ed943d9c572a57151141c",
+     "spec_yaml_sans_macro_timing": "json_canonical_sans_macro_timing:70a77fe13da7bc67a1f80b5172a40b23e71f4c0c7594748387fe7ae864d5921d",
      "erc_waivers": null,
      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
      "pdk_magic": "dir_text:bb3dc892a68f0253f6cd043a405d7983abc93e0f57633146709166d8ea0c3604",
@@ -3648,22 +3875,47 @@
      "facts": {
       "devices": 509
      }
+    },
+    {
+     "ts": "2026-12-21T20:05:20",
+     "status": "pass",
+     "failing_count": 0,
+     "total": 8,
+     "inputs": {
+      "layout": "dir_text:0e70004ef7ec01fff4a595cd07d638e11de9e4cc13b19173de7d027b54f419c9",
+      "netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
+      "spec_yaml_sans_macro_timing": "json_canonical_sans_macro_timing:70a77fe13da7bc67a1f80b5172a40b23e71f4c0c7594748387fe7ae864d5921d",
+      "erc_waivers": null,
+      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
+      "pdk_magic": "dir_text:bb3dc892a68f0253f6cd043a405d7983abc93e0f57633146709166d8ea0c3604",
+      "pdk_klayout": "dir_text:876da90e8aab65b830b36eca12bd720adfe8240a0952872419d9f2b4abda605d"
+     },
+     "strength": 0,
+     "job": null,
+     "tools": {
+      "klayout": "0.30.12",
+      "magic": "8.3.684",
+      "netgen": "1.5.323"
+     },
+     "facts": {
+      "devices": 509
+     }
     }
    ]
   },
   "layout_match": {
    "phase": "P5",
    "status": "pass",
-   "attempts": 8,
+   "attempts": 9,
    "last": {
-    "ts": "2026-12-03T22:40:20",
+    "ts": "2026-12-21T20:20:58",
     "status": "pass",
     "failing_count": 0,
     "total": 0,
     "inputs": {
      "layout": "dir_text:0e70004ef7ec01fff4a595cd07d638e11de9e4cc13b19173de7d027b54f419c9",
      "netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
-     "spec_yaml_sans_macro_timing": "json_canonical_sans_macro_timing:e737f03ad6415abe49da504b418dea8cbfcfa01f788ed943d9c572a57151141c",
+     "spec_yaml_sans_macro_timing": "json_canonical_sans_macro_timing:70a77fe13da7bc67a1f80b5172a40b23e71f4c0c7594748387fe7ae864d5921d",
      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
      "pdk_magic": "dir_text:bb3dc892a68f0253f6cd043a405d7983abc93e0f57633146709166d8ea0c3604",
      "pdk_klayout": "dir_text:876da90e8aab65b830b36eca12bd720adfe8240a0952872419d9f2b4abda605d"
@@ -3836,24 +4088,48 @@
      "facts": {
       "dummies": 4
      }
+    },
+    {
+     "ts": "2026-12-21T20:20:58",
+     "status": "pass",
+     "failing_count": 0,
+     "total": 0,
+     "inputs": {
+      "layout": "dir_text:0e70004ef7ec01fff4a595cd07d638e11de9e4cc13b19173de7d027b54f419c9",
+      "netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
+      "spec_yaml_sans_macro_timing": "json_canonical_sans_macro_timing:70a77fe13da7bc67a1f80b5172a40b23e71f4c0c7594748387fe7ae864d5921d",
+      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
+      "pdk_magic": "dir_text:bb3dc892a68f0253f6cd043a405d7983abc93e0f57633146709166d8ea0c3604",
+      "pdk_klayout": "dir_text:876da90e8aab65b830b36eca12bd720adfe8240a0952872419d9f2b4abda605d"
+     },
+     "strength": 0,
+     "job": null,
+     "tools": {
+      "klayout": "0.30.12",
+      "magic": "8.3.684",
+      "netgen": "1.5.323"
+     },
+     "facts": {
+      "dummies": 4
+     }
     }
    ]
   },
   "em_ir": {
    "phase": "P5",
    "status": "pass",
-   "attempts": 9,
+   "attempts": 10,
    "last": {
-    "ts": "2026-12-21T06:34:30",
+    "ts": "2026-12-22T00:35:52",
     "status": "pass",
     "failing_count": 0,
     "total": 0,
     "inputs": {
      "layout": "dir_text:0e70004ef7ec01fff4a595cd07d638e11de9e4cc13b19173de7d027b54f419c9",
      "tb": "dir_text:b0cefb3731f4b3ce1262e4a17578da18761c0bb9e4647f0ad11db73a345f8b0c",
-     "layout_ref": "dir_text:6e31aba95da0d38b6dad0326d91c829718b6a4af745045ca205ab7025a0268e4",
+     "layout_ref": "dir_text:66fc2e14f47f6a8c8cccf61874b2661d3a783d7ef98028090f709998a05683f9",
      "netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
-     "spec_yaml_sans_macro_timing": "json_canonical_sans_macro_timing:e737f03ad6415abe49da504b418dea8cbfcfa01f788ed943d9c572a57151141c",
+     "spec_yaml_sans_macro_timing": "json_canonical_sans_macro_timing:70a77fe13da7bc67a1f80b5172a40b23e71f4c0c7594748387fe7ae864d5921d",
      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
      "pdk_models": "dir_text:84e0f27991c27acae27ec5243fd0d1587f7bfb2655e802ed0eb92a811cf5f7f8",
      "pdk_magic": "dir_text:bb3dc892a68f0253f6cd043a405d7983abc93e0f57633146709166d8ea0c3604",
@@ -4239,15 +4515,58 @@
        "tt_pff"
       ]
      }
+    },
+    {
+     "ts": "2026-12-22T00:35:52",
+     "status": "pass",
+     "failing_count": 0,
+     "total": 0,
+     "inputs": {
+      "layout": "dir_text:0e70004ef7ec01fff4a595cd07d638e11de9e4cc13b19173de7d027b54f419c9",
+      "tb": "dir_text:b0cefb3731f4b3ce1262e4a17578da18761c0bb9e4647f0ad11db73a345f8b0c",
+      "layout_ref": "dir_text:66fc2e14f47f6a8c8cccf61874b2661d3a783d7ef98028090f709998a05683f9",
+      "netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
+      "spec_yaml_sans_macro_timing": "json_canonical_sans_macro_timing:70a77fe13da7bc67a1f80b5172a40b23e71f4c0c7594748387fe7ae864d5921d",
+      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
+      "pdk_models": "dir_text:84e0f27991c27acae27ec5243fd0d1587f7bfb2655e802ed0eb92a811cf5f7f8",
+      "pdk_magic": "dir_text:bb3dc892a68f0253f6cd043a405d7983abc93e0f57633146709166d8ea0c3604",
+      "pdk_klayout": "dir_text:876da90e8aab65b830b36eca12bd720adfe8240a0952872419d9f2b4abda605d"
+     },
+     "strength": 0,
+     "job": null,
+     "tools": {
+      "klayout": "0.30.12",
+      "magic": "8.3.684",
+      "netgen": "1.5.323"
+     },
+     "facts": {
+      "temperature_c": 125,
+      "ir_bound_mv": 66.0,
+      "resistors": 29,
+      "resistor_heads": 29,
+      "corners": [
+       "tt_m40c",
+       "tt_25c",
+       "tt_125c",
+       "ff_m40c",
+       "ff_25c",
+       "ff_125c",
+       "ss_m40c",
+       "ss_25c",
+       "ss_125c",
+       "tt_pss",
+       "tt_pff"
+      ]
+     }
     }
    ]
   },
   "mc": {
    "phase": "P4",
    "status": "pass",
-   "attempts": 6,
+   "attempts": 8,
    "last": {
-    "ts": "2026-11-12T23:30:16",
+    "ts": "2026-12-23T21:00:28",
     "status": "pass",
     "failing_count": 0,
     "total": 0,
@@ -4255,7 +4574,7 @@
      "netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
      "tb": "dir_text:b0cefb3731f4b3ce1262e4a17578da18761c0bb9e4647f0ad11db73a345f8b0c",
      "mutant_rulings": null,
-     "spec_yaml": "json_canonical:bea97fb251ebda8c3059ca750c9247e051bdd64946a521b40eb21ee20fe77e64",
+     "spec_yaml_sans_macro_timing": "json_canonical_sans_macro_timing:70a77fe13da7bc67a1f80b5172a40b23e71f4c0c7594748387fe7ae864d5921d",
      "sizing": "json_canonical:143a2b2839438ea425c0134de50627081e87e3d5ec338449012b3e9fc831a8df",
      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
      "pdk_models": "dir_text:84e0f27991c27acae27ec5243fd0d1587f7bfb2655e802ed0eb92a811cf5f7f8"
@@ -4266,6 +4585,8 @@
      "runs": 1310,
      "samples": 15720,
      "hits": 15720,
+     "timed_out": 0,
+     "reused_samples": 15710,
      "yield_frac": 1.0,
      "yield_min": 0.95,
      "confidence": 0.95,
@@ -4428,6 +4749,60 @@
       "confidence": 0.95,
       "sweep_violations": 22
      }
+    },
+    {
+     "ts": "2026-12-23T05:04:04",
+     "status": "fail",
+     "failing_count": 1,
+     "total": 1,
+     "inputs": {
+      "netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
+      "tb": "dir_text:b0cefb3731f4b3ce1262e4a17578da18761c0bb9e4647f0ad11db73a345f8b0c",
+      "mutant_rulings": null,
+      "spec_yaml_sans_macro_timing": "json_canonical_sans_macro_timing:70a77fe13da7bc67a1f80b5172a40b23e71f4c0c7594748387fe7ae864d5921d",
+      "sizing": "json_canonical:143a2b2839438ea425c0134de50627081e87e3d5ec338449012b3e9fc831a8df",
+      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
+      "pdk_models": "dir_text:84e0f27991c27acae27ec5243fd0d1587f7bfb2655e802ed0eb92a811cf5f7f8"
+     },
+     "strength": 0,
+     "job": null,
+     "facts": {
+      "runs": 1310,
+      "samples": 15720,
+      "hits": 15588,
+      "yield_frac": 0.9916,
+      "yield_min": 0.95,
+      "confidence": 0.95,
+      "sweep_violations": 22
+     }
+    },
+    {
+     "ts": "2026-12-23T21:00:28",
+     "status": "pass",
+     "failing_count": 0,
+     "total": 0,
+     "inputs": {
+      "netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
+      "tb": "dir_text:b0cefb3731f4b3ce1262e4a17578da18761c0bb9e4647f0ad11db73a345f8b0c",
+      "mutant_rulings": null,
+      "spec_yaml_sans_macro_timing": "json_canonical_sans_macro_timing:70a77fe13da7bc67a1f80b5172a40b23e71f4c0c7594748387fe7ae864d5921d",
+      "sizing": "json_canonical:143a2b2839438ea425c0134de50627081e87e3d5ec338449012b3e9fc831a8df",
+      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
+      "pdk_models": "dir_text:84e0f27991c27acae27ec5243fd0d1587f7bfb2655e802ed0eb92a811cf5f7f8"
+     },
+     "strength": 0,
+     "job": null,
+     "facts": {
+      "runs": 1310,
+      "samples": 15720,
+      "hits": 15720,
+      "timed_out": 0,
+      "reused_samples": 15710,
+      "yield_frac": 1.0,
+      "yield_min": 0.95,
+      "confidence": 0.95,
+      "sweep_violations": 22
+     }
     }
    ]
   }
@@ -4461,86 +4836,86 @@
   "spec_yaml": {
    "path": "spec/spec.yaml",
    "kind": "spec_yaml",
-   "sha256": "json_canonical:bea97fb251ebda8c3059ca750c9247e051bdd64946a521b40eb21ee20fe77e64",
-   "hashed": "2026-12-21T09:38:04"
+   "sha256": "json_canonical:81a27be9e42c68d2de12f78e6c5f926b7b0d1d418a6b0265881a970b88fcef47",
+   "hashed": "2026-12-23T21:00:33"
   },
   "netlist": {
    "path": "netlist",
    "kind": "netlist",
    "sha256": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
-   "hashed": "2026-12-21T09:38:04"
+   "hashed": "2026-12-23T21:00:33"
   },
   "tb": {
    "path": "tb",
    "kind": "tb",
    "sha256": "dir_text:b0cefb3731f4b3ce1262e4a17578da18761c0bb9e4647f0ad11db73a345f8b0c",
-   "hashed": "2026-12-21T06:34:30"
+   "hashed": "2026-12-23T21:00:28"
   },
   "layout": {
    "path": "layout",
    "kind": "layout",
    "sha256": "dir_text:0e70004ef7ec01fff4a595cd07d638e11de9e4cc13b19173de7d027b54f419c9",
-   "hashed": "2026-12-21T09:38:04"
+   "hashed": "2026-12-23T21:00:33"
   },
   "sizing": {
    "path": "sizing/sizing.yaml",
    "kind": "sizing",
    "sha256": "json_canonical:143a2b2839438ea425c0134de50627081e87e3d5ec338449012b3e9fc831a8df",
-   "hashed": "2026-12-21T09:38:04"
+   "hashed": "2026-12-23T21:00:33"
   },
   "mutant_rulings": {
    "path": "spec/mutant_rulings.yaml",
    "kind": "mutant_rulings",
    "sha256": null,
-   "hashed": "2026-11-12T23:30:16"
+   "hashed": "2026-12-23T21:00:28"
   },
   "layout_ref": {
    "path": "layout_ref",
    "kind": "layout_ref",
-   "sha256": "dir_text:6e31aba95da0d38b6dad0326d91c829718b6a4af745045ca205ab7025a0268e4",
-   "hashed": "2026-12-21T06:34:30"
+   "sha256": "dir_text:66fc2e14f47f6a8c8cccf61874b2661d3a783d7ef98028090f709998a05683f9",
+   "hashed": "2026-12-23T03:46:27"
   },
   "pdk_version": {
    "path": "${PDK_ROOT}/SOURCES",
    "kind": "pdk_version",
    "sha256": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
-   "hashed": "2026-12-21T09:38:04"
+   "hashed": "2026-12-23T21:00:33"
   },
   "pdk_models": {
    "path": "${PDK_ROOT}/libs.tech/ngspice",
    "kind": "pdk_models",
    "sha256": "dir_text:84e0f27991c27acae27ec5243fd0d1587f7bfb2655e802ed0eb92a811cf5f7f8",
-   "hashed": "2026-12-21T06:34:30"
+   "hashed": "2026-12-23T21:00:28"
   },
   "pdk_magic": {
    "path": "${PDK_ROOT}/libs.tech/magic",
    "kind": "pdk_magic",
    "sha256": "dir_text:bb3dc892a68f0253f6cd043a405d7983abc93e0f57633146709166d8ea0c3604",
-   "hashed": "2026-12-21T06:34:30"
+   "hashed": "2026-12-23T03:46:27"
   },
   "pdk_klayout": {
    "path": "${PDK_ROOT}/libs.tech/klayout",
    "kind": "pdk_klayout",
    "sha256": "dir_text:876da90e8aab65b830b36eca12bd720adfe8240a0952872419d9f2b4abda605d",
-   "hashed": "2026-12-21T06:34:30"
+   "hashed": "2026-12-23T03:46:27"
   },
   "pdk_netgen": {
    "path": "${PDK_ROOT}/libs.tech/netgen",
    "kind": "pdk_netgen",
    "sha256": "dir_text:8164f65bb7d1bef6e27af4c13b1c6ede50973cec7aec482556abb23881aceb04",
-   "hashed": "2026-12-03T22:38:26"
+   "hashed": "2026-12-21T20:20:54"
   },
   "erc_waivers": {
    "path": "spec/erc_waivers.yaml",
    "kind": "erc_waivers",
    "sha256": null,
-   "hashed": "2026-12-03T22:39:48"
+   "hashed": "2026-12-21T20:05:20"
   },
   "spec_yaml_sans_macro_timing": {
    "path": "spec/spec.yaml",
    "kind": "spec_yaml_sans_macro_timing",
-   "sha256": "json_canonical_sans_macro_timing:e737f03ad6415abe49da504b418dea8cbfcfa01f788ed943d9c572a57151141c",
-   "hashed": "2026-12-21T06:34:30"
+   "sha256": "json_canonical_sans_macro_timing:70a77fe13da7bc67a1f80b5172a40b23e71f4c0c7594748387fe7ae864d5921d",
+   "hashed": "2026-12-23T21:00:28"
   }
  },
  "open_issues": [
@@ -6771,6 +7146,144 @@
    "gate": "release",
    "status": "pass",
    "attempt": 24,
+   "failing_count": 0
+  },
+  {
+   "ts": "2026-12-21T19:52:10",
+   "event": "gate",
+   "gate": "spec_lint",
+   "status": "pass",
+   "attempt": 23,
+   "failing_count": 0
+  },
+  {
+   "ts": "2026-12-21T20:00:28",
+   "event": "gate",
+   "gate": "spec_lint",
+   "status": "pass",
+   "attempt": 24,
+   "failing_count": 0
+  },
+  {
+   "ts": "2026-12-21T20:05:12",
+   "event": "gate",
+   "gate": "netlist_lint",
+   "status": "pass",
+   "attempt": 19,
+   "failing_count": 0
+  },
+  {
+   "ts": "2026-12-21T20:05:20",
+   "event": "gate",
+   "gate": "erc",
+   "status": "pass",
+   "attempt": 13,
+   "failing_count": 0
+  },
+  {
+   "ts": "2026-12-21T20:09:30",
+   "event": "gate",
+   "gate": "sim_tt",
+   "status": "pass",
+   "attempt": 19,
+   "failing_count": 0
+  },
+  {
+   "ts": "2026-12-21T20:20:43",
+   "event": "gate",
+   "gate": "drc",
+   "status": "pass",
+   "attempt": 22,
+   "failing_count": 0
+  },
+  {
+   "ts": "2026-12-21T20:20:54",
+   "event": "gate",
+   "gate": "lvs",
+   "status": "pass",
+   "attempt": 27,
+   "failing_count": 0
+  },
+  {
+   "ts": "2026-12-21T20:20:58",
+   "event": "gate",
+   "gate": "layout_match",
+   "status": "pass",
+   "attempt": 9,
+   "failing_count": 0
+  },
+  {
+   "ts": "2026-12-21T20:55:08",
+   "event": "gate",
+   "gate": "sim_pvt",
+   "status": "pass",
+   "attempt": 18,
+   "failing_count": 0
+  },
+  {
+   "ts": "2026-12-21T20:59:30",
+   "event": "gate",
+   "gate": "bench_strength",
+   "status": "pass",
+   "attempt": 16,
+   "failing_count": 0
+  },
+  {
+   "ts": "2026-12-22T00:35:52",
+   "event": "gate",
+   "gate": "em_ir",
+   "status": "pass",
+   "attempt": 10,
+   "failing_count": 0
+  },
+  {
+   "ts": "2026-12-22T03:24:18",
+   "event": "gate_error",
+   "gate": "pex_sim",
+   "error": "CheckError: at corner tt_pss: pex_sim's ngspice run hit its 2400 s limit. If the bench is just slow, raise it in spec/spec.yaml with 'sim_timeout_s: {pex_sim: <seconds>}' (at most 3600), or pass --tim"
+  },
+  {
+   "ts": "2026-12-22T17:20:38",
+   "event": "gate_error",
+   "gate": "pex_sim",
+   "error": "CheckError: at corner tt_25c: pex_sim's ngspice run hit its 2400 s limit. If the bench is just slow, raise it in spec/spec.yaml with 'sim_timeout_s: {pex_sim: <seconds>}' (at most 3600), or pass --tim"
+  },
+  {
+   "ts": "2026-12-22T22:19:17",
+   "event": "gate_error",
+   "gate": "pex_sim",
+   "error": "CheckError: at corner tt_25c / half step: pex_sim's ngspice run hit its 2400 s limit. If the bench is just slow, raise it in spec/spec.yaml with 'sim_timeout_s: {pex_sim: <seconds>}' (at most 3600), o"
+  },
+  {
+   "ts": "2026-12-23T03:46:27",
+   "event": "gate",
+   "gate": "pex_sim",
+   "status": "pass",
+   "attempt": 14,
+   "failing_count": 0
+  },
+  {
+   "ts": "2026-12-23T05:04:04",
+   "event": "gate",
+   "gate": "mc",
+   "status": "fail",
+   "attempt": 7,
+   "failing_count": 1
+  },
+  {
+   "ts": "2026-12-23T21:00:28",
+   "event": "gate",
+   "gate": "mc",
+   "status": "pass",
+   "attempt": 8,
+   "failing_count": 0
+  },
+  {
+   "ts": "2026-12-23T21:00:33",
+   "event": "gate",
+   "gate": "release",
+   "status": "pass",
+   "attempt": 25,
    "failing_count": 0
   }
  ]

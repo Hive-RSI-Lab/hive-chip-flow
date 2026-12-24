@@ -382,6 +382,8 @@ FIXER_HINTS: dict[str, str] = {
     # says sizing; #386 hands the fixer the mismatch ranking)
     "sigma_above_spec": "sizing",
     "yield_all_failed": "sizing",
+    # yield_unscored stays unmapped ("review"): only samples cut off at the
+    # time limit hold the yield down, so there is no design file to fix
 
     # bench_strength (check_bench_strength.py, netlistlib.device_mutants)
     "survivor_size_doubled": "testbench",

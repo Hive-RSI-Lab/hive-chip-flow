@@ -21,7 +21,7 @@
  "violations": [],
  "facts": {
   "attestation": "reports/checks.json",
-  "attestation_sha256": "4bcbe97379eecb631d4fcddd85be3debc4b38e9ed8065c2fc52026f024ff5122",
+  "attestation_sha256": "ea885b041c71e70f764674db0690d0b454d89668727e6e5001cc543f3ee92df3",
   "disposition": "gates-green",
   "waived": [],
   "tt_submission": {
@@ -55,7 +55,7 @@
     "librelane_pdk": "f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7",
     "tt_support_tools": "a329b99ef7e38e8c7953c06e2a02fb94bf67dbdd",
     "gds": "harden/runs/run/final/gds/tt_um_ece298a_counter.gds",
-    "gds_sha256": "0c8615e60ee281daf80df0724a75c522b6a7f291facb7556b21371eb0a7936a7",
+    "gds_sha256": "c6e3b87ac8c689c494315018b6e01329a65507721d4b94a6cd7e1742829882dc",
     "lef": "harden/runs/run/final/lef/tt_um_ece298a_counter.lef",
     "lef_sha256": "0e02af726f19109d54f7e795d768f49e5e6ce57382d05816cc08dd3bc70f3855",
     "gl": "harden/runs/run/final/pnl/tt_um_ece298a_counter.pnl.v",
@@ -71,7 +71,7 @@
      "top_module": "tt_um_ece298a_counter",
      "pdk": "gf180mcuD",
      "gds_path": "gds/tt_um_ece298a_counter.gds",
-     "gds_sha256": "0c8615e60ee281daf80df0724a75c522b6a7f291facb7556b21371eb0a7936a7",
+     "gds_sha256": "c6e3b87ac8c689c494315018b6e01329a65507721d4b94a6cd7e1742829882dc",
      "lef_path": "lef/tt_um_ece298a_counter.lef",
      "lef_sha256": "0e02af726f19109d54f7e795d768f49e5e6ce57382d05816cc08dd3bc70f3855",
      "verilog_path": "gl/tt_um_ece298a_counter.v",
@@ -84,7 +84,7 @@
     "pin": "a329b99ef7e38e8c7953c06e2a02fb94bf67dbdd",
     "upstream_ref": "main",
     "head": "a329b99ef7e38e8c7953c06e2a02fb94bf67dbdd",
-    "generated_at": "2026-12-21T15:29:45+00:00",
+    "generated_at": "2026-12-22T01:10:40+00:00",
     "report": "reports/precheck_drift.json"
    },
    "signoff_tools": {
@@ -113,9 +113,13 @@
  "inputs_at_start": {
   "rtl": "dir_text:aa4436b381bcec7f90468678cdd7f947f043ff26c9e6434a4f318d1428e1b97f",
   "harden": "harden_signoff:3958ab3acd423e48b85f9be3ec09899216731c517f476a8c7b9e4752a7a21a8b",
+  "spec_yaml": "json_canonical:eae9fd7872690eb0e514d474efcdeebb394a182b69d63409517f672e0da2e2d9",
+  "tb": "dir_text:1a9e6faab6600130823e4ed8154e094fed3d16ebb98f4d6a474351cd134dddff",
+  "docs_info": null,
+  "license_file": null,
   "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2"
  },
  "strength_at_start": 0,
- "recorded_ts": "2026-12-21T10:36:40",
- "attempts": 32
+ "recorded_ts": "2026-12-23T19:56:36",
+ "attempts": 36
 }
