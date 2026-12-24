@@ -506,13 +506,30 @@ def build(ws: Path, max_report_age_h: float = 24.0,
 SCHEMA_PATH = ENGINE / "reference" / "checks.schema.json"
 
 
+def _jsonschema():
+    """The jsonschema module, imported without rfc3987_syntax: that optional
+    package builds 38 URL grammars as it loads, a second of CPU in every tool
+    run, for the "iri" formats checks.schema.json doesn't use (and no format is
+    checked without a FormatChecker). A process that has it loaded keeps it."""
+    grammar = "rfc3987_syntax"
+    if "jsonschema" in sys.modules or grammar in sys.modules:
+        import jsonschema
+        return jsonschema
+    sys.modules[grammar] = None  # an import of it raises ImportError
+    try:
+        import jsonschema
+    finally:
+        del sys.modules[grammar]
+    return jsonschema
+
+
 def schema_problem(attestation: dict) -> str | None:
     """Why `attestation` does not match checks.schema.json, naming the
     failing path, or None when it does. jsonschema ships in the toolchain's
     python; without it the record cannot be checked, so that is a refusal
     too (raised), never a pass."""
     try:
-        import jsonschema
+        jsonschema = _jsonschema()
     except ImportError as exc:
         raise checklib.CheckError(
             "checks_schema_unchecked: jsonschema is not importable, so "

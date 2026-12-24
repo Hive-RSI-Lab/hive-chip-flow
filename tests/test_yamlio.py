@@ -37,6 +37,10 @@ def test_libyaml_is_in_the_toolchain():
     '{"a":\t1}', "a:\t1\n", "a: 1\t# note\n",  # tabs: only libyaml takes the first
     "a: [1, 2\n", "a: b: c\n", "- a\nb: 1\n", "a: *nowhere\n", 'a: "open\n',
     "a: !!python/object:os.system x\n", "a: 1\n---\nb: 2\n", "%", "a: @b\n",
+    # libyaml reads these, or reads them as something else
+    "review: [does it wrap?, yes]\n", "review: {ok?: yes}\n", "text: |# note\n",
+    "text: >-2# note\n", "text: !!str%00zz count\n", "a: !\n", "[!!int,5]\n",
+    "---\n\ufeffa: 1\n", "a: \ud83d\n",
     "a: \x07\n", "\ufeffa: 1\n", "? [1, 2]\n: 3\n", "{[1]: 2}\n", "a: 2026-13-45\n",
 ])
 def test_the_answer_is_safe_loads(text):
@@ -51,7 +55,7 @@ def test_a_damaged_file_reads_as_safe_load_reads_it():
     text = text[:900]
     for _ in range(150):
         i = rng.randrange(len(text))
-        bad = text[:i] + rng.choice(["", text[i] * 2, *":-[]{}\"'#&*!|>%@,\t\n"]) + text[i + 1:]
+        bad = text[:i] + rng.choice(["", text[i] * 2, *":-[]{}\"'#&*!?|>%@,\t\n\ufeff"]) + text[i + 1:]
         assert answer(yamlio.safe_load, bad) == answer(yaml.safe_load, bad), repr(bad)
 
 

@@ -485,6 +485,7 @@ def run_numeric(argv=None):
     bounds_arr = [(start_sizing[n]["min"], start_sizing[n]["max"]) for n in names]
 
     eda_bin = sim_run.EDA_BIN
+    t_root = sim_run.toolchain_root(eda_bin)  # once: a trial each is a process each
     sweep, _scoped_out = sim_run.spec_sweep(ws)
     by_name = {c["name"]: c for c in sweep}
     typical = check_pex_sim.typical_corner(sweep)["name"]
@@ -561,7 +562,7 @@ def run_numeric(argv=None):
             ws, eda_bin=eda_bin, corners=[by_name[c] for c in search["corners"]],
             timeout=args.timeout, check=SCRIPT,
             out_subdir=f"log/optimise/w{slot}/trial", sizing=sizing,
-            scope_corners=sweep)
+            scope_corners=sweep, t_root=t_root)
         return full_corner_margin(result["results"], benches)
 
     def evaluate(sizing: dict, note: str, checked: bool = False) -> float:
