@@ -201,20 +201,23 @@ made portable the way the gates now write them (`ttlib.portable_config`,
 `ttlib.flow_sdc_text`), the old box's absolute paths came out of its
 reports, and the person's and host's names out of its rulings.
 
-The copy carries two changes of its own, which a newer copy must keep
-until the pll project takes them. First, `layout_ref/pll_analog_pex_tb.cir` runs
-the VCO's slow end at a 10 ps max step, not 250 ps, because extracted
-layouts run that end far faster than the schematic: the coarse step let
-the order of the extracted netlist's elements move Kvco by up to 4 %, and
-25 ps still moved it by 3.4 % against 10 ps. Halving 10 ps moves Kvco
-under 0.5 % on two extracted layouts (`tests/test_pll_analog_pex_tb.py`,
-fixtures in `tests/fixtures/pll_pex_step/`), and `spec/spec.yaml` gives
-pex_sim's run 900 s for it. Second, the spec bounds the static phase offset
-(`spo_ps`, before and after layout) and `tb/pll_analog_overlap_tb.cir` and
-the post-layout bench measure it, because `spec_lint` refuses a PLL without
-those limits (`pll_spo_unbounded`). They are +-500 ps, from the block's own
-limit on overlap charge; the pll project's design target is +-30 ps, which
-the block misses.
+The copy carries three changes of its own, which a newer copy must keep
+until the pll project takes them. `tb/pll_analog_overlap_tb.cir` runs at a
+4 ps max step, not 10 ps: it integrates a charge across 100 ps edges, and
+sim_run fails that at a step coarser than the edge over 25 (the charge
+reads 2.43 fC against 2.38 fC, bound 10 fC).
+`layout_ref/pll_analog_pex_tb.cir` runs the VCO's slow end at a 10 ps
+max step, not 250 ps, because extracted layouts run that end far faster
+than the schematic: the coarse step let the order of the extracted
+netlist's elements move Kvco by up to 4 %, and 25 ps still moved it by
+3.4 % against 10 ps. Halving 10 ps moves Kvco under 0.5 % on two
+extracted layouts (`tests/test_pll_analog_pex_tb.py`, fixtures in
+`tests/fixtures/pll_pex_step/`), and `spec/spec.yaml` gives pex_sim's
+run 900 s for it. Last, the spec bounds the static phase offset (`spo_ps`,
+before and after layout) and both benches measure it, because `spec_lint`
+refuses a PLL without those limits (`pll_spo_unbounded`). They are
++-500 ps, from the block's own limit on overlap charge; the pll project's
+design target is +-30 ps, which the block misses.
 
 The pll project keeps designing it; this copy moves only when someone
 brings it up to a newer commit: copy the block again the same way, set
