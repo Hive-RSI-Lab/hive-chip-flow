@@ -400,6 +400,18 @@ COARSE = ("vclk clk 0 pulse(0 3.3 5n 100p 100p 5n 20n)\n.tran 0.1n 45n\n")
     ("let x = vecmax(outside*time)", False),            # picks a time
     ("let x = vecmax(v(q)*(time gt 6n))", True),        # time only compared
     ("meas ac x max vdb(q)", False),
+    ("meas tran x find v(q) when time=5.05n", True),    # as at=
+    ("meas tran x find v(q) when time = 8n", False),
+    ("let x = vecmax(v(q)*(4n lt time))", True),        # either way round
+    ("let x = mean(-i(vdd))", True),
+    ("let x = maximum(v(q))", True),
+    ("let x = 2*minimum(v(q)) + 1", True),
+    ("let x = vecmax(q)", True),                        # a bare node name
+    ("let w = v(q) - 1\nlet x = vecmax(w)", True),
+    ("let tl = (v(q) gt 1)*time\nlet x = vecmax(tl)", False),
+    ("let x = v(q)[10]", False),                        # one point
+    ("let d = vector(9)\nlet d[0] = 1\nlet x = vecmax(abs(d))", False),
+    ("meas tran a find v(q) at=8n\nlet x = vecmax(a)", False),
 ])
 def test_measures_across_coarse_edges_reads_the_window(line, hit):
     got = netlistlib.measures_across_coarse_edges(COARSE + line + "\n", ["x"])
@@ -422,6 +434,49 @@ def test_measures_across_coarse_edges_follows_a_bound_to_its_measure():
     assert f(COARSE + "meas tran b max v(q)\n+ from=6n to=10n\n", ["b"]) == []
 
 
+@pytest.mark.parametrize("deck, scored, hit", [
+    # a loop's names stand for each of its results
+    ("foreach i 1 2\nmeas tran pk$i max v(q)\nend\n", "pk2", ["pk$i MAX"]),
+    ("foreach i 1 2\nlet pk_$i = vecmax(v(q$i))\nend\n", "pk_1",
+     ["pk_$i VECMAX"]),
+    ("foreach i 1 2\nmeas tran pk$i max v(q)\nend\nlet b = 1\n", "b", []),
+    # a node's name is not the measure of the same name
+    ("meas tran out max v(q)\nmeas tran b find v(out) at=8n\n", "b", []),
+    # each result on an echo line rests on its own value
+    ('meas tran a max v(q)\nlet b = 1\necho "A1 = $&a B1 = $&b"\n', "b1", []),
+    ('meas tran a max v(q)\nlet b = 1\necho "A1 = $&a B1 = $&b"\n', "a1",
+     ["a MAX"]),
+    # a verdict set under a test of the measure
+    ("meas tran a max v(q)\nlet ok = 0\nif a lt 3.4\nlet ok = 1\nend\n",
+     "ok", ["a MAX"]),
+    ("meas tran a max v(q)\nif a lt 3.4\nlet c = 1\nend\nlet ok = 1\n",
+     "ok", []),
+])
+def test_measures_across_coarse_edges_traces_names(deck, scored, hit):
+    assert netlistlib.measures_across_coarse_edges(
+        COARSE + deck, [scored]) == hit
+
+
+def test_measures_across_coarse_edges_judges_each_measure_on_its_own_run():
+    f = netlistlib.measures_across_coarse_edges
+    clk = "vclk clk 0 pulse(0 3.3 5n 100p 100p 5n 20n)\n.control\n"
+    settle, fine = "tran 0.1n 45n\n", "tran 0.1n 45n 0 4p\n"
+    peak, vec = "meas tran x max v(q)\n", "let x = vecmax(v(q))\n"
+    for read in (peak, vec):
+        assert f(clk + settle + fine + read, ["x"]) == []
+        assert f(clk + fine + settle + read, ["x"])
+    # a sweep's or an ac run's vectors have no source edge in them
+    for other in ("dc vin 0 1 0.1\n", "ac dec 10 1 1g\n", "op\n"):
+        assert f(clk + settle + other + vec, ["x"]) == []
+        assert f(clk + other + settle + vec, ["x"])
+    # `run` runs the deck's own .tran
+    assert f(".tran 0.1n 45n\n" + clk + "op\nrun\n" + vec, ["x"])
+    # uic, with anything after it, ends the numbers
+    assert f(clk + "tran 0.1n 45n uic from zero\n" + peak, ["x"])
+    # a run that ends before the edge
+    assert f(clk + settle + "tran 0.1n 4n\n" + peak, ["x"]) == []
+
+
 @pytest.mark.parametrize("source, hit", [
     ("pwl(0 0 8n 0 8.1n 1 40n 1)", True),
     ("pwl(0 0 1n 0 1.1n 1 40n 1)", False),
@@ -434,6 +489,14 @@ def test_measures_across_coarse_edges_follows_a_bound_to_its_measure():
     ("pulse(0 1 1n 100p 100p 1n)", False),           # no period: once
     ("pulse(0 1 1n 100p 100p 1n 6n)", True),         # 7n
     ("pulse(0 1 1n 100p 100p { pw + 1n } 20n)", True),
+    ("pulse(0 1 1n 100p 100p {1n*(1+0.5)} 20n)", True),
+    ("pulse(0 1 1n 100p 100p '1n + 0.5n' 20n)", True),
+    ("pulse 0 1 7n 100p 100p 1n 20n", True),         # no parentheses
+    ("pulse 0 1 1n 100p 100p 1n 20n", False),
+    ("pwl 0 0 8n 0 8.1n 1 40n 1", True),
+    ("pwl(0 0 1n 0 1.1n 1 40n 1 r=0)", True),        # r inside them
+    ("pulse(0 1 1n 0 100p 4.85n 20n)", True),        # rises over one tstep
+    ("pulse(0 1 1n 0 100p 4.75n 20n)", False),
 ])
 def test_measures_across_coarse_edges_places_every_edge(source, hit):
     text = (f"vin in 0 {source}\n.tran 0.1n 45n\n"

@@ -156,9 +156,12 @@ than its fastest PULSE or PWL edge over 25
 It is an error when a bounded measure reads a peak, an average or an
 integral across such an edge (`measures_across_coarse_edges`): MAX, MIN,
 PP, AVG, RMS, INTEG over a window that holds part of an edge, a FIND AT
-inside one, or a `vecmax`/`vecmin` in `.control`. No FROM/TO, or one that
-is not a plain number, counts as the whole run. The bound may sit on a
-value worked out from the measure (`let x = abs(qev)`, an echoed name).
+inside one, or a `vecmax`, `vecmin`, `maximum`, `minimum`, `mean` or
+`stddev` of a waveform in `.control`. No FROM/TO, or one that is not a
+plain number, counts as the whole run; a FIND AT whose time is not a plain
+number is not checked. The bound may sit on a value worked out from the
+measure (`let x = abs(qev)`, an echoed name). A bound of severity
+`warning` leaves the finding a warning too.
 Averages and integrals are in because they move too. ngspice, typical
 corner, comparator_tb's `i(vsns)` (50 ps clock edge) and the PLL's switch
 overlap charge (100 ps edges), by max step:

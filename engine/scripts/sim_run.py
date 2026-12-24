@@ -585,8 +585,9 @@ def run_workspace_benches(ws: Path, eda_bin: Path | None = None,
                 f"its edge 3% low. {tmax}, or, for a measure that is not "
                 f"about the edge, a FROM/TO window in plain numbers that "
                 f"leaves every edge out" if across else
-                f"No bounded peak, average or integral is read across such "
-                f"an edge, but a crossing of a fast wave still carries step "
+                f"No measure with an error-severity bound reads a peak, an "
+                f"average or an integral across such an edge, but one with a "
+                f"warning bound may, and a crossing of a fast wave still carries step "
                 f"error. {tmax}, or check with xsim (docs/xsim.md) that the "
                 f"measure does not move with it")
             unselected.append(checklib.violation(

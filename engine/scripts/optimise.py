@@ -715,8 +715,8 @@ def no_pass_remediation(violations: list[dict], corners: list[str],
                         target_rel: str) -> dict:
     """The remediation (and sizing_cannot_clear, when any) for a search
     whose sizing on disk still fails sim_pvt. A violation read from the
-    bench or spec text (sim_run.BENCH_TEXT_KINDS: a tran_step_coarse
-    warning, say) fails every sizing alike, so when nothing else is left
+    bench or spec text (sim_run.BENCH_TEXT_KINDS: a
+    tran_step_coarse, say) fails every sizing alike, so when nothing else is left
     the agent is told to fix the text, not to search harder (#561)."""
     keys = sorted({f"{v['file']}: {v['kind']}" for v in violations})
     bench_text = sorted({f"{v['file']}: {v['kind']}" for v in violations
