@@ -114,6 +114,7 @@ yield.
 from __future__ import annotations
 
 import argparse
+import ast
 import collections
 import fcntl
 import hashlib
@@ -159,10 +160,13 @@ SAMPLES_REL = "log/mc.samples.jsonl"
 # The file to keep them in instead: check-all runs each gate in a copy of the
 # block it then deletes, and its samples have to outlive that.
 SAMPLES_ENV = "CHIP_FLOW_MC_SAMPLES"
-# Bumped when what a sample simulates or how it is scored changes in a way
-# its deck, bounds and inputs (sample_key) do not show, so none kept under
-# the old rule is read back.
+# Bumped when this file changes which finished runs are kept, or what is kept
+# of one. What a sample simulates shows in its deck, bounds and inputs
+# (sample_key), and the code that runs and scores it is hashed (scoring_code).
 SAMPLE_RULES = 2
+# Where scoring_code finds the engine's modules.
+ENGINE_DIRS = (Path(__file__).resolve().parent,
+               Path(__file__).resolve().parent.parent / "lib")
 # A timed-out sample's second and last run gets this many times the limit
 # (at most speclib.MAX_SIM_TIMEOUT_S).
 RETRY_TIMES = 4
@@ -1340,43 +1344,82 @@ def sample_key(base: dict, bench: dict, text: str, subs: dict,
                           .encode("utf-8")).hexdigest()
 
 
-def outside_includes(text: str, base: Path, inside: Path) -> dict:
-    """{path as written: content hash} of each file `text` includes, and
-    those include in turn, that is not under `inside`: key_inputs hashes that
-    folder whole. A {{TOKEN}} path is the PDK's or the netlist's own; a file
-    that is not there hashes to None, and ngspice says so."""
-    found, todo, seen = {}, [(text, base)], set()
+# An .include or .lib line of a deck: the path quoted (it may hold spaces) or
+# bare. ngspice takes any word that starts with .inc for .include.
+_INCLUDE_LINE_RE = re.compile(
+    r"""^[ \t]*\.(?:inc\w*|lib)[ \t]+(?:'([^'\n]+)'|"([^"\n]+)"|([^\s'"]+))""",
+    re.IGNORECASE | re.MULTILINE)
+
+
+def included_files(text: str, folder: Path, run_dir: Path, pdk: Path) -> list:
+    """[path as written, content hash] of every file `text` includes, and
+    those include in turn, in the order they are met: two files written the
+    same way are two entries. ngspice looks beside the including file
+    (`folder` for `text`) and then in `run_dir`, so both places are hashed; a
+    file that is not there hashes to None. {{NETLIST}} is the netlist of
+    key_inputs, and the PDK's libs.tech/ngspice is hashed there whole."""
+    models = (pdk / "libs.tech" / "ngspice").resolve()
+    found, todo, seen = [], [(text, folder)], set()
     while todo:
-        text, base = todo.pop()
-        for m in _REL_INCLUDE_RE.finditer(text):
-            if "{{" in m.group(3):
+        text, folder = todo.pop(0)
+        for m in _INCLUDE_LINE_RE.finditer(text):
+            written = m.group(1) or m.group(2) or m.group(3)
+            name = written.replace("{{PDK}}", str(pdk))
+            if "{{" in name:
                 continue
-            path = (base / m.group(3)).resolve()
-            if path in seen:
-                continue
-            seen.add(path)
-            if not path.is_relative_to(inside.resolve()):
-                found[m.group(3)] = statelib.hash_artifact(path, "text_eol")
-            if path.is_file():
+            for path in dict.fromkeys(((folder / name).resolve(),
+                                       (run_dir / name).resolve())):
+                if path.is_relative_to(models):
+                    continue
+                found.append([written, statelib.hash_artifact(
+                    path, "text_eol")])
+                if path in seen or not path.is_file():
+                    continue
+                seen.add(path)
                 todo.append((path.read_text(encoding="utf-8",
                                             errors="replace"), path.parent))
     return found
 
 
-def key_inputs(ws: Path, netlist: Path, mc_net: Path, t_root: Path) -> dict:
+def scoring_code() -> dict:
+    """{module: content hash} of sim_run, which runs a deck and scores it,
+    and every engine module it imports, theirs too."""
+    found, todo = {}, ["sim_run"]
+    while todo:
+        name = todo.pop()
+        path = next((d / f"{name}.py" for d in ENGINE_DIRS
+                     if (d / f"{name}.py").is_file()), None)
+        if name in found or path is None:
+            continue
+        found[name] = statelib.hash_artifact(path, "text_eol")
+        for n in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(n, ast.Import):
+                todo += [a.name for a in n.names]
+            elif isinstance(n, ast.ImportFrom) and n.module:
+                todo.append(n.module)
+    return found
+
+
+def key_inputs(ws: Path, netlist: Path, mc_net: Path, t_root: Path,
+               benches: Iterable[str]) -> dict:
     """What every sample of a run depends on: the netlist the decks include
     (`mc_net`, without the folder mc_netlist writes into it), the netlist's
-    folder and any file it includes from elsewhere, tb/, and the PDK and
+    folder, tb/, every file the netlist or a bench (`benches`, their texts)
+    includes from elsewhere, the code that scores a run, and the PDK and
     ngspice of the toolchain at `t_root`."""
     home = netlist.resolve().parent
     pdk = sim_run.pdk_root(t_root)
+    run_dir = ws / OUT_SUBDIR
     return {
         "netlist": mc_net.read_text(encoding="utf-8").replace(
             str(home) + os.sep, ""),
         "netlist_dir": statelib.hash_artifact(home, "dir_text"),
-        "includes": outside_includes(netlist.read_text(encoding="utf-8"),
-                                     home, home),
+        "includes": [included_files(text, folder, run_dir, pdk)
+                     for text, folder in [
+                         (netlist.read_text(encoding="utf-8"), home),
+                         *((t, run_dir) for t in benches)]],
         "tb": statelib.hash_artifact(ws / "tb", "dir_text"),
+        "code": scoring_code(),
         "ngspice": statelib.hash_artifact(
             Path(t_root) / "foss" / "tools" / "ngspice", "dir_text"),
         "pdk_version": statelib.hash_pdk(pdk / "SOURCES", "text_eol"),
@@ -1387,21 +1430,24 @@ def key_inputs(ws: Path, netlist: Path, mc_net: Path, t_root: Path) -> dict:
 def samples_file(ws: Path):
     """(where this run keeps its samples, the open lock on that file or
     None). $CHIP_FLOW_MC_SAMPLES names a file other runs may want too: one
-    run at a time has it, and a run that finds it taken keeps its own in the
-    workspace. The lock is the caller's to hold; it ends with the process,
-    however that ends."""
+    run at a time has it, and a run that finds it taken, or can't write
+    there, keeps its own in the workspace. The lock is the caller's to hold;
+    it ends with the process, however that ends."""
     shared = os.environ.get(SAMPLES_ENV)
     if not shared:
         return ws / SAMPLES_REL, None
-    path = Path(shared)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    lock = path.with_name(path.name + ".lock").open("w")
+    path, lock = Path(shared), None
     try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        lock = path.with_name(path.name + ".lock").open("w")
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        lock.close()
-        print(f"check_mc: another run holds {path}: this one keeps its "
-              "samples in the workspace", file=sys.stderr, flush=True)
+    except OSError as exc:
+        why = f"can't write {path} ({exc})"
+        if lock is not None:
+            lock.close()
+            why = f"another run holds {path}"
+        print(f"check_mc: {why}: this one keeps its samples in the "
+              "workspace", file=sys.stderr, flush=True)
         return ws / SAMPLES_REL, None
     return path, lock
 
@@ -1415,7 +1461,8 @@ def cpu_used() -> float:
 class KeptSamples:
     """The finished samples of earlier runs, {sample_key: result}, in one
     JSON-lines file a result joins as it ends, so a killed run loses only
-    what was still running. A last line a kill cut off is dropped.
+    what was still running. A line that is not a whole entry (a kill cut it
+    off, say) is dropped.
 
     Each has the CPU time used since the one before it (`cpu_s`). With
     several workers that is not that sample's own time, but the sum over the
@@ -1427,15 +1474,21 @@ class KeptSamples:
         self.read_back: dict[str, float] = {}
         self.cpu = cpu_used()
         if path.is_file():
-            for line in path.read_text(encoding="utf-8").splitlines():
+            for line in path.read_text(encoding="utf-8",
+                                       errors="replace").splitlines():
                 try:
                     entry = json.loads(line)
-                    self.kept[entry["key"]] = {
-                        "measures": entry["measures"],
-                        "violations": entry["violations"],
-                        "cpu_s": float(entry["cpu_s"])}
+                    key, measures, violations = (
+                        entry["key"], entry["measures"], entry["violations"])
+                    cpu_s = float(entry["cpu_s"])
                 except (ValueError, KeyError, TypeError):
                     continue
+                if isinstance(key, str) and isinstance(measures, dict) \
+                        and isinstance(violations, list) \
+                        and all(isinstance(v, dict) for v in violations) \
+                        and math.isfinite(cpu_s):
+                    self.kept[key] = {"measures": measures, "cpu_s": cpu_s,
+                                      "violations": violations}
         self._write(self.kept)
 
     def _write(self, entries: dict) -> None:
@@ -1803,7 +1856,8 @@ def run(argv=None):
     if args.fresh:
         samples_path.unlink(missing_ok=True)
     kept = KeptSamples(samples_path)
-    key_base = key_inputs(ws, netlist_path, mc_net, t_root)
+    key_base = key_inputs(ws, netlist_path, mc_net, t_root,
+                          [b["text"] for b in benches])
     retried: list[dict] = []
 
     def task_kind(task: tuple) -> tuple:
