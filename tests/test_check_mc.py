@@ -11,6 +11,7 @@ import json
 import re
 import shutil
 import stat
+import subprocess
 import sys
 import time
 from collections import Counter
@@ -1591,6 +1592,170 @@ def test_unresolved_par_is_reported_without_a_made_up_number():
     assert [(r["multiplier"], r["par"]) for r in rows] == [(None, None)]
     assert "cannot be shown equal" in \
         check_mc.par_mismatch_violation(rows[0], "b.cir")["msg"]
+
+
+def _rows(netlist, bench="", sizing=None):
+    return [(r["path"].lower(), r["multiplier"], r["par"])
+            for r in check_mc.par_mismatches([netlist, bench], sizing)]
+
+
+# What ngspice makes of each expression with k=5 and big=1; the test below
+# holds this table to ngspice itself.
+EXPRESSIONS = {
+    "2^3^2": 64, "2 ** 3 ** 2": 64, "-2**2+10": 6, "2^-1": 0.5, "2^!0": 2,
+    "2*-3+10": 4, "+2": 2, "7-2-1": 4, "8/2/2": 2, "5%3": 2, "5%3*2": 4,
+    "-5%3+10": 8, "5.5%3": 2.5, "2*3\\2": 3, "-7\\2+10": 7,
+    "1==3<2 ? 5 : 6": 5, "1<2==1 ? 5 : 6": 5, "2!=3 ? 5 : 6": 5,
+    "1<>2 ? 3 : 4": 3, "2=2 ? 5 : 6": 5, "1||0&&0 ? 5 : 6": 5,
+    "!2==0 ? 5 : 6": 5, "!0+4": 5, "3>2": 1, "big>0?2:1": 2,
+    "k<2 ? 3 : k<6 ? 7 : 9": 7, "ternary_fcn(k==5,3,4)": 3,
+    "int(k/2)": 2, "int(-2.5)+10": 8, "floor(-2.5)+10": 7, "nint(2.5)": 2,
+    "nint(3.5)": 4, "max(2,3)": 3, "min(2,k)": 2, "pow(2,3)": 8, "1e1": 10,
+    "2k/1000": 2, "2*{k}": 10,
+}
+
+
+@pytest.mark.parametrize("expr", EXPRESSIONS)
+def test_multiplier_expression_reads_as_ngspice_reads_it(expr):
+    want = EXPRESSIONS[expr]
+    head = ".param k=5 big=1\n"
+    dev = "XM d g 0 0 nfet_03v3 m={" + expr + "} par="
+    assert _rows(f"{head}{dev}{want}\n") == []
+    assert _rows(f"{head}{dev}{want + 1}\n") == [("xm", want, want + 1)]
+    # and the gate's own rewrite of it, carried down one level
+    unit = f"{head}.subckt unit d g\n{dev[:-5]}\n.ends\n"
+    texts = _written(unit, "XU d g unit m=4\n")
+    assert "mc_mult*" in texts[0]
+    assert check_mc.par_mismatches(texts) == []
+
+
+def test_expression_table_is_what_ngspice_answers(tmp_path):
+    deck = ["* expressions", ".param k=5 big=1"]
+    for i, expr in enumerate(EXPRESSIONS):
+        deck += [f"V{i} n{i} 0 " + "{" + expr + "}", f"R{i} n{i} 0 1"]
+    deck += [".control", "op"]
+    deck += [f"print v(n{i})" for i in range(len(EXPRESSIONS))]
+    deck += [".endc", ".end"]
+    cir = tmp_path / "expr.cir"
+    cir.write_text("\n".join(deck) + "\n", encoding="utf-8")
+    run = subprocess.run([str(REPO / "bin" / "eda"), "ngspice", "-b",
+                          str(cir)], capture_output=True, text=True,
+                         timeout=60)
+    got = dict(re.findall(r"v\(n(\d+)\) = (\S+)", run.stdout))
+    assert {e: float(got.get(str(i), "nan"))
+            for i, e in enumerate(EXPRESSIONS)} == pytest.approx(EXPRESSIONS)
+
+
+@pytest.mark.parametrize("m, par, agree", [
+    ("{zz*2}", "{2*zz}", True),
+    ("{int(zz)}", "{int(zz)}", True),
+    ("{odd(zz, 2)}", "{odd(zz,2)}", True),
+    ("{zz>0 ? 2 : 2}", "2", True),
+    ("{int(zz)}", "1", False),
+    ("{int(zz/2)}", "5", False),
+    ("{zz>0 ? 2 : 1}", "2", False),
+    ("{zz%3}", "{zz}", False),
+    ("{1/0}", "1", False),
+    ("{2 +}", "2", False),
+])
+def test_unresolved_multiplier_agrees_only_with_itself(m, par, agree):
+    rows = _rows(f"XM d g 0 0 nfet_03v3 m={m} par={par}\n")
+    assert rows == ([] if agree else [("xm", None, None)])
+
+
+@pytest.mark.parametrize("odd", ["{odd(k) + 1}", "{zz>1 ? 2 : 1}"])
+def test_carried_multiplier_of_an_unreadable_m_still_agrees(odd):
+    net = (".param k=5\n.subckt unit d\n"
+           f"XM d d 0 0 nfet_03v3 m={odd}\n.ends\n")
+    assert check_mc.par_mismatches(_written(net, "XU a unit m=4\n")) == []
+
+
+@pytest.mark.parametrize("tail", [
+    " m=8 // matched", " m=8;matched", " m=8 $ matched", "\n* note\n+ m=8",
+    "\n  * note\n\n+ m=8", "\n$ note\n+ m=8", "\n// note\n+ m=8",
+    "\n+ ; note\n+ m=8", "  M = 8"])
+def test_multiplier_is_read_past_a_comment_or_blank_line(tail):
+    dev = "XM d g 0 0 nfet_03v3 w=2u l=1u" + tail
+    assert _rows(dev + "\n") == [("xm", 8, 1)]
+    new, done = check_mc.add_par_for_multiplier(dev + "\n")
+    assert [d["m"] for d in done] == ["8"] and "=8 par=8" in new.lower()\
+        .replace("= 8", "=8")
+    assert _rows(new) == []
+
+
+def test_semicolon_line_ends_the_instance_as_in_ngspice():
+    dev = "XM d g 0 0 nfet_03v3 w=2u l=1u\n; note\n+ m=8\n"
+    assert _rows(dev) == [] and check_mc.add_par_for_multiplier(dev)[0] == dev
+
+
+def test_users_own_subckt_named_like_a_bipolar_carries_its_multiplier():
+    net = (".subckt pnp_array c b e\nXQ c b e pnp_10p00x10p00\n.ends\n")
+    bench = "XU c b e pnp_array m=8\n"
+    assert _rows(net, bench) == [("xu.xq", 8, 1)]
+    texts = _written(net, bench)
+    assert "par={mc_mult}" in texts[0] and "mc_mult=8" in texts[1]
+    assert check_mc.par_mismatches(texts) == []
+
+
+def test_npn_has_no_mismatch_term_to_get_wrong():
+    assert _rows("XQ c b e s npn_10p00x10p00 m=8 par=1\n") == []
+
+
+@pytest.mark.parametrize("first, found", [("8", []), ("2", [("xu.xm", 8, 2)])])
+def test_first_of_two_subckts_with_one_name_counts(first, found):
+    unit = ".subckt u d\nXM d d 0 0 nfet_03v3 m=8 par={}\n.ends\n"
+    second = "2" if first == "8" else "8"
+    assert _rows(unit.format(first) + unit.format(second), "XU a u\n") == found
+
+
+def test_last_of_two_pars_on_one_instance_is_the_one_rewritten():
+    unit = ".subckt u d\nXM d d 0 0 nfet_03v3 par=1 par=1\n.ends\n"
+    texts = _written(unit, "XU a u m=4\n")
+    assert "par=1 par={mc_mult*(1)}" in texts[0]
+    assert check_mc.par_mismatches(texts) == []
+
+
+def test_benches_that_each_define_a_subckt_of_one_name_are_judged_apart():
+    plain = ("XU a wrap m=4\n.subckt wrap d\n"
+             "XM d d 0 0 nfet_03v3 w=2u l=1u\n.ends\n")
+    header = ("XU a wrap m=4\n.subckt wrap d m=1\n"
+              "XM d d 0 0 nfet_03v3 w=2u l=1u m={m}\n.ends\n")
+    net = ".subckt other d\nXW d wrap m=2\n.ends\n"
+    copy = check_mc.mc_rewrite(net, [plain, header])[0]
+    for bench in (plain, header):
+        new = check_mc.mc_rewrite(bench, [net])[0]
+        assert check_mc.par_mismatches([copy, new + "XO a other\n"]) == []
+
+
+def test_subckt_that_declares_m_inside_a_carried_one():
+    # C is multiplied and carries; U takes its m=4 as a parameter
+    net = (".subckt U d m=1\nXM d d 0 0 nfet_03v3 w=2u m={m}\n.ends\n"
+           ".subckt C d\nXU d U m=4\n.ends\n")
+    assert _rows(net, "XC a C m=3\n") == [("xc.xu.xm", 12, 1)]
+    texts = _written(net, "XC a C m=3\n")
+    assert check_mc.par_mismatches(texts) == []
+
+
+def test_sizing_lands_on_its_line_and_a_later_param_wins():
+    net = "XM d d 0 0 nfet_03v3 m={k} par=4\n"
+    sizing = {"k": {"value": 4}}
+    assert _rows(net, "* {{SIZING}} is below\n{{SIZING}}\n", sizing) == []
+    assert _rows(net, ".param k=2\n{{SIZING}}\n", sizing) == []
+    assert _rows(net, "{{SIZING}}\n.param k=2\n", sizing) == [("xm", 2, 4)]
+    # a bench that never takes the sizing leaves k unknown
+    assert _rows(net, "", sizing) == [("xm", None, None)]
+
+
+def test_netlist_stands_where_the_bench_includes_it():
+    net = ".param k=8\nXM d d 0 0 nfet_03v3 m={k} par=8\n"
+    bench = ".param k=2\n.include '{{NETLIST}}'\n"
+    assert _rows(net, bench) == []
+    assert _rows(net, bench + ".param k=2\n") == [("xm", 2, 8)]
+
+
+def test_par_mismatch_is_routed_to_the_netlist():
+    import cluster_violations
+    assert cluster_violations.FIXER_HINTS["mc_par_mismatch"] == "netlist"
 
 
 @pytest.mark.parametrize("fault", ["hand_par", "rewriter"])
