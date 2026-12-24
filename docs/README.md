@@ -14,8 +14,10 @@ what's different when an agent runs them inside the Hive.
 ## Before you start
 
 - Run `chip-flow check` (`$HIVE_MODULES/hive-chip-flow/bin/chip-flow check`).
-  Every row should be `ok`; `python-imports` can time out on a loaded machine
-  (it is a 30 s wall limit), so read its detail before believing it.
+  Every row should be `ok`, and every gate refuses to run while a tool is at
+  a version chip-flow was not tested with; `python-imports` can time out on a
+  loaded machine (it is a 30 s wall limit), so read its detail before
+  believing it.
 - The tools are the Hive's IIC-OSIC-TOOLS 2026.09 tree, read-only at
   `/opt/eda-toolchain/iic-osic-tools-2026.09` (ngspice, xschem, magic, netgen,
   klayout, yosys, openroad, iverilog, verilator, sby, LibreLane, cocotb, the

@@ -102,6 +102,8 @@ CHECK_ENV_PY="$EDA_REPO_ROOT/engine/scripts/check_env.py"
 # some checks start passing bad designs (an inferred latch, a dropped label
 # in pex_sim). Before moving past 2026.09: read .lib.gz, fix those yosys
 # interface changes, and re-prove that each check fails on its fault.
+# gate.py refuses a tool version chip-flow was not tested with; the versions
+# are TESTED_VERSIONS in engine/scripts/check_env.py.
 T="${EDA_TOOLCHAIN:-$HOME/.cc/toolchains/iic-osic-tools-2026.09}"
 if [ ! -d "$T" ]; then
   echo "eda: no toolchain tree at '$T' (set EDA_TOOLCHAIN)" >&2

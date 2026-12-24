@@ -64,7 +64,9 @@ explicitly. An ERROR is never recorded as a result, but when the check
 itself ends in error (refused, crashed, not built) the gate's earlier
 recorded result gets a stale mark (mark_gate_error, edit_class
 "gate_error"), so an older pass stops reading as fresh: a gate that did
-not run is a refusal, never a pass. --no-record skips that too. A
+not run is a refusal, never a pass. A toolchain chip-flow was not tested
+with is refused before that (check_env.require_tested_tools), with the
+workspace and its records untouched. --no-record skips that too. A
 REQUESTED-but-failed record is an operational error (exit 2),
 exactly like a requested-but-failed commit: a caller keying on exit 0 must
 not believe the evidence was preserved when it was not. With the record goes
@@ -90,6 +92,7 @@ ENGINE = SCRIPTS.parent
 sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(ENGINE / "lib"))
 
+import check_env  # noqa: E402
 import checklib  # noqa: E402
 import manifestlib  # noqa: E402
 import safelib  # noqa: E402
@@ -156,7 +159,9 @@ def run_report_for_gate(gate: dict, workspace: Path,
     """Import check_<tool>.py (sibling script, or --checks-dir for tests)
     and call its run(["--workspace", ...]) -> (payload, out). Every real
     check_<gate>.py follows this one shape; only the stub differs in that
-    it always raises."""
+    it always raises. The tools are held to the versions chip-flow was
+    tested with first (check_env.require_tested_tools), here rather than in
+    main() alone so that faults.py and bench.py are held to them too."""
     tool = gate.get("tool")
     if not tool:
         raise RuntimeError("gate has no 'tool'")
@@ -167,6 +172,7 @@ def run_report_for_gate(gate: dict, workspace: Path,
         raise RuntimeError(
             f"check script not found: {script_path} (gate tool {tool!r} - "
             "not built yet, or gates.yaml points at the wrong stem)")
+    check_env.require_tested_tools()
     # Force a fresh import from search_dir every time, never a cached
     # sys.modules entry: tests reuse the same module name (check_stub,
     # check_fakegate) from different --checks-dir directories in one
@@ -588,6 +594,9 @@ def main(argv: list[str] | None = None) -> int:
         else:
             if not args.workspace:
                 ap.error("--workspace is required unless --report is given")
+            # Before anything in the workspace is touched: a gate refused for
+            # its toolchain read nothing, so an earlier pass stays as it was.
+            check_env.require_tested_tools()
             # The brief: "hash the inputs when the gate starts and record
             # those" - taken here, before the check reads a file.
             if not args.no_record:

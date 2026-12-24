@@ -51,6 +51,10 @@ def pytest_configure(config) -> None:
     )
     config.addinivalue_line(
         "markers",
+        "real_versions: a tests/test_jobs.py job that asks the real tools "
+        "their versions (check_env.require_tested_tools)")
+    config.addinivalue_line(
+        "markers",
         "slow: a real-tool test that needs the eda image - excluded from "
         "tests/check-engine.sh's own run, covered by tests/check-slow.sh",
     )
