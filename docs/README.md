@@ -201,7 +201,7 @@ made portable the way the gates now write them (`ttlib.portable_config`,
 `ttlib.flow_sdc_text`), the old box's absolute paths came out of its
 reports, and the person's and host's names out of its rulings.
 
-The copy carries two changes of its own, which a newer copy must keep
+The copy carries three changes of its own, which a newer copy must keep
 until the pll project takes them. `tb/pll_analog_overlap_tb.cir` runs at a
 4 ps max step, not 10 ps: it integrates a charge across 100 ps edges, and
 sim_run fails that at a step coarser than the edge over 25 (the charge
@@ -213,7 +213,11 @@ netlist's elements move Kvco by up to 4 %, and 25 ps still moved it by
 3.4 % against 10 ps. Halving 10 ps moves Kvco under 0.5 % on two
 extracted layouts (`tests/test_pll_analog_pex_tb.py`, fixtures in
 `tests/fixtures/pll_pex_step/`), and `spec/spec.yaml` gives pex_sim's
-run 900 s for it.
+run 900 s for it. Last, the spec bounds the static phase offset (`spo_ps`,
+before and after layout) and both benches measure it, because `spec_lint`
+refuses a PLL without those limits (`pll_spo_unbounded`). They are
++-500 ps, from the block's own limit on overlap charge; the pll project's
+design target is +-30 ps, which the block misses.
 
 The pll project keeps designing it; this copy moves only when someone
 brings it up to a newer commit: copy the block again the same way, set

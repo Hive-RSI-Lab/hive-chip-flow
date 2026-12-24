@@ -108,6 +108,7 @@ the rail. Rise/fall are 20 %-80 %. "all" = all 31 corners.
 | `icp_code11_over_code00_ratio` | 1.8..2.2 | all | the codes reach 2x |
 | `cp_updn_mismatch_pct` | <= 10 | all | max of 100*abs(Iup-Idn)/Icp over the `vctrl` range (systematic; GF180 models carry no per-instance mismatch) |
 | `cp_overlap_net_charge_fc` | <= 10 | all | abs net charge into `vctrl` per event with both inputs high for 1 ns, incl. charge sharing |
+| `spo_ps` | -500 .. 500 | all | static phase offset: how far apart UP and DN must be for no net charge into `vctrl`, both high for 1 ns, the largest in size of `vctrl` = 0.3 V, vdd/2, vdd - 0.3 V; positive when the pump pushes charge in |
 | `vctrl_leak_off_na` | <= 1 | all | abs current into `vctrl` with both inputs low, over the range |
 | `ol_pm_pn16_nopad_deg` | >= 45 | tt_27c | open-loop phase margin, pump-filter-VCO with ideal 1/16 divider, no pad |
 | `ol_pm_pn16_nopad_pvt_deg` | >= 30 | all | same definition as `ol_pm_pn16_nopad_deg`, at every corner: loop gain Icp*Kvco moves ~4.6x over PVT and resistor skew, and 30 deg is the floor across corners |
@@ -132,7 +133,8 @@ the rail. Rise/fall are 20 %-80 %. "all" = all 31 corners.
 Post-layout (`post_layout_bounds`): `icp_up_code00_ua`, `icp_dn_code00_ua`
 (12..30), `vco_kvco_mhz_per_v` and `vco_fmax_tt_mhz` (>= 200, added
 2026-10-28 after the first extraction read 154.8 MHz) re-simulated from the
-extracted netlist at typical hold the same bounds. No Monte Carlo: the brief asks for no yield number, and GF180
+extracted netlist at typical hold the same bounds, and so does `spo_ps`
+(-500..500) at mid-range `vctrl`. No Monte Carlo: the brief asks for no yield number, and GF180
 poly models have no per-instance mismatch to draw from anyway.
 
 ### Revision 2026-10-10 (H1)

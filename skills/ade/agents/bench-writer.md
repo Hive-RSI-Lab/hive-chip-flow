@@ -73,6 +73,19 @@ broken: `pm_deg`, `gm_db`, `ugf_hz`), `templates/psrr_tb.cir` (AC on vdd:
 integrated over the stated band: `onoise_rms_v`, per-device lines
 unscored). A comp cap must be seen: bench_strength halves and removes it.
 
+A PLL's `spo_ps` (static phase offset) comes from the pump alone: `vctrl`
+held, UP and DN pulsed together for the PFD's reset width, the net charge
+of one settled event, then of one with UP a known dt longer; offset = dt *
+q0 / (q1 - q0), at both ends and the middle of the `vctrl` range, signed.
+Print no number when the longer pulse adds no charge
+(`blocks/pll/analog/tb/pll_analog_overlap_tb.cir`). After layout a VCO that
+runs during the measurement couples more charge into `vctrl` than the pump
+leaves there. Take the running charge averaged over one VCO period before
+and after the pulses, both periods starting at a rising edge; take off the
+same difference from a run with no pulses, scaled to the same time; divide by the measured pump
+current. Measure once pulse pairs in a row agree, not at the first one, and
+check that the VCO starts at that `vctrl` (`blocks/pll/analog/layout_ref/pll_analog_pex_tb.cir`).
+
 A jitter or phase-noise bench built on ngspice `trnoise`:
 
 - Scaling, checked by periodogram at NT = 1 ns and 20 ps: one-sided white
