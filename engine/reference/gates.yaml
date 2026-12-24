@@ -398,6 +398,8 @@ gates:
       # block whose tt MC passes but whose worst-corner MC misses. It runs
       # MC at tt and at each bench's worst sim_pvt corner, and reports each
       # measure's mean, sigma and Cpk and a Clopper-Pearson lower bound.
+      # Before it simulates, it reads the written deck back: a multiplied
+      # device whose `par` is not its total multiplier is mc_par_mismatch.
       fault: "a window typical meets but mismatch misses"
       description: "Yield's lower confidence bound, at tt and the worst PVT corner, at or above the spec; ruling sigmas met."
     drc:

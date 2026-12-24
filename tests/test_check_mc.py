@@ -7,10 +7,12 @@ could otherwise "pass" a gate that is secretly running one sample over
 and over."""
 from __future__ import annotations
 
+import itertools
 import json
 import re
 import shutil
 import stat
+import subprocess
 import sys
 import time
 from collections import Counter
@@ -1505,3 +1507,463 @@ def test_a_loaded_box_keeps_the_floor_and_the_gate_says_its_pace(
     check_mc.main(["--workspace", str(ws), "--jobs", "1"])
     serial = json.loads(capsys.readouterr().out)
     assert serial["groups"] == out["groups"]
+
+
+# --- the written deck, read back (mc_par_mismatch) --------------------------
+
+PAR_NETLIST = """\
+.subckt unit d
+XM d d 0 0 nfet_03v3 w=2u l=1u
+.ends
+.subckt mirror c b e d
+XQ c b e pnp_10p00x10p00 m=8
+XU d unit m=4
+.ends
+"""
+PAR_BENCH = "XDUT c b e d mirror\n"
+
+
+def _written(netlist: str, bench: str = PAR_BENCH) -> list[str]:
+    """The texts of the MC deck the gate would write for these two."""
+    return [check_mc.mc_rewrite(netlist, [bench])[0],
+            check_mc.mc_rewrite(bench, [netlist])[0]]
+
+
+def _skip_pnp(monkeypatch):
+    """Plant a rewriter regression: pnp_ models are no longer rewritten,
+    while the read-back still knows they need par."""
+    real = check_mc.add_par_for_multiplier
+
+    def broken(text, others=()):
+        new, done = real(text, others)
+        return re.sub(r"(?m)^(\S+ .*\bpnp_\S+.*?)\s+par=\S+", r"\1", new), done
+    monkeypatch.setattr(check_mc, "add_par_for_multiplier", broken)
+
+
+def test_carried_and_flat_multipliers_give_no_par_mismatch():
+    texts = _written(PAR_NETLIST)
+    assert "m=8 par=8" in texts[0] and "mc_mult=4" in texts[0]
+    assert check_mc.par_mismatches(texts) == []
+    # and the walk did reach both: as written, both are wrong
+    rows = check_mc.par_mismatches([PAR_NETLIST, PAR_BENCH])
+    assert [(r["path"].lower(), r["multiplier"], r["par"]) for r in rows] \
+        == [("xdut.xq", 8, 1), ("xdut.xu.xm", 4, 1)]
+
+
+def test_rewriter_that_skips_pnp_is_named(monkeypatch):
+    _skip_pnp(monkeypatch)
+    rows = check_mc.par_mismatches(_written(PAR_NETLIST))
+    assert [(r["path"].lower(), r["model"], r["multiplier"], r["par"])
+            for r in rows] == [("xdut.xq", "pnp_10p00x10p00", 8, 1)]
+
+
+@pytest.mark.parametrize("par, side", [("2", "pessimistic"),
+                                       ("32", "optimistic")])
+def test_par_written_by_hand_that_is_not_m_is_named(par, side):
+    rows = check_mc.par_mismatches(
+        [f"XM1 d g s b nfet_03v3 w=1u l=1u m=8 par={par}\n"])
+    assert [(r["path"].lower(), r["multiplier"], r["par"]) for r in rows] \
+        == [("xm1", 8, float(par))]
+    v = check_mc.par_mismatch_violation(rows[0], "b.cir")
+    assert v["kind"] == "mc_par_mismatch" and v["severity"] == "error"
+    assert "2x" in v["msg"] or "0.5x" in v["msg"]
+    assert side in v["msg"]
+
+
+def test_par_mismatch_leaves_out_an_undefined_subckt_and_ends_on_recursion():
+    assert check_mc.par_mismatches(["XE a elsewhere m=4\n"]) == []
+    assert check_mc.par_mismatches(_written(
+        ".subckt a d\nXB d b\nXM d d 0 0 nfet_03v3 w=2u l=1u\n.ends\n"
+        ".subckt b d\nXA d a\n.ends\n", "XU z a m=2\n")) == []
+
+
+def test_subckt_that_declares_m_itself_is_not_multiplied_twice():
+    net = (".subckt unit d m=1\n"
+           "XM d d 0 0 nfet_03v3 w=2u l=1u m={m}\n.ends\n")
+    texts = _written(net, "XU a unit m=4\n")
+    assert "mc_mult" not in "".join(texts)
+    assert check_mc.par_mismatches(texts) == []
+
+
+def test_unresolved_par_is_reported_without_a_made_up_number():
+    # the same unknown on both sides is equal whatever it is
+    assert check_mc.par_mismatches(
+        ["XM1 d g s b nfet_03v3 m={zz} par={zz}\n"]) == []
+    rows = check_mc.par_mismatches(["XM1 d g s b nfet_03v3 m={zz} par=2\n"])
+    assert [(r["multiplier"], r["par"]) for r in rows] == [(None, None)]
+    assert "cannot be shown equal" in \
+        check_mc.par_mismatch_violation(rows[0], "b.cir")["msg"]
+
+
+def _rows(netlist, bench="", sizing=None):
+    return [(r["path"].lower(), r["multiplier"], r["par"])
+            for r in check_mc.par_mismatches([netlist, bench], sizing)]
+
+
+# What ngspice makes of each expression with k=5 and big=1; the test below
+# holds this table to ngspice itself.
+EXPRESSIONS = {
+    "2^3^2": 64, "2 ** 3 ** 2": 64, "-2**2+10": 6, "2^-1": 0.5, "2^!0": 2,
+    "2*-3+10": 4, "+2": 2, "7-2-1": 4, "8/2/2": 2, "5%3": 2, "5%3*2": 4,
+    "-5%3+10": 8, "5.5%3": 2.5, "2*3\\2": 3, "-7\\2+10": 7,
+    "1==3<2 ? 5 : 6": 5, "1<2==1 ? 5 : 6": 5, "2!=3 ? 5 : 6": 5,
+    "1<>2 ? 3 : 4": 3, "2=2 ? 5 : 6": 5, "1||0&&0 ? 5 : 6": 5,
+    "!2==0 ? 5 : 6": 5, "!0+4": 5, "3>2": 1, "big>0?2:1": 2,
+    "k<2 ? 3 : k<6 ? 7 : 9": 7, "ternary_fcn(k==5,3,4)": 3,
+    "int(k/2)": 2, "int(-2.5)+10": 8, "floor(-2.5)+10": 7, "nint(2.5)": 2,
+    "nint(3.5)": 4, "max(2,3)": 3, "min(2,k)": 2, "pow(2,3)": 8, "1e1": 10,
+    "2k/1000": 2, "2*{k}": 10,
+}
+
+
+@pytest.mark.parametrize("expr", EXPRESSIONS)
+def test_multiplier_expression_reads_as_ngspice_reads_it(expr):
+    want = EXPRESSIONS[expr]
+    head = ".param k=5 big=1\n"
+    dev = "XM d g 0 0 nfet_03v3 m={" + expr + "} par="
+    assert _rows(f"{head}{dev}{want}\n") == []
+    assert _rows(f"{head}{dev}{want + 1}\n") == [("xm", want, want + 1)]
+    # and the gate's own rewrite of it, carried down one level
+    unit = f"{head}.subckt unit d g\n{dev[:-5]}\n.ends\n"
+    texts = _written(unit, "XU d g unit m=4\n")
+    assert "mc_mult*" in texts[0]
+    assert check_mc.par_mismatches(texts) == []
+
+
+def test_expression_table_is_what_ngspice_answers(tmp_path):
+    deck = ["* expressions", ".param k=5 big=1"]
+    for i, expr in enumerate(EXPRESSIONS):
+        deck += [f"V{i} n{i} 0 " + "{" + expr + "}", f"R{i} n{i} 0 1"]
+    deck += [".control", "op"]
+    deck += [f"print v(n{i})" for i in range(len(EXPRESSIONS))]
+    deck += [".endc", ".end"]
+    cir = tmp_path / "expr.cir"
+    cir.write_text("\n".join(deck) + "\n", encoding="utf-8")
+    run = subprocess.run([str(REPO / "bin" / "eda"), "ngspice", "-b",
+                          str(cir)], capture_output=True, text=True,
+                         timeout=60)
+    got = dict(re.findall(r"v\(n(\d+)\) = (\S+)", run.stdout))
+    assert {e: float(got.get(str(i), "nan"))
+            for i, e in enumerate(EXPRESSIONS)} == pytest.approx(EXPRESSIONS)
+
+
+@pytest.mark.parametrize("m, par, agree", [
+    ("{zz*2}", "{2*zz}", True),
+    ("{int(zz)}", "{int(zz)}", True),
+    ("{odd(zz, 2)}", "{odd(zz,2)}", True),
+    ("{zz>0 ? 2 : 2}", "2", True),
+    ("{int(zz)}", "1", False),
+    ("{int(zz/2)}", "5", False),
+    ("{zz>0 ? 2 : 1}", "2", False),
+    ("{zz%3}", "{zz}", False),
+    ("{1/0}", "1", False),
+    ("{2 +}", "2", False),
+])
+def test_unresolved_multiplier_agrees_only_with_itself(m, par, agree):
+    rows = _rows(f"XM d g 0 0 nfet_03v3 m={m} par={par}\n")
+    assert rows == ([] if agree else [("xm", None, None)])
+
+
+@pytest.mark.parametrize("odd", ["{odd(k) + 1}", "{zz>1 ? 2 : 1}"])
+def test_carried_multiplier_of_an_unreadable_m_still_agrees(odd):
+    net = (".param k=5\n.subckt unit d\n"
+           f"XM d d 0 0 nfet_03v3 m={odd}\n.ends\n")
+    assert check_mc.par_mismatches(_written(net, "XU a unit m=4\n")) == []
+
+
+@pytest.mark.parametrize("tail", [
+    " m=8 // matched", " m=8;matched", " m=8 $ matched", "\n* note\n+ m=8",
+    "\n  * note\n\n+ m=8", "\n$ note\n+ m=8", "\n// note\n+ m=8",
+    "\n+ ; note\n+ m=8", "  M = 8"])
+def test_multiplier_is_read_past_a_comment_or_blank_line(tail):
+    dev = "XM d g 0 0 nfet_03v3 w=2u l=1u" + tail
+    assert _rows(dev + "\n") == [("xm", 8, 1)]
+    new, done = check_mc.add_par_for_multiplier(dev + "\n")
+    assert [d["m"] for d in done] == ["8"] and "=8 par=8" in new.lower()\
+        .replace("= 8", "=8")
+    assert _rows(new) == []
+
+
+def test_semicolon_line_ends_the_instance_as_in_ngspice():
+    dev = "XM d g 0 0 nfet_03v3 w=2u l=1u\n; note\n+ m=8\n"
+    assert _rows(dev) == [] and check_mc.add_par_for_multiplier(dev)[0] == dev
+
+
+def test_users_own_subckt_named_like_a_bipolar_carries_its_multiplier():
+    net = (".subckt pnp_array c b e\nXQ c b e pnp_10p00x10p00\n.ends\n")
+    bench = "XU c b e pnp_array m=8\n"
+    assert _rows(net, bench) == [("xu.xq", 8, 1)]
+    texts = _written(net, bench)
+    assert "par={mc_mult}" in texts[0] and "mc_mult=8" in texts[1]
+    assert check_mc.par_mismatches(texts) == []
+
+
+def test_npn_has_no_mismatch_term_to_get_wrong():
+    assert _rows("XQ c b e s npn_10p00x10p00 m=8 par=1\n") == []
+
+
+@pytest.mark.parametrize("first, found", [("8", []), ("2", [("xu.xm", 8, 2)])])
+def test_first_of_two_subckts_with_one_name_counts(first, found):
+    unit = ".subckt u d\nXM d d 0 0 nfet_03v3 m=8 par={}\n.ends\n"
+    second = "2" if first == "8" else "8"
+    assert _rows(unit.format(first) + unit.format(second), "XU a u\n") == found
+
+
+def test_last_of_two_pars_on_one_instance_is_the_one_rewritten():
+    unit = ".subckt u d\nXM d d 0 0 nfet_03v3 par=1 par=1\n.ends\n"
+    texts = _written(unit, "XU a u m=4\n")
+    assert "par=1 par={mc_mult*(1)}" in texts[0]
+    assert check_mc.par_mismatches(texts) == []
+
+
+def test_benches_that_each_define_a_subckt_of_one_name_are_judged_apart():
+    plain = ("XU a wrap m=4\n.subckt wrap d\n"
+             "XM d d 0 0 nfet_03v3 w=2u l=1u\n.ends\n")
+    header = ("XU a wrap m=4\n.subckt wrap d m=1\n"
+              "XM d d 0 0 nfet_03v3 w=2u l=1u m={m}\n.ends\n")
+    net = ".subckt other d\nXW d wrap m=2\n.ends\n"
+    copy = check_mc.mc_rewrite(net, [plain, header])[0]
+    for bench in (plain, header):
+        new = check_mc.mc_rewrite(bench, [net])[0]
+        assert check_mc.par_mismatches([copy, new + "XO a other\n"]) == []
+
+
+# How an `m` reaches a device D through a cell A of a bench. `W` declares `m`
+# and multiplies its device by it, `U` declares it and does not. The number is
+# the device's own `m` in ngspice, which the test below asks.
+HANDED_M = {
+    "wrapper called without m": ("X1 d g W@", "m=4", 4),
+    "wrapper called with m={m}": ("X1 d g W@ m={m}", "m=4", 4),
+    # ngspice drops the 2, so its device is 4 in parallel, not 8 (#747)
+    "wrapper called with its own m": ("X1 d g W@ m=2", "m=4", 4),
+    "wrapper with a default": ("X1 d g V@", "m=4", 4),
+    "wrapper with a default, not multiplied": ("X1 d g V@", "", 2),
+    "wrapper with its own m, not multiplied": ("X1 d g W@ m=2", "", 2),
+    "wrapper that ignores its m": ("X1 d g U@", "m=4", 1),
+    "device names the cell's m": ("XM d g 0 0 nfet_03v3 m={m}", "m=4", 4),
+    "device in quotes": ("XM d g 0 0 nfet_03v3 m='m'", "m=4", 4),
+    "device without m": ("XM d g 0 0 nfet_03v3", "m=4", 4),
+    "nested cell names it": ("X1 d g N@ m={m}", "m=4", 4),
+}
+
+
+def _handed(i, cell, call):
+    """(netlist, bench line) of one HANDED_M form, its names ending in i."""
+    dev = "XM d g 0 0 nfet_03v3"
+    net = (f".subckt W@ d g m=1\n{dev} m={{m}}\n.ends\n"
+           f".subckt V@ d g m=2\n{dev} m={{m}}\n.ends\n"
+           f".subckt U@ d g m=1\n{dev}\n.ends\n"
+           f".subckt N@ d g\n{dev}\n.ends\n"
+           f".subckt A@ d g\n{cell}\n.ends\n")
+    return (net.replace("@", str(i)), f"XA{i} d{i} g{i} A{i} {call}\n")
+
+
+@pytest.mark.parametrize("form", HANDED_M)
+def test_m_handed_down_to_a_subckt_that_names_it(form):
+    cell, call, want = HANDED_M[form]
+    net, bench = _handed("", cell, call)
+    rows = check_mc.par_mismatches([net, bench])
+    assert [(r["multiplier"], r["par"]) for r in rows] == (
+        [(want, 1)] if want > 1 else [])
+    assert check_mc.par_mismatches(_written(net, bench)) == []
+
+
+def test_m_handed_down_is_what_ngspice_gives_the_device(tmp_path):
+    # a stand-in device that shows the par and m it was given as currents
+    deck = ["* handed", ".subckt nfet_03v3 d g s b par=1 m=1",
+            "B1 0 d I = {par}", "B2 0 g I = {m}", ".ends"]
+    for i, (cell, call, _) in enumerate(HANDED_M.values()):
+        deck += _written(*_handed(i, cell, call))
+        deck += [f"RD{i} d{i} 0 1", f"RG{i} g{i} 0 1"]
+    deck += [".control", "op"]
+    deck += [f"print v({n}{i})" for i in range(len(HANDED_M)) for n in "dg"]
+    deck += [".endc", ".end"]
+    cir = tmp_path / "handed.cir"
+    cir.write_text("\n".join(deck) + "\n", encoding="utf-8")
+    run = subprocess.run([str(REPO / "bin" / "eda"), "ngspice", "-b",
+                          str(cir)], capture_output=True, text=True,
+                         timeout=60)
+    got = dict(re.findall(r"v\(([dg]\d+)\) = (\S+)", run.stdout))
+    assert {f: tuple(float(got.get(f"{n}{i}", "nan")) for n in "dg")
+            for i, f in enumerate(HANDED_M)} == {
+        f: pytest.approx((want, want)) for f, (*_, want) in HANDED_M.items()}
+
+
+def _ordered(i, form, order):
+    """A cell in a cell in a cell, called with m=4, its four parts written in
+    `order` and its names ending in i. In the `unused` form a cell nothing
+    calls comes first and calls two of them with m=2; in the `named` form the
+    innermost call reads the multiplier by name."""
+    first = (".subckt U@ d g k=1\nXA d g A@ m=2\nXL d g L@ m=2\n.ends\n"
+             if form == "unused" else "")
+    own = " m={m}" if form == "named" else ""
+    parts = {
+        "T": ".subckt T@ d g k=1\nXA d g A@\n.ends\n",
+        "A": f".subckt A@ d g k=1\nXL d g L@{own}\n.ends\n",
+        "L": ".subckt L@ d g k=1\nXM d g 0 0 nfet_03v3\n.ends\n",
+        "C": "XT@ d@ g@ T@ m=4\n"}
+    return (first + "".join(parts[p] for p in order)).replace("@", str(i))
+
+
+def test_multiplier_ngspice_drops_on_the_way_down_is_reported(tmp_path):
+    # ngspice hands m=4 down only where the calls come in the right order;
+    # the stand-in device shows the m and the par it was given as currents
+    cases = [(form, "".join(order)) for form in ("plain", "unused", "named")
+             for order in itertools.permutations("TALC")]
+    deck = ["* order", ".subckt nfet_03v3 d g s b par=1 m=1",
+            "B1 0 d I = {par}", "B2 0 g I = {m}", ".ends"]
+    rows = []
+    for i, (form, order) in enumerate(cases):
+        text = check_mc.mc_rewrite(_ordered(i, form, order), [])[0]
+        rows.append(check_mc.par_mismatches([text]))
+        deck += [text, f"RD{i} d{i} 0 1", f"RG{i} g{i} 0 1"]
+    deck += [".control", "op"]
+    deck += [f"print v(d{i}) v(g{i})" for i in range(len(cases))]
+    deck += [".endc", ".end"]
+    cir = tmp_path / "order.cir"
+    cir.write_text("\n".join(deck) + "\n", encoding="utf-8")
+    run = subprocess.run([str(REPO / "bin" / "eda"), "ngspice", "-b",
+                          str(cir)], capture_output=True, text=True,
+                         timeout=60)
+    got = {k: float(v) for k, v in
+           re.findall(r"v\((\w+)\) = (\S+)", run.stdout)}
+    seen = set()
+    for i, case in enumerate(cases):
+        par, mult = got[f"d{i}"], got[f"g{i}"]
+        seen.add((case[0], mult))
+        assert par == 4, case
+        assert len(rows[i]) == (0 if mult == 4 else 1), case
+        assert all(r["lost"] in (f"XT{i}.XA", f"XT{i}.XA.XL")
+                   for r in rows[i]), case
+    assert seen >= {(f, m) for f in ("plain", "unused") for m in (1, 4)}
+
+
+@pytest.mark.parametrize("inner, clean", [("", False), (" m=1", True)])
+def test_dropped_multiplier_names_the_instance_to_fix(inner, clean):
+    net = (".subckt L d\nXM d d 0 0 nfet_03v3\n.ends\n"
+           f".subckt A d\nXL d L{inner}\n.ends\n")
+    rows = check_mc.par_mismatches(_written(net, "XA a A m=4\n"))
+    if clean:
+        assert rows == []
+        return
+    assert [(r["path"], r["lost"]) for r in rows] == [("XA.XL.XM", "XA.XL")]
+    msg = check_mc.par_mismatch_violation(rows[0], "tb")["msg"]
+    assert "Write `m=1` on XA.XL" in msg and "Drop the `par`" not in msg
+
+
+@pytest.mark.parametrize("own", ["{{M}}", "{{{M}}}", "'2*{{M}}'"])
+def test_bench_token_named_m_keeps_its_braces(own):
+    text = (f".subckt A d\nXM d d 0 0 nfet_03v3 m={own}\n.ends\n"
+            "XA a A m=4\n")
+    new = check_mc.mc_rewrite(text, [])[0]
+    assert "{{M}}" in new.split(" par=")[1]
+    assert "{{" not in check_mc.simlib.materialize(new, {"M": "2"})
+
+
+@pytest.mark.parametrize("body", [
+    ".param k={m}\nXM d d 0 0 nfet_03v3 m={k}",
+    ".param j={k} k={m}\nXM d d 0 0 nfet_03v3 m={j}",
+    "X1 d L k={m}",
+])
+def test_multiplier_counted_twice_through_another_name_is_reported(body):
+    # the rewriter sees `m={k}` and multiplies it by the 4 it already holds
+    net = (".subckt L d k=1\nXM d d 0 0 nfet_03v3 m={k}\n.ends\n"
+           f".subckt A d\n{body}\n.ends\n")
+    rows = check_mc.par_mismatches(_written(net, "XA a A m=4\n"))
+    assert [(r["multiplier"], r["par"]) for r in rows] == [(4, 16)]
+
+
+def test_sizing_lands_on_its_line_and_a_later_param_wins():
+    net = "XM d d 0 0 nfet_03v3 m={k} par=4\n"
+    sizing = {"k": {"value": 4}}
+    assert _rows(net, "* {{SIZING}} is below\n{{SIZING}}\n", sizing) == []
+    assert _rows(net, ".param k=2\n{{SIZING}}\n", sizing) == []
+    assert _rows(net, "{{SIZING}}\n.param k=2\n", sizing) == [("xm", 2, 4)]
+    # a bench that never takes the sizing leaves k unknown
+    assert _rows(net, "", sizing) == [("xm", None, None)]
+
+
+def test_name_is_looked_up_through_the_enclosing_instances():
+    net = (".subckt B d\nXM d d 0 0 nfet_03v3 m={q} par=4\n.ends\n"
+           ".subckt A d q=4\nXB d B\n.ends\n")
+    assert _rows(net, "XA a A\n") == []
+    assert _rows(net, "XA a A q=2\n") == [("xa.xb.xm", 2, 4)]
+
+
+def test_netlist_stands_where_the_bench_includes_it():
+    net = ".param k=8\nXM d d 0 0 nfet_03v3 m={k} par=8\n"
+    bench = ".param k=2\n.include '{{NETLIST}}'\n"
+    assert _rows(net, bench) == []
+    assert _rows(net, bench + ".param k=2\n") == [("xm", 2, 8)]
+
+
+def test_par_mismatch_is_routed_to_the_netlist():
+    import cluster_violations
+    assert cluster_violations.FIXER_HINTS["mc_par_mismatch"] == "netlist"
+
+
+@pytest.mark.parametrize("fault", ["hand_par", "rewriter"])
+def test_par_mismatch_fails_the_gate_before_anything_is_simulated(
+        tmp_path, monkeypatch, capsys, fault):
+    ws = make_ws(tmp_path, "mc: {enabled: true, runs: 60, yield_min: 0.9}\n")
+    net = PAR_NETLIST if fault == "rewriter" else PAR_NETLIST.replace(
+        "m=8", "m=8 par=2")
+    (ws / "netlist" / "mirror.cir").write_text(net, encoding="utf-8")
+    tb = ws / "tb" / "mirror_tb.cir"
+    tb.write_text(tb.read_text().replace(
+        "vdd vdd 0", PAR_BENCH + "vdd vdd 0"), encoding="utf-8")
+    if fault == "rewriter":
+        _skip_pnp(monkeypatch)
+    monkeypatch.setattr(sim_run, "EDA_BIN", make_fake_eda(tmp_path, passing()))
+    code, out = run_mc(ws, capsys)
+    assert code == 1, out
+    assert kinds_of(out) == {"mc_par_mismatch"}
+    assert out["applicable"] is True and out["samples"] == 0
+    assert "xdut.xq" in out["violations"][0]["msg"].lower()
+
+
+def test_par_mismatch_is_judged_on_every_bench_with_the_sizing(
+        tmp_path, monkeypatch, capsys):
+    # only the first of two benches reaches the device, and the sizing file
+    # says how many it is
+    ws = make_ws(tmp_path, "mc: {enabled: true, runs: 60, yield_min: 0.9}\n")
+    (ws / "netlist" / "mirror.cir").write_text(
+        ".subckt mirror d\nXM d d 0 0 nfet_03v3 m={k} par=4\n.ends\n",
+        encoding="utf-8")
+    (ws / "sizing").mkdir()
+    (ws / "sizing" / "sizing.yaml").write_text("k: {value: 2}\n",
+                                               encoding="utf-8")
+    tb = ws / "tb" / "mirror_tb.cir"
+    clean = tb.read_text(encoding="utf-8")
+    (ws / "tb" / "zz_tb.cir").write_text(clean, encoding="utf-8")
+    (ws / "tb" / "zz_tb.bounds.json").write_text(
+        (ws / "tb" / "mirror_tb.bounds.json").read_text(), encoding="utf-8")
+    tb.write_text(clean.replace("vdd vdd 0", "XDUT vdd mirror\nvdd vdd 0"),
+                  encoding="utf-8")
+    monkeypatch.setattr(sim_run, "EDA_BIN", make_fake_eda(tmp_path, passing()))
+    code, out = run_mc(ws, capsys)
+    assert code == 1, out
+    assert kinds_of(out) == {"mc_par_mismatch"}
+    assert "is 2 device(s) in parallel but carries par=4" in (
+        out["violations"][0]["msg"])
+
+
+def _shipped_workspaces():
+    return sorted({p.parent.parent for root in ("blocks", "corpus")
+                   for p in (REPO / root).glob("**/netlist/*.cir")
+                   if (p.parent.parent / "tb").is_dir()})
+
+
+def test_no_shipped_deck_has_a_par_mismatch():
+    spaces = _shipped_workspaces()
+    assert len(spaces) >= 9
+    for ws in spaces:
+        benches = [b.read_text(encoding="utf-8")
+                   for b, _ in sim_run.find_benches(ws)]
+        for net in (ws / "netlist").glob("*.cir"):
+            text = net.read_text(encoding="utf-8")
+            copy = check_mc.mc_rewrite(text, benches)[0]
+            for bench in benches:
+                assert check_mc.par_mismatches(
+                    [copy, check_mc.mc_rewrite(bench, [text])[0]],
+                    sim_run.load_sizing(ws)) == [], ws

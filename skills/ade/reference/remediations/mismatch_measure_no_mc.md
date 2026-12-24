@@ -24,4 +24,5 @@ ngspice deck, so moving a matched ladder onto one of those beats a waiver.
 (check_mc adds `par=N`, and carries an `m=N` on a user subckt down to the
 devices inside it); you need not expand it by hand. A multiplied subckt defined
 outside the netlist and bench stays pessimistic: the report lists it as
-`unhandled` under `par_added`.
+`unhandled` under `par_added`. A `par` you write yourself that differs from the
+device's multiplier stops the gate as `mc_par_mismatch`.

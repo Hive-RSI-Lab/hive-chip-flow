@@ -382,6 +382,8 @@ FIXER_HINTS: dict[str, str] = {
     # says sizing; #386 hands the fixer the mismatch ranking)
     "sigma_above_spec": "sizing",
     "yield_all_failed": "sizing",
+    # a `par` written on an instance that is not its multiplier
+    "mc_par_mismatch": "netlist",
     # yield_unscored stays unmapped ("review"): only samples cut off at the
     # time limit hold the yield down, so there is no design file to fix
 
