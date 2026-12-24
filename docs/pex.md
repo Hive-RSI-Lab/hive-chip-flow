@@ -12,6 +12,9 @@ change a mesh or the limit only with a new table here.
 The layout is solved twice, at `-m0.0001` (`SOLVE_ARGS`) and at `-m0.00005`
 (`FINE_ARGS`); the fine solve's figures are the ones compared.
 
+- Neither solve's log may have an error line, or the comparison is "unrun".
+  FasterCap writes a matrix and exits 0 even when it stops at its iteration
+  cap ("Error: not converging after N iterations").
 - Each matrix must be one a layout can have, or the comparison is "unrun":
   no self C at or below zero, no positive off-diagonal, no net coupled to the
   others by more than 10 % over its self C, no figure that is not a number,

@@ -48,7 +48,8 @@ cannot judge are listed with the reason in `field_reference.not_compared`:
 nets over an N-well and the substrate of a block with one, a pair a capacitor
 or resistor joins, a gate's C to the substrate, and a pair the solve does not
 know well enough (its two entries apart, or its figure moving between the
-solve's two meshes; fieldref.unsteady). A solve that did not finish, or whose
+solve's two meshes; fieldref.unsteady). A solve that did not finish, that
+reported an error (FasterCap exits 0 at its iteration cap), or whose
 matrix no layout could have, or of a layout too large for the checked mesh
 (over 46 um), or that leaves no pair to compare, is
 `field_reference.status` "unrun" with its reason: it is no finding, and it is
