@@ -2067,6 +2067,17 @@ def test_unvaried_devices_are_one_row_per_written_instance():
         ("XQ", "u"), ("XR", "u"), ("XQ", "v"), ("XR", "v")]
 
 
+def test_a_fixed_mis_r_is_named_beside_a_resistor_the_gate_varies():
+    # The gate writes mis_r='agauss(...)' on XR2; that says nothing of XR,
+    # whose mis_r is its subckt's own parameter, 0.
+    rows = _unvaried(
+        ".subckt cell a b mis_r=0\n"
+        "XR a b 0 ppolyf_u r_width=2u r_length=9u mis_r={mis_r}\n.ends\n"
+        "XU a b cell\nXR2 a b 0 ppolyf_u r_width=2u r_length=9u\n"
+        "*.param mis_r='agauss(0,0.01,1)'\n")
+    assert [(r["instance"], r["subckt"]) for r in rows] == [("XR", "cell")]
+
+
 @pytest.mark.parametrize("line, why", [
     ("XR a 0 0 ppolyf_u r_width=2u r_length=9u", None),
     ("XR a 0 0 ppolyf_u r_width=2u r_length=9u mis_r='agauss(0,0.01,1)'",
@@ -2077,11 +2088,13 @@ def test_unvaried_devices_are_one_row_per_written_instance():
     ("XR a 0 0 ppolyf_u r_width=2u r_length=9u\n+ mis_r={my_agauss}",
      "no random function"),
     (".param mm='agauss(0,0.01,1)' k={2*MM}\n"
-     "XR a 0 0 ppolyf_u r_width=2u r_length=9u mis_r={k+1}", None),
+     "XR a 0 0 ppolyf_u r_width=2u r_length=9u mis_r={k+1}",
+     "varies only if a parameter"),
     (".param mm=0.01 k={mm} mm2='agauss(0,1,1)'\n"
      "XR a 0 0 ppolyf_u r_width=2u r_length=9u mis_r=k", "mis_r=k"),
-    (".param a={b} b={a}\n"
-     "XR a 0 0 ppolyf_u r_width=2u r_length=9u mis_r=a", "mis_r=a"),
+    (".func f(x) {agauss(0,x,1)}\n"
+     "XR a 0 0 ppolyf_u r_width=2u r_length=9u mis_r={f(0.01)}",
+     "or function it names is random"),
     ("XR a 0 0 pplus_u w=1u l=1u", "r_length/r_width"),
     ("XR a 0 0 tm9k r_width=1u r_length=9u", "documents no mismatch"),
     ("XQ c b e s npn_10p00x10p00", "carries no mismatch"),

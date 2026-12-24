@@ -38,7 +38,7 @@ When `mc.enabled: true`:
    `res_mismatch`), and lists each resistor with no documented term
    (rm1-rm4, tm*, nwell, *_s, ppolyf_u_1k/2k/3k) as `no_term`.
    Each of those, each npn and nfet_06v0_nvt (no term in the PDK either) and
-   each resistor whose own `mis_r` reaches no random function gets one
+   each resistor whose own `mis_r` calls no random function gets one
    `mc_device_no_mismatch` warning by name: the sigma and yield reported
    leave its spread out (unvaried_devices). It never changes the verdict.
 
@@ -582,35 +582,17 @@ _NO_TERM_BJT_FET_RE = re.compile(r"^(?:npn_\d\dp\d\dx\d\dp\d\d"
                                  r"|nfet_06v0_nvt)$", re.IGNORECASE)
 
 
-def _reaches_random(expr: str, assigned: dict) -> bool:
-    """Whether `expr`, or any parameter it names (`assigned`: name -> every
-    value the text gives it, in any scope), calls a random function. Scopes
-    are not told apart: a name that is random anywhere counts."""
-    seen, todo = set(), [expr]
-    while todo:
-        value = todo.pop()
-        if _RANDOM_RE.search(value):
-            return True
-        for name in re.findall(r"(?<![\w.])[A-Za-z_]\w*", value.lower()):
-            if name not in seen:
-                seen.add(name)
-                todo += assigned.get(name, [])
-    return False
-
-
 def unvaried_devices(text: str) -> list[dict]:
     """The PDK resistors and transistors of one written MC text (what
-    mc_rewrite returns) that carry no mismatch term, so Monte Carlo runs them all at
-    nominal: [{instance, model, why}], with `subckt` for one inside a subckt
-    definition. One row per written instance, whatever its multiplier and
+    mc_rewrite returns) that Monte Carlo added no mismatch to: [{instance,
+    model, why}], with `subckt` for one inside a subckt definition. A mis_r
+    that only names a parameter is listed even though the parameter may be
+    random: which value reaches it depends on scope and on the bench, and a
+    warning too many beats a device left out unsaid. One row per written instance, whatever its multiplier and
     however many times its subckt is called. A file the text includes is not
     opened."""
     _, walk = _subckt_blocks(text)
     lines = text.split("\n")
-    assigned: dict[str, list[str]] = {}
-    for key, value in _ANY_PARAM_RE.findall(
-            "\n".join(_strip_comment(ln) for ln in lines)):
-        assigned.setdefault(key.lower(), []).append(value)
     rows = []
     for inside, group in walk:
         found = _instance(group, lines)
@@ -627,9 +609,10 @@ def unvaried_devices(text: str) -> list[dict]:
         elif own is None:
             why = ("it writes no r_length/r_width, which its mismatch term "
                    "is made from")
-        elif not _reaches_random(own, assigned):
-            why = (f"it writes its own mis_r={own}, which is kept, and no "
-                   "random function is found behind it in this file")
+        elif not _RANDOM_RE.search(own):
+            why = (f"it writes its own mis_r={own}, which is kept and calls "
+                   "no random function itself: it varies only if a "
+                   "parameter or function it names is random")
         else:
             continue
         rows.append({"instance": name, "model": model,
@@ -644,9 +627,10 @@ def unvaried_violation(row: dict, file: str) -> dict:
     return checklib.violation(
         "mc", "warning", None, None, "mc_device_no_mismatch",
         [row["instance"], row["model"], *([inside] if inside else []), file],
-        f"Monte Carlo gave {row['instance']} ({row['model']}) in {where} no "
-        f"mismatch: {row['why']}. The sigmas and the yield of this run leave "
-        "its spread out", "check_mc", instance=row["instance"],
+        f"Monte Carlo added no mismatch to {row['instance']} "
+        f"({row['model']}) in {where}: {row['why']}. The sigmas and the "
+        "yield of this run leave out the spread of a device that does not "
+        "vary", "check_mc", instance=row["instance"],
         model=row["model"], subckt=inside, deck=file)
 
 
