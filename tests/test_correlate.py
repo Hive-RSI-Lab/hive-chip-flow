@@ -338,3 +338,25 @@ def test_a_real_chip_reads_as_it_did_at_the_bench():
     d = str(REPO / "tests/fixtures/ttgf0p3_r2r_dac")
     payload, _ = correlate.run(["--lab", d, "--band", f"{d}/band.json"])
     assert [v["refs"] for v in payload["violations"]] == [["zero_mv"], ["fullscale_v"]]
+
+
+def test_real_rings_run_slower_than_typical():
+    """Ring oscillators of 6 V cells at 3.3 V on two GF180 chips, against
+    corners simulated from the shipped layout before the numbers were seen.
+    The tapped rings run 9.7 to 16% under typical and stay inside the corners.
+    The long rings' corners are a fitted line, and the file says which."""
+    d = REPO / "tests/fixtures/ttgf0p2_rings"
+    payload, _ = correlate.run(["--lab", str(d), "--band", str(d / "band.json")])
+    assert [v["refs"] for v in payload["violations"]] == [["f_inv4x5_mhz"]]
+
+    corners = {r["corner"]: r for r in json.loads((d / "band.json").read_text())["results"]}
+    typical = corners["typical"]["measures"]
+    points = json.loads((d / "measures.json").read_text())["points"]
+    tapped = [p for p in points if p["measure"].startswith("f_inv2x")]
+    ratios = [p["value"] / typical[p["measure"]] for p in tapped]
+    assert len(ratios) == 15
+    assert round(min(ratios), 2) == 0.84 and round(max(ratios), 3) == 0.903
+
+    long_rings = {f"f_inv2x{n}_mhz" for n in (33, 41, 49, 65, 97, 161)}
+    assert corners["typical"]["extrapolated"] == ["f_inv2x33_mhz"]
+    assert set(corners["ss"]["extrapolated"]) == set(corners["ff"]["extrapolated"]) == long_rings

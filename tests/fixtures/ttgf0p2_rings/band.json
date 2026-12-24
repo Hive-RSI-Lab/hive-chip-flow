@@ -1,0 +1,102 @@
+{
+ "note": "ngspice on the R and C extraction of the shipped .oas (algofoogle/ttgf0p2-vga-ring-osc cdefb8e), by someone who had not seen the bench numbers. 6 V cells at 3.3 V. A measure under `extrapolated` was not simulated at that corner: it is read off a line of period against loop stages through the rings that were.",
+ "results": [
+  {
+   "bench": "ring",
+   "corner": "typical",
+   "process": "typical",
+   "passive": "typical",
+   "temp_c": 25,
+   "vdd": 3.3,
+   "measures": {
+    "f_inv2x3_mhz": 248.318,
+    "f_inv2x5_mhz": 221.471,
+    "f_inv2x7_mhz": 198.779,
+    "f_inv2x9_mhz": 180.983,
+    "f_inv2x13_mhz": 159.05,
+    "f_inv2x17_mhz": 139.282,
+    "f_inv2x21_mhz": 120.904,
+    "f_inv2x25_mhz": 108.883,
+    "f_inv2x33_mhz": 92.49,
+    "f_inv2x41_mhz": 77.719,
+    "f_inv2x49_mhz": 67.535,
+    "f_inv2x65_mhz": 55.685,
+    "f_inv2x97_mhz": 39.879,
+    "f_inv2x161_mhz": 26.286,
+    "f_inv1x5_mhz": 391.962,
+    "f_inv4x5_mhz": 404.452
+   },
+   "extrapolated": [
+    "f_inv2x33_mhz"
+   ]
+  },
+  {
+   "bench": "ring",
+   "corner": "ss",
+   "process": "ss",
+   "passive": "typical",
+   "temp_c": 25,
+   "vdd": 3.3,
+   "measures": {
+    "f_inv2x3_mhz": 176.914,
+    "f_inv2x5_mhz": 157.9,
+    "f_inv2x7_mhz": 141.789,
+    "f_inv2x9_mhz": 129.144,
+    "f_inv2x13_mhz": 113.488,
+    "f_inv2x17_mhz": 99.432,
+    "f_inv2x21_mhz": 86.388,
+    "f_inv2x25_mhz": 77.818,
+    "f_inv2x33_mhz": 64.99,
+    "f_inv2x41_mhz": 55.638,
+    "f_inv2x49_mhz": 48.639,
+    "f_inv2x65_mhz": 38.862,
+    "f_inv2x97_mhz": 27.718,
+    "f_inv2x161_mhz": 17.616,
+    "f_inv1x5_mhz": 278.845,
+    "f_inv4x5_mhz": 286.48
+   },
+   "extrapolated": [
+    "f_inv2x33_mhz",
+    "f_inv2x41_mhz",
+    "f_inv2x49_mhz",
+    "f_inv2x65_mhz",
+    "f_inv2x97_mhz",
+    "f_inv2x161_mhz"
+   ]
+  },
+  {
+   "bench": "ring",
+   "corner": "ff",
+   "process": "ff",
+   "passive": "typical",
+   "temp_c": 25,
+   "vdd": 3.3,
+   "measures": {
+    "f_inv2x3_mhz": 328.468,
+    "f_inv2x5_mhz": 292.746,
+    "f_inv2x7_mhz": 262.752,
+    "f_inv2x9_mhz": 239.128,
+    "f_inv2x13_mhz": 210.098,
+    "f_inv2x17_mhz": 183.853,
+    "f_inv2x21_mhz": 159.504,
+    "f_inv2x25_mhz": 143.607,
+    "f_inv2x33_mhz": 119.868,
+    "f_inv2x41_mhz": 102.56,
+    "f_inv2x49_mhz": 89.62,
+    "f_inv2x65_mhz": 71.562,
+    "f_inv2x97_mhz": 51.007,
+    "f_inv2x161_mhz": 32.396,
+    "f_inv1x5_mhz": 520.276,
+    "f_inv4x5_mhz": 536.543
+   },
+   "extrapolated": [
+    "f_inv2x33_mhz",
+    "f_inv2x41_mhz",
+    "f_inv2x49_mhz",
+    "f_inv2x65_mhz",
+    "f_inv2x97_mhz",
+    "f_inv2x161_mhz"
+   ]
+  }
+ ]
+}
