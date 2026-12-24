@@ -1079,6 +1079,20 @@ def test_drift_from_the_shipped_cell_is_a_warning(tmp_path, monkeypatch, capsys)
     assert any("load<20fF" in why for why in facts["skipped"])
 
 
+def test_an_xor_is_compared_sense_by_sense(tmp_path, monkeypatch, capsys):
+    """A positive and a negative arc from each input, about 2x apart."""
+    _, cell = _shipped_cell("xor2_1")
+    report, facts = _drift_run(cell, tmp_path, monkeypatch, capsys)
+    assert report["violations"] == [] and facts["compared"] > 400
+    z = next(p for p in cell.sub("pin") if p.args == "Z")
+    arc = next(t for t in z.sub("timing") if "A1" in t.attr("related_pin")
+               and "negative" in t.attr("timing_sense"))
+    _scale(arc.sub("cell_fall")[0], 1.3)
+    report, _ = _drift_run(cell, tmp_path, monkeypatch, capsys)
+    assert [v["refs"] for v in report["violations"]] == [
+        ["A1->Z (negative_unate)", "tt"]]
+
+
 def test_drift_says_what_it_did_not_compare(tmp_path, monkeypatch, capsys):
     _, cell = _shipped_cell()
     _plant(cell)

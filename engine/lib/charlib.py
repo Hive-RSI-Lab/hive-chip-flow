@@ -2054,19 +2054,23 @@ def validate(cell: Group, *, netlist: Path, pdk: Path, corner: dict, vdd: float,
 def compare_shipped(cell: Group, shipped_text: str) -> list[dict]:
     """table/shipped at every shared point of every delay and transition table.
     Where the shipped lib has several `when` arcs, the worst of them (lctime's
-    table is the worst too). Same index points required."""
+    table is the worst too). An XOR has a positive and a negative arc from each
+    input: each is compared with the shipped arc of its own sense. Same index
+    points required."""
     shipped = parse_liberty(shipped_text)
     out = []
     for pin in cell.sub("pin"):
         spin = _shipped_pin(shipped, pin.args)
         for timing in pin.sub("timing"):
             related = timing.attr("related_pin").strip('"')
+            sense, arc = _sense(timing), _arc_name(pin, timing)
             for g in timing.groups:
                 if g.name.endswith("_constraint"):
                     continue
                 candidates = [
                     tab for st in spin.sub("timing")
                     if st.attr("related_pin").strip('"') == related
+                    and (_sense(st) == sense or not (_sense(st) and sense))
                     for tab in st.sub(g.name)]
                 if not candidates:
                     continue
@@ -2074,7 +2078,7 @@ def compare_shipped(cell: Group, shipped_text: str) -> list[dict]:
                     for j, c in enumerate(numbers(g.attr("index_2"))):
                         best = max(_lookup(tab, s, c) for tab in candidates)
                         v = table(g)[i][j]
-                        out.append({"table": g.name, "arc": f"{related}->{pin.args}",
+                        out.append({"table": g.name, "arc": arc,
                                     "slew": s, "load": c, "i": i, "j": j,
                                     "value": v, "shipped": best,
                                     "ratio": v / best if best else float("inf")})
@@ -2194,8 +2198,23 @@ def _leakage_states(cell: Group) -> dict:
             for g in cell.sub("leakage_power")}
 
 
+def _sense(timing: Group) -> str:
+    """positive_unate or negative_unate; "" for an arc with neither."""
+    sense = str(timing.attr("timing_sense", "")).strip('" ')
+    return sense if sense in ("positive_unate", "negative_unate") else ""
+
+
+def _arc_name(pin: Group, timing: Group) -> str:
+    """A1->Z, with the sense added when the pin has an arc of each."""
+    related = timing.attr("related_pin").strip('"')
+    senses = {_sense(t) for t in pin.sub("timing")
+              if t.attr("related_pin").strip('"') == related}
+    name = f"{related}->{pin.args}"
+    return f"{name} ({_sense(timing)})" if len(senses) > 1 else name
+
+
 def _delay_tables(cell: Group) -> list[tuple[str, str]]:
-    return [("%s->%s" % (t.attr("related_pin").strip('"'), pin.args), g.name)
+    return [(_arc_name(pin, t), g.name)
             for pin in cell.sub("pin") for t in pin.sub("timing")
             for g in t.groups if not g.name.endswith("_constraint")]
 
