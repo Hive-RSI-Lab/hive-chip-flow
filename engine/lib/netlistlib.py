@@ -768,6 +768,7 @@ EDGE_STEPS = 25
 SOURCE_FN_RE = re.compile(
     r"\b(pulse|pwl)\b\s*(?:\(((?:\{+[^{}]*\}+|'[^']*'|[^(){}'])*)\)"
     r"|((?:\{+[^{}]*\}+|'[^']*'|[^(){}'])+)$)", re.IGNORECASE)
+COMMENT_RE = re.compile(r"\s*;|\s\$\s")     # ngspice's end-of-line comments
 SOURCE_ARG_RE = re.compile(r"\{+[^{}]*\}+|'[^']*'|[^\s,]+")
 # a PWL that repeats (r=) or starts late (td=): its points are not the
 # times its edges happen at
@@ -784,6 +785,7 @@ def _source_edge_times(text: str, tstep: float = 0.0) -> list[dict]:
     for line in join_continuations(text):
         if line.lstrip()[:1].lower() not in ("v", "i"):
             continue
+        line = COMMENT_RE.split(line)[0]
         for m in SOURCE_FN_RE.finditer(line):
             toks = SOURCE_ARG_RE.findall(m.group(2) or m.group(3) or "")
             if m.group(1).lower() == "pulse":
@@ -856,7 +858,8 @@ OTHER_RUN_RE = re.compile(
 COMPARE = r"(?:\b(?:gt|ge|lt|le|eq|ne)\b|[<>]=?)"
 # a name, with any loop variable inside it (`pk_$i`)
 NAME = r"[A-Za-z_]\w*(?:\$&?\{?\w+\}?\w*)*"
-NAME_RE = re.compile(NAME)
+NAME_RE = re.compile(rf"(?<![\w.]){NAME}")
+LOOP_VAR_RE = re.compile(r"\$&?\{?(\w+)\}?")
 # a line that gives a name its value: let/set, any .meas, an echoed result
 NAME_SET_RE = re.compile(
     rf"^\s*(?:(let|set)\s+|\.?meas(?:ure)?\s+\w+\s+)({NAME})(.*)$",
@@ -871,27 +874,54 @@ ELEMENT_RE = re.compile(r"(?:\b[vi]\s*\([^()]*\)|\b[A-Za-z_]\w*)\s*\[[^\],]*\]",
                         re.IGNORECASE)
 BARE_NAME_RE = re.compile(r"(?<![\w.$&{])[A-Za-z_]\w*(?!\w*\s*\()")
 WORDS = frozenset({"gt", "ge", "lt", "le", "eq", "ne", "and", "or", "not",
-                   "pi", "e", "yes", "no", "true", "false"})
+                   "pi", "e", "yes", "no", "true", "false", "kelvin",
+                   "echarge", "boltz", "planck"})
+# .control lines, and the deck's .csparam, that make a plain vector
+MADE_RE = re.compile(r"^\s*(?:\.csparam|compose)\s+(\w+)", re.IGNORECASE)
 
 
-def _same_name(a: str, b: str) -> bool:
-    """Whether two names can be the same one: a loop variable inside either
-    (`pk_$i`) stands for any text."""
+def _loop_values(lines: list[str]) -> dict[str, list[str]]:
+    """{variable: the values it takes} of every foreach in `lines` whose
+    values are all written out."""
+    out: dict[str, list[str]] = {}
+    unread = set()
+    for line in lines:
+        m = re.match(r"^\s*foreach\s+(\w+)\s+(.*)$", line, re.IGNORECASE)
+        if m:
+            var, vals = m.group(1).lower(), COMMENT_RE.split(m.group(2))[0]
+            out.setdefault(var, []).extend(vals.lower().split())
+            if re.search(r"[$({`]", vals):
+                unread.add(var)
+    return {k: v for k, v in out.items() if k not in unread}
+
+
+def _same_name(a: str, b: str, loops: dict[str, list[str]]) -> bool:
+    """Whether two names can be the same one. A loop variable inside either
+    (`pk_$i`) stands for each value its foreach gives it (`loops`), or for
+    any text when that is not known."""
     def like(p: str, s: str) -> bool:
-        parts = re.split(r"\$&?\{?\w+\}?", p)
-        return re.fullmatch(r"[\w$&{}]+".join(map(re.escape, parts)), s) is not None
+        out, at = "", 0
+        for m in LOOP_VAR_RE.finditer(p):
+            vals = loops.get(m.group(1))
+            out += re.escape(p[at:m.start()]) + (
+                r"[\w$&{}]+" if vals is None else
+                "(?:" + "|".join([*map(re.escape, vals),
+                                  LOOP_VAR_RE.pattern]) + ")")
+            at = m.end()
+        return re.fullmatch(out + re.escape(p[at:]), s) is not None
     return a == b or ("$" in a and like(a, b)) or ("$" in b and like(b, a))
 
 
 def _names_behind(lines: list[str], names: list[str]) -> set[str] | None:
     """`names` and every name their values are worked out from, followed
-    back through `lines`' let/set/.meas/echo lines and the if/while around
-    them. A node inside v(...) or i(...) is not a name. None when one of
+    back through `lines`' let/set/.meas/echo lines. One given a constant
+    (`let ok = 1`) rests on the if/while around it. A node inside v(...) or i(...) is not a name. None when one of
     `names` is given a value by no line this reads (a `print`): what is
     behind it is then unknown."""
     def used_in(text: str) -> set[str]:
         return {n.lower() for n in NAME_RE.findall(PROBE_RE.sub(" ", text))}
 
+    loops = _loop_values(lines)
     sets: dict[str, set[str]] = {}
     blocks: list[set[str]] = []
     for line in lines:
@@ -904,25 +934,48 @@ def _names_behind(lines: list[str], names: list[str]) -> set[str] | None:
             elif blocks:
                 blocks.pop()
         elif m:
+            used = used_in(m.group(3))
             sets.setdefault(m.group(2).lower(), set()).update(
-                used_in(m.group(3)), *blocks)
+                used, *(() if used - WORDS else blocks))
         elif e:
             pairs = [(a.lower(), {c.lower()})
                      for a, c in ECHO_PAIR_RE.findall(e.group(1))]
             words = used_in(e.group(1))
             for n, used in pairs or [(n, words) for n in words]:
-                sets.setdefault(n, set()).update(used, *blocks)
+                sets.setdefault(n, set()).update(
+                    used, *(() if used - WORDS - {n} else blocks))
     todo, seen = [n.lower() for n in names], set()
-    if any(not any(_same_name(n, k) for k in sets) for n in todo):
+    if any(not any(_same_name(n, k, loops) for k in sets) for n in todo):
         return None
     while todo:
         n = todo.pop()
         if n not in seen:
             seen.add(n)
             for k, used in sets.items():
-                if _same_name(n, k):
+                if _same_name(n, k, loops):
                     todo += used
     return seen
+
+
+def _drop_comparisons(expr: str) -> str:
+    """`expr` without its comparisons (`v(q) gt 1`, `(time-4n) lt 0`): each
+    is a 0/1 that says when, not how much."""
+    out, group = [], ""
+    stack: list[tuple[list[str], str]] = []
+    # a name right before a parenthesis goes with it: `v(`, `abs(`
+    for tok in re.findall(r"\w*\s*\(|\)|[^()\w]+|\w+", expr):
+        if tok.endswith("("):
+            stack.append((out, tok))
+            out = []
+        elif tok == ")" and stack:
+            group = "".join(out)
+            out, head = stack.pop()
+            out.append(" " if re.search(COMPARE, group, re.I)
+                       else f"{head}{group})")
+        else:
+            out.append(tok)
+    text = "".join(out)
+    return " " if re.search(COMPARE, text, re.I) else text
 
 
 def _call_args(text: str) -> tuple[list[tuple[str, str]], str]:
@@ -949,18 +1002,15 @@ class _ControlVectors:
         self.times = {"time"}
 
     def picks_time(self, expr: str) -> bool:
-        """`expr` uses a time as a value, not as one side of a comparison
-        (`outside*time`, not `time gt 6n`)."""
-        name = rf"\b(?:{'|'.join(sorted(self.times))})\b"
-        compared = rf"{COMPARE}\s*{name}|{name}\s*(?={COMPARE})"
-        return re.search(name, re.sub(compared, " ", expr, flags=re.I),
-                         re.I) is not None
+        """`expr` uses a time as a value (`outside*time`), not only as one
+        side of a comparison (`v(q)*(time gt 6n)`)."""
+        return re.search(rf"\b(?:{'|'.join(sorted(self.times))})\b",
+                         _drop_comparisons(expr), re.I) is not None
 
     def is_wave(self, expr: str) -> bool:
-        """`expr` is a waveform's own values. A bare comparison (`v(q) gt
-        1`) is not: it says when, not how much."""
-        if re.search(COMPARE, expr, re.I) and "*" not in expr:
-            return False
+        """`expr` is a waveform's own values, not a number and not only
+        when a wave is past a level (`100*(v(q) gt 1)`)."""
+        expr = _drop_comparisons(expr)
         expr = ELEMENT_RE.sub(" ", expr)
         if PROBE_RE.search(expr) or "@" in expr or "#branch" in expr.lower():
             return True
@@ -989,6 +1039,8 @@ def _wave_reads(lines: list[str]) -> list[dict]:
                  if line.lstrip().startswith(".")), None)
     last = deck or (trans[0][1] if trans else None)
     run, vec, out = last, _ControlVectors(), []
+    vec.set.update(m.group(1).lower() for m in map(MADE_RE.match, lines) if m)
+    ran, looped = [], False             # the transients tran1, tran2, ... hold
 
     def add(name, kind, over, lo=None, hi=None):
         out.append({"name": name, "kind": kind.upper(), "run": over,
@@ -1022,12 +1074,19 @@ def _wave_reads(lines: list[str]) -> list[dict]:
                 vec.set.add(n.group(2).lower())
         elif not dot and TRAN_RE.match(line):
             run = last = _tran_run(_directive_args(line, TRAN_RE)[0])
+            ran.append(run)
         elif re.match(r"^\s*run\b", line, re.I):
             run = last = deck or last
-        elif re.match(r"^\s*setplot\s+tran", line, re.I):
+            ran.append(run)
+        elif plot := re.match(r"^\s*setplot\s+tran(\d*)", line, re.I):
+            nth = int(plot.group(1) or 0)
+            if 0 < nth <= len(ran) and not looped:
+                last = ran[nth - 1]
             run = last
         elif OTHER_RUN_RE.match(line):
             run = None
+        elif (b := BLOCK_RE.match(line)) and b.group(1).lower() != "end":
+            looped = True               # plots can no longer be counted
     return out
 
 
@@ -1048,12 +1107,12 @@ def measures_across_coarse_edges(text: str, scored: list[str]) -> list[str]:
     if not scored or tran_step_coarse(text) is None:
         return []
     lines = join_continuations(text)
-    behind = _names_behind(lines, scored)
+    behind, loops = _names_behind(lines, scored), _loop_values(lines)
     out = []
     for read in _wave_reads(lines):
         name, run = read["name"], read["run"]
         if behind is not None and not any(
-                _same_name(name.lower(), b) for b in behind):
+                _same_name(name.lower(), b, loops) for b in behind):
             continue
         label = f"{name} {read['kind']}"
         if label not in out and any(

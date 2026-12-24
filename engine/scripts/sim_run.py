@@ -587,9 +587,9 @@ def run_workspace_benches(ws: Path, eda_bin: Path | None = None,
                 f"leaves every edge out" if across else
                 f"No measure with an error-severity bound reads a peak, an "
                 f"average or an integral across such an edge, but one with a "
-                f"warning bound may, and a crossing of a fast wave still carries step "
-                f"error. {tmax}, or check with xsim (docs/xsim.md) that the "
-                f"measure does not move with it")
+                f"warning bound may, and a crossing of a fast wave still "
+                f"carries step error. {tmax}, or check with xsim "
+                f"(docs/xsim.md) that the measure does not move with it")
             unselected.append(checklib.violation(
                 check, "error" if across else "warning",
                 f"tb/{bench_path.name}", None, "tran_step_coarse",

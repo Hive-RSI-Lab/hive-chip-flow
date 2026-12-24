@@ -160,8 +160,9 @@ inside one, or a `vecmax`, `vecmin`, `maximum`, `minimum`, `mean` or
 `stddev` of a waveform in `.control`. No FROM/TO, or one that is not a
 plain number, counts as the whole run; a FIND AT whose time is not a plain
 number is not checked. The bound may sit on a value worked out from the
-measure (`let x = abs(qev)`, an echoed name). A bound of severity
-`warning` leaves the finding a warning too.
+measure (`let x = abs(qev)`, an echoed name), or on a constant set under an
+`if` that tests it. A measure in `.control` is held against the transient
+above it. A bound of severity `warning` leaves the finding a warning too.
 Averages and integrals are in because they move too. ngspice, typical
 corner, comparator_tb's `i(vsns)` (50 ps clock edge) and the PLL's switch
 overlap charge (100 ps edges), by max step:

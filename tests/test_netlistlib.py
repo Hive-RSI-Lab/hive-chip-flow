@@ -412,6 +412,11 @@ COARSE = ("vclk clk 0 pulse(0 3.3 5n 100p 100p 5n 20n)\n.tran 0.1n 45n\n")
     ("let x = v(q)[10]", False),                        # one point
     ("let d = vector(9)\nlet d[0] = 1\nlet x = vecmax(abs(d))", False),
     ("meas tran a find v(q) at=8n\nlet x = vecmax(a)", False),
+    ("let x = vecmax(v(q)*((time-4n) gt 0))", True),
+    ("let x = mean(100*(v(q) gt 1))", False),           # a duty cycle: when
+    ("let x = 100*mean(v(q) gt 1)", False),
+    (".csparam lsb={3.3/16}\nlet d = vector(9)*lsb\nlet x = vecmax(d)", False),
+    ("compose d values 1 2 3\nlet x = vecmax(d)", False),
 ])
 def test_measures_across_coarse_edges_reads_the_window(line, hit):
     got = netlistlib.measures_across_coarse_edges(COARSE + line + "\n", ["x"])
@@ -440,6 +445,9 @@ def test_measures_across_coarse_edges_follows_a_bound_to_its_measure():
     ("foreach i 1 2\nlet pk_$i = vecmax(v(q$i))\nend\n", "pk_1",
      ["pk_$i VECMAX"]),
     ("foreach i 1 2\nmeas tran pk$i max v(q)\nend\nlet b = 1\n", "b", []),
+    ("foreach i 1 2\nmeas tran v$i max v(q)\nend\n"
+     "meas tran vout find v(q) at=8n\n", "vout", []),
+    ("foreach i $list\nmeas tran v$i max v(q)\nend\n", "vout", ["v$i MAX"]),
     # a node's name is not the measure of the same name
     ("meas tran out max v(q)\nmeas tran b find v(out) at=8n\n", "b", []),
     # each result on an echo line rests on its own value
@@ -451,6 +459,9 @@ def test_measures_across_coarse_edges_follows_a_bound_to_its_measure():
      "ok", ["a MAX"]),
     ("meas tran a max v(q)\nif a lt 3.4\nlet c = 1\nend\nlet ok = 1\n",
      "ok", []),
+    # a value guarded by it is its own
+    ("meas tran a max v(q)\nmeas tran s find v(q) at=8n\nlet x = -1\n"
+     "if a gt 0.1\nlet x = s\nend\n", "x", []),
 ])
 def test_measures_across_coarse_edges_traces_names(deck, scored, hit):
     assert netlistlib.measures_across_coarse_edges(
@@ -473,6 +484,9 @@ def test_measures_across_coarse_edges_judges_each_measure_on_its_own_run():
     assert f(".tran 0.1n 45n\n" + clk + "op\nrun\n" + vec, ["x"])
     # uic, with anything after it, ends the numbers
     assert f(clk + "tran 0.1n 45n uic from zero\n" + peak, ["x"])
+    # a plot picked by its number is that run's
+    assert f(clk + settle + fine + "setplot tran1\n" + vec, ["x"])
+    assert f(clk + fine + settle + "setplot tran1\n" + vec, ["x"]) == []
     # a run that ends before the edge
     assert f(clk + settle + "tran 0.1n 4n\n" + peak, ["x"]) == []
 
@@ -493,6 +507,7 @@ def test_measures_across_coarse_edges_judges_each_measure_on_its_own_run():
     ("pulse(0 1 1n 100p 100p '1n + 0.5n' 20n)", True),
     ("pulse 0 1 7n 100p 100p 1n 20n", True),         # no parentheses
     ("pulse 0 1 1n 100p 100p 1n 20n", False),
+    ("pulse 0 1 7n 100p 100p 1n 20n ; clock (fast)", True),
     ("pwl 0 0 8n 0 8.1n 1 40n 1", True),
     ("pwl(0 0 1n 0 1.1n 1 40n 1 r=0)", True),        # r inside them
     ("pulse(0 1 1n 0 100p 4.85n 20n)", True),        # rises over one tstep
