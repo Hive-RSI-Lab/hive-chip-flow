@@ -59,7 +59,7 @@ BANNERS = {
     "cocotb": "2.1.0",
     "cocotbext.ams": "0.1.0",
 }
-STUB = r"""#!/usr/bin/env bash
+STUB = r"""#!/bin/sh
 echo "$*" >> "$STUB_DIR/calls"
 name="$1"
 case "$1" in
@@ -73,7 +73,8 @@ case "$1" in
   env) name="env-$2" ;;
   cvc_rv) echo > default.cvcrc ;;
 esac
-cat "$STUB_DIR/$name" 2>/dev/null || { echo "$name: not found" >&2; exit 1; }
+[ -f "$STUB_DIR/$name" ] || { echo "$name: not found" >&2; exit 1; }
+exec cat "$STUB_DIR/$name"
 """
 
 
