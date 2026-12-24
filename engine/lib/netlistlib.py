@@ -904,7 +904,8 @@ def _same_name(a: str, b: str, loops: dict[str, list[str]]) -> bool:
         for m in LOOP_VAR_RE.finditer(p):
             vals = loops.get(m.group(1))
             out += re.escape(p[at:m.start()]) + (
-                r"[\w$&{}]+" if vals is None else
+                (r"[\w$&{}]+" if "&" not in m.group() else   # $&k: a number
+                 rf"(?:\d+|{LOOP_VAR_RE.pattern})") if vals is None else
                 "(?:" + "|".join([*map(re.escape, vals),
                                   LOOP_VAR_RE.pattern]) + ")")
             at = m.end()
@@ -915,11 +916,13 @@ def _same_name(a: str, b: str, loops: dict[str, list[str]]) -> bool:
 def _names_behind(lines: list[str], names: list[str]) -> set[str] | None:
     """`names` and every name their values are worked out from, followed
     back through `lines`' let/set/.meas/echo lines. One given a constant
-    (`let ok = 1`) rests on the if/while around it. A node inside v(...) or i(...) is not a name. None when one of
-    `names` is given a value by no line this reads (a `print`): what is
+    (`let ok = 1`) or counted up (`let n = n + 1`) rests on the if/while
+    around it. A node inside v(...) or i(...) is not a name. None when one
+    of `names` is given a value by no line this reads (a `print`): what is
     behind it is then unknown."""
     def used_in(text: str) -> set[str]:
-        return {n.lower() for n in NAME_RE.findall(PROBE_RE.sub(" ", text))}
+        text = re.sub(r"\btran\d+\.", " ", PROBE_RE.sub(" ", text), flags=re.I)
+        return {n.lower() for n in NAME_RE.findall(text)}
 
     loops = _loop_values(lines)
     sets: dict[str, set[str]] = {}
@@ -935,8 +938,9 @@ def _names_behind(lines: list[str], names: list[str]) -> set[str] | None:
                 blocks.pop()
         elif m:
             used = used_in(m.group(3))
-            sets.setdefault(m.group(2).lower(), set()).update(
-                used, *(() if used - WORDS else blocks))
+            n = m.group(2).lower()
+            sets.setdefault(n, set()).update(
+                used, *(() if used - WORDS - {n} else blocks))
         elif e:
             pairs = [(a.lower(), {c.lower()})
                      for a, c in ECHO_PAIR_RE.findall(e.group(1))]

@@ -459,6 +459,12 @@ def test_measures_across_coarse_edges_follows_a_bound_to_its_measure():
      "ok", ["a MAX"]),
     ("meas tran a max v(q)\nif a lt 3.4\nlet c = 1\nend\nlet ok = 1\n",
      "ok", []),
+    ("meas tran a max v(q)\nlet n = 0\nif a gt 3.4\nlet n = n + 1\nend\n",
+     "n", ["a MAX"]),
+    ("meas tran a max v(q)\nlet x = tran1.a\n", "x", ["a MAX"]),
+    ("while k lt 3\nmeas tran v$&k max v(q)\nend\n"
+     "meas tran vlow find v(q) at=8n\n", "vlow", []),
+    ("while k lt 3\nmeas tran v$&k max v(q)\nend\n", "v2", ["v$&k MAX"]),
     # a value guarded by it is its own
     ("meas tran a max v(q)\nmeas tran s find v(q) at=8n\nlet x = -1\n"
      "if a gt 0.1\nlet x = s\nend\n", "x", []),
