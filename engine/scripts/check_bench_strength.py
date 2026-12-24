@@ -240,27 +240,38 @@ def box_load1() -> float:
     return os.getloadavg()[0]
 
 
-def auto_jobs(cores: int, load1: float, settled: int) -> int:
-    """The 'auto' cap: max(1, cores - 1-minute load), floored, and never
+def auto_jobs(cores: int, load1: float, settled: int, floor: int = 1) -> int:
+    """The 'auto' cap: max(floor, cores - 1-minute load), floored, and never
     more than `cores`. The load counts this pool's own sims too, so the
     `settled` workers - running SETTLED_S or longer, so in the load
     average - are taken back out of it; a younger one is still counted
     against the cap twice (in the load and in the pool), which errs to
-    fewer workers, never more. A box at load 13 on 6 cores gets 1."""
+    fewer workers, never more. A box at load 13 on 6 cores gets `floor`:
+    1 here; check_mc, whose runs are thousands, asks for more."""
     # "capped to what the box has free: max(1, cores - 1-minute load)"
-    return max(1, min(cores, math.floor(cores - load1 + settled)))
+    return max(1, min(cores, max(floor,
+                                 math.floor(cores - load1 + settled))))
 
 
 def run_pool(tasks: list, fn, jobs: int | None, *, cores=box_cores,
-             load1=box_load1, clock=time.monotonic) -> list:
+             load1=box_load1, clock=time.monotonic, floor: int = 1,
+             watch=None) -> list:
     """[fn(t) for t in tasks], in task order, with up to `jobs` running at
     once - or, for jobs None ('auto'), auto_jobs() re-read before every
     start and every POLL_S while waiting, so a box that gets busy stops
     being handed more. jobs 1 runs them in this thread, one after another.
-    fn's first exception is raised once the workers already running end."""
-    if jobs == 1 or len(tasks) <= 1:
-        return [fn(t) for t in tasks]
+    fn's first exception is raised once the workers already running end.
+    `floor` is the fewest workers 'auto' drops to. `watch(cap, running,
+    results)` is called in this thread before each wait (no results) and
+    after it: the worker cap, how many ran and the results that came in."""
+    watch = watch or (lambda cap, running, results: None)
     results: list = [None] * len(tasks)
+    if jobs == 1 or len(tasks) <= 1:
+        for k, t in enumerate(tasks):
+            watch(1, 1, [])
+            results[k] = fn(t)
+            watch(1, 1, [results[k]])
+        return results
     with ThreadPoolExecutor(max_workers=jobs or cores()) as ex:
         running: dict = {}   # future -> (task index, start time)
         nxt = 0
@@ -270,15 +281,21 @@ def run_pool(tasks: list, fn, jobs: int | None, *, cores=box_cores,
             else:
                 now = clock()
                 cap = auto_jobs(cores(), load1(), sum(
-                    1 for _, t0 in running.values() if now - t0 >= SETTLED_S))
+                    1 for _, t0 in running.values() if now - t0 >= SETTLED_S),
+                    floor)
             while nxt < len(tasks) and len(running) < cap:
                 running[ex.submit(fn, tasks[nxt])] = (nxt, clock())
                 nxt += 1
+            busy = len(running)
+            watch(cap, busy, [])
             done, _ = wait(running, timeout=POLL_S,
                            return_when=FIRST_COMPLETED)
+            came = []
             for fut in done:
                 idx, _t0 = running.pop(fut)
                 results[idx] = fut.result()
+                came.append(results[idx])
+            watch(cap, busy, came)
     return results
 
 

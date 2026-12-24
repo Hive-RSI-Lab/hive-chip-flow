@@ -319,7 +319,8 @@ def run_bench_at_corner(eda_bin: Path, bench_name: str,
                         bench_template_text: str, bounds: list[dict],
                         subs: dict, corner: dict, out_dir: Path,
                         timeout: float, check: str = "sim",
-                        condition: str | None = None) -> dict:
+                        condition: str | None = None,
+                        threads: int | None = None) -> dict:
     """Materialize `bench_template_text` with `subs`, run it, score it.
     `bench_name` is what violations/report entries call this bench (the
     real tb/ filename even when the text passed in is a mutant's - see
@@ -328,7 +329,8 @@ def run_bench_at_corner(eda_bin: Path, bench_name: str,
     condition of a spec with ua_pins: only the bounds scored in it
     (padlib.scored_in) are scored, the result carries it, and every
     violation names it (refs, msg, `condition`). The caller has already
-    put the pad into a "pad" run's text (padlib.insert_pads)."""
+    put the pad into a "pad" run's text (padlib.insert_pads). `threads`:
+    simlib.run_ngspice's."""
     stem = f"{Path(bench_name).stem}__{corner['name']}"
     if condition == "pad":
         stem += "__pad"
@@ -350,7 +352,9 @@ def run_bench_at_corner(eda_bin: Path, bench_name: str,
     deck_path = out_dir / f"{stem}.cir"
     deck_path.write_text(text, encoding="utf-8")
     timeout = bench_timeout(bench_name, bench_template_text, timeout)
-    stdout, stderr, rc = simlib.run_ngspice(eda_bin, deck_path, out_dir, timeout)
+    stdout, stderr, rc = simlib.run_ngspice(
+        eda_bin, deck_path, out_dir, timeout,
+        **({"threads": threads} if threads else {}))
     measures = simlib.parse_measures(stdout)
     failed = simlib.parse_failed_measures(stderr)
     err_kinds = simlib.detect_engine_errors(stdout + "\n" + stderr)
@@ -471,7 +475,8 @@ def run_workspace_benches(ws: Path, eda_bin: Path | None = None,
                           skip_unscored: bool = True,
                           scope_corners: list[dict] | None = None,
                           refuse_unswept: bool = False,
-                          sizing: dict | None = None) -> dict:
+                          sizing: dict | None = None,
+                          pool=None, threads: int | None = None) -> dict:
     """Run every tb/*.cir with a bounds sidecar at every requested corner
     (default: corners.py's default_corners()) - `corners` passes the corner
     dicts themselves (a spec's grid has names corners.yaml never lists),
@@ -488,7 +493,9 @@ def run_workspace_benches(ws: Path, eda_bin: Path | None = None,
     answers to is a sim_bound_not_swept error per such bound: that bound
     would otherwise go unscored while the gate passes. `sizing` stands in
     for sizing/sizing.yaml (optimise.py scores a candidate it has not
-    written) - default: the file on disk. Returns {top,
+    written) - default: the file on disk. `pool(tasks, fn)` runs the
+    simulations and returns fn's results in task order (default: one after
+    another), `threads` is each one's OpenMP limit. Returns {top,
     corners, results: [run_bench_at_corner() dicts], not_scored: [{bench,
     corner, reason}], out_of_scope: [{bench, scored_at}], violations:
     [flattened]}."""
@@ -517,7 +524,7 @@ def run_workspace_benches(ws: Path, eda_bin: Path | None = None,
     passives = corners_mod.passive_devices(
         netlist_path.read_text(encoding="utf-8", errors="replace"))
 
-    results = []
+    sims = []
     unselected = []
     not_scored = []
     out_of_scope = []
@@ -614,10 +621,8 @@ def run_workspace_benches(ws: Path, eda_bin: Path | None = None,
                 if condition == "pad":
                     text = pad_bench(template_text, str(spec.get("top")),
                                      pad, corner, subs["VDD"])
-                results.append(run_bench_at_corner(
-                    eda_bin, bench_path.name, text, bounds, subs,
-                    corner, out_dir, timeout, check=check,
-                    condition=condition))
+                sims.append((bench_path.name, text, bounds, subs, corner,
+                             condition))
             ran += 1
         # Policy (planning seat): a bench whose bounds are all scoped away
         # from the corner being run "is skipped by sim_tt and listed in the
@@ -661,6 +666,14 @@ def run_workspace_benches(ws: Path, eda_bin: Path | None = None,
                 f"corner in this sweep (or \"all\"), or name the corner in the "
                 f"spec's corner set",
                 "sim_run"))
+
+    def simulate(sim: tuple) -> dict:
+        name, text, bounds, subs, corner, condition = sim
+        return run_bench_at_corner(
+            eda_bin, name, text, bounds, subs, corner, out_dir, timeout,
+            check=check, condition=condition, threads=threads)
+
+    results = pool(sims, simulate) if pool else [simulate(s) for s in sims]
     if not results and not not_run:
         # every bench is out of scope here: the gate scored nothing
         not_run.append(checklib.violation(

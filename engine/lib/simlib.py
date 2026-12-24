@@ -48,6 +48,7 @@ Double braces are deliberate: ngspice's OWN expression syntax is a single
 from __future__ import annotations
 
 import math
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -398,19 +399,26 @@ def sizing_param_line(sizing: dict) -> str:
 # ------------------------------------------------------------------- running
 
 def run_ngspice(eda_bin: Path, deck_path: Path, cwd: Path,
-                timeout: float) -> tuple[str, str, int]:
+                timeout: float, threads: int | None = None
+                ) -> tuple[str, str, int]:
     """Run `eda ngspice -b <deck>`, returning (stdout, stderr, returncode).
+    `threads` caps the OpenMP threads of this one run (default: ngspice's
+    own spinit, 8): a pool of runs gives each one, since extra threads on a
+    busy box wait on each other. The measures are the same either way.
     NEVER interpreted here - every caller must run detect_engine_errors()
     and compare_bounds() over the text regardless of returncode (module
     docstring: the exit code lies)."""
     # absolute: a relative deck path (a relative --workspace) would be
     # resolved against cwd a second time and ngspice would open nothing
     deck_path = Path(deck_path).resolve()
+    # OMP_THREAD_LIMIT is a ceiling on whatever spinit's num_threads asks for
+    env = ({**os.environ, "OMP_THREAD_LIMIT": str(threads)} if threads
+           else None)
     try:
         proc = subprocess.run(
             [str(eda_bin), "ngspice", "-b", str(deck_path)], cwd=str(cwd),
             capture_output=True, text=True, encoding="utf-8",
-            errors="replace", timeout=timeout)
+            errors="replace", timeout=timeout, env=env)
         return proc.stdout or "", proc.stderr or "", proc.returncode
     except subprocess.TimeoutExpired as exc:
         out = exc.stdout if isinstance(exc.stdout, str) else (

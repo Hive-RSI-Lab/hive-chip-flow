@@ -87,6 +87,15 @@ When `mc.enabled: true`:
    `yield_unscored`, not `yield_below_spec`: still a refusal, but about the
    run and not the design.
 
+8. How fast it goes. Every simulation, the nominal sweep's too, runs in one
+   pool of `--jobs` workers, each held to one thread. `auto` takes the cores
+   the 1-minute load leaves free, but never fewer than a quarter of them
+   (auto_floor), so a loaded box slows the gate instead of stalling it.
+   stderr says how many runs there are, how many workers, and the estimated
+   end, and says it again when the worker count or that end has moved (Pace).
+   The estimate adds up each bench's own run time, taken from the nominal
+   sweep and then from its samples, over the samples still to simulate.
+
 Refusals a caller cannot talk this gate out of (CheckError, exit 2):
 `mc.runs` 0 or negative; yield_min outside (0, 1) - no finite run proves
 1.0; and every sample of a group producing BIT-IDENTICAL measures (the
@@ -96,6 +105,7 @@ yield.
 from __future__ import annotations
 
 import argparse
+import collections
 import hashlib
 import json
 import math
@@ -105,6 +115,7 @@ import shutil
 import statistics
 import sys
 import threading
+import time
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -891,6 +902,178 @@ class KeptSamples:
         self._write(self.used)
 
 
+def auto_floor(cores: int) -> int:
+    """The fewest runs --jobs auto keeps going: a quarter of the cores. A
+    full Monte Carlo is thousands of runs, so the one worker a loaded box
+    leaves (cores - load) would take days."""
+    return max(1, cores // 4)
+
+
+class Pace:
+    """What a pool of runs is doing, on stderr: how many runs, how many
+    workers and when they should end - at the start, and again when the
+    worker count or that end has moved (at most every SAY_EVERY_S).
+
+    Benches differ in length by a hundred times and run one after another,
+    so one mean over the runs so far says nothing about the runs left. A
+    run has a kind, (bench, corner), and the estimate is the runs left of
+    each kind x that kind's own time / workers. `plan` says what is left:
+    only runs to simulate, never kept samples. A kind's time is the mean of
+    its latest runs; before it has any, `priors` (the nominal sweep's
+    times), scaled by how much slower or faster the kinds seen so far run
+    than their own prior. A bench with neither gets the mean of all runs so
+    far, and the line says how many such benches there are.
+
+    Not in it: the second pass over timed-out samples, which has a Pace of
+    its own, and, until the worst corners are picked, which of the samples
+    there are kept: those count as runs to simulate."""
+
+    SAY_EVERY_S = 300.0
+    MOVED = 0.1     # say it again once the end moved by this share of the
+    MOVED_S = 60.0  # time left, and by at least this
+    LATEST = 64     # a kind's time follows the box's load
+
+    def __init__(self, what: str, priors: dict | None = None, *,
+                 clock=time.monotonic, now=time.time, say=None):
+        self.what, self.priors = what, priors or {}
+        self.clock, self.now = clock, now
+        self.say = say or (lambda msg: print(f"[{SCRIPT}] {msg}",
+                                             file=sys.stderr, flush=True))
+        self.lock = threading.Lock()    # `timed` runs in the workers
+        self.left: collections.Counter = collections.Counter()
+        self.took: dict[tuple, collections.deque] = {}
+        self.running: dict[int, tuple] = {}     # run -> (kind, start)
+        self.planned = self.started = self.simulated = self.kept = 0
+        # the last line: workers, when, and the end it gave (None: no end)
+        self.told: tuple[int, float, float | None] | None = None
+
+    def plan(self, left: dict, kept: int = 0) -> None:
+        """The runs still to simulate, {kind: how many}, in place of the
+        plan so far, and how many more were kept. Says so at once."""
+        self.left = collections.Counter(left)
+        self.planned = sum(left.values())
+        self.kept += kept
+        self.told = None
+
+    def timed(self, kind: tuple, fn, task):
+        """fn(task), timed as one run of `kind`."""
+        run_id = self.begin(kind)
+        try:
+            return fn(task)
+        finally:
+            self.end(run_id)
+
+    def begin(self, kind: tuple) -> int:
+        with self.lock:
+            self.started += 1
+            self.running[self.started] = (kind, self.clock())
+            return self.started
+
+    def end(self, run_id: int) -> None:
+        with self.lock:
+            kind, t0 = self.running.pop(run_id)
+            self.took.setdefault(kind, collections.deque(
+                maxlen=self.LATEST)).append(self.clock() - t0)
+            self.left[kind] -= 1
+            self.simulated += 1
+
+    def times(self) -> dict:
+        """{kind: seconds per run}, of the kinds that ran."""
+        return {k: statistics.fmean(v) for k, v in self.took.items()}
+
+    def _estimate(self, cap: int, t: float) -> tuple[float | None, int]:
+        """(seconds left, benches whose time is a guess)."""
+        seen = self.times()
+
+        def of_bench(times: dict, kind: tuple) -> float | None:
+            mine = [v for k, v in times.items() if k[0] == kind[0]]
+            return statistics.fmean(mine) if mine else None
+
+        def prior_of(kind: tuple) -> float | None:
+            # the sweep may not have run this corner (tt_25c there, tt here)
+            return self.priors.get(kind) or of_bench(self.priors, kind)
+
+        both = [k for k in seen if prior_of(k)]
+        scale = (sum(seen[k] for k in both)
+                 / sum(prior_of(k) for k in both)) if both else 1.0
+
+        per, guessed = {}, set()
+        for kind in (k for k, n in self.left.items() if n > 0):
+            secs = seen.get(kind)
+            if secs is None:
+                prior = prior_of(kind)
+                secs = (of_bench(seen, kind) if prior is None
+                        else prior * scale)
+            if secs is None:
+                guessed.add(kind[0])
+                if not seen:
+                    return None, len(guessed)
+                secs = statistics.fmean(
+                    x for v in self.took.values() for x in v)
+            per[kind] = secs
+        work = sum(n * per[k] for k, n in self.left.items() if n > 0)
+        waiting = self.left.copy()
+        ends = [0.0]
+        for kind, t0 in self.running.values():
+            waiting[kind] -= 1
+            spent = min(t - t0, per.get(kind, 0.0))
+            work -= spent
+            ends.append(per.get(kind, 0.0) - spent)
+        ends += [per[k] for k, n in waiting.items() if n > 0]
+        # the last run cannot end before its own time is up
+        return max(work / cap, max(ends)), len(guessed)
+
+    def watch(self, cap: int, running: int, results: list) -> None:
+        """run_pool's `watch`: say a line if one is due."""
+        t = self.clock()
+        first = self.told is None
+        ended = self.told is not None and self.told[2] is not None
+        if ended and t - self.told[1] < self.SAY_EVERY_S:
+            return
+        with self.lock:
+            left = sum(n for n in self.left.values() if n > 0)
+            if not left:
+                return
+            secs, guessed = self._estimate(cap, t)
+            done = self.simulated
+        if guessed and done < min(cap, done + left):
+            secs = None     # not one round of runs in: too soon to guess
+        if secs is None and not first:
+            return
+        if (ended and cap == self.told[0] and abs(t + secs - self.told[2])
+                <= max(self.MOVED_S, self.MOVED * secs)):
+            return
+        total = done + left + self.kept
+        kept = f" ({self.kept} kept from an earlier run)" if self.kept else ""
+        text = (f"{done + self.kept} of {total} runs done{kept}"
+                if done or self.kept else f"{total} runs")
+        text += f", {_workers(min(cap, self.planned))}"
+        if secs is None:
+            text += "; estimated end once the first are in"
+        else:
+            end = time.strftime("%Y-%m-%d %H:%M",
+                                time.localtime(self.now() + secs))
+            text += f", estimated end {end} (in {_duration(secs)})"
+            if guessed:
+                text += (f", a guess: {guessed} "
+                         f"bench{'' if guessed == 1 else 'es'} not timed yet")
+        self.told = (cap, t, None if secs is None else t + secs)
+        self.say(f"{self.what}: {text}")
+
+
+def _workers(n: int) -> str:
+    return f"{n} worker{'' if n == 1 else 's'}"
+
+
+def _duration(secs: float) -> str:
+    mins = math.ceil(secs / 60)
+    days, mins = divmod(mins, 24 * 60)
+    hours, mins = divmod(mins, 60)
+    if days:
+        return f"{days} d {hours} h"
+    return f"{hours} h {mins} min" if hours else f"{mins} min"
+
+
 def run(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--workspace", required=True, help="block workspace")
@@ -899,7 +1082,8 @@ def run(argv=None):
                     f"sim_timeout_s.mc, else {DEFAULT_TIMEOUT:g} s)")
     ap.add_argument("--jobs", default=os.environ.get(JOBS_ENV, "auto"),
                     help="runs simulated at once: 'auto' (default; cores "
-                    "minus the 1-minute load, re-read as it goes) or a "
+                    "minus the 1-minute load, re-read as it goes, but "
+                    "never under a quarter of the cores) or a "
                     f"number; ${JOBS_ENV} sets the default")
     ap.add_argument("--fresh", action="store_true",
                     help="simulate every sample, ignoring results kept from "
@@ -996,10 +1180,28 @@ def run(argv=None):
     # The worst PVT corner: sim_pvt's own sweep (spec_sweep, the same
     # corner set, scope-outs pinned), run nominal - mismatch off - here,
     # so the pick is this run's and never a stale record's.
+    floor = auto_floor(bench_strength.box_cores())
+
+    def pooled(tasks: list, fn, pace: Pace, kind) -> list[dict]:
+        return bench_strength.run_pool(
+            tasks, lambda t: pace.timed(kind(t), fn, t), jobs, floor=floor,
+            watch=pace.watch)
+
+    swept = Pace("nominal sweep")
+
+    def sweep_pool(sims: list, fn) -> list[dict]:
+        def kind(sim: tuple) -> tuple:
+            name, _, _, _, corner, condition = sim
+            return (f"{name}[pad]" if condition == "pad" else name,
+                    corner["name"])
+        swept.plan(collections.Counter(map(kind, sims)))
+        return pooled(sims, fn, swept, kind)
+
     sweep, _ = sim_run.spec_sweep(ws)
     nominal = sim_run.run_workspace_benches(
         ws, eda_bin, corners=sweep, timeout=timeout, check="mc",
-        out_subdir=f"{OUT_SUBDIR}/pvt")
+        out_subdir=f"{OUT_SUBDIR}/pvt", threads=1,
+        pool=sweep_pool)
 
     subs_cache: dict[str, dict] = {}
 
@@ -1025,8 +1227,12 @@ def run(argv=None):
                                         "dir_text")}
     retried: list[dict] = []
 
-    def one(task, times: int = 1) -> dict:
-        b, corner, i, seed = task
+    def task_kind(task: tuple) -> tuple:
+        return task[0]["name"], task[1]["name"]
+
+    def deck(task: tuple) -> tuple[str, dict, str]:
+        """(bench text, values put into it, sample_key) of one sample."""
+        b, corner, _, seed = task
         at_tt = corner["name"] == tt_corner["name"]
         # global (process) variation only at tt: at ss/ff the corner IS
         # the process shift, and drawing it again would count it twice
@@ -1035,13 +1241,22 @@ def run(argv=None):
         if b["condition"] == "pad":
             text = sim_run.pad_bench(text, str(top), pad, corner,
                                      subs["VDD"])
-        out = {"bench": b["name"], "corner": corner["name"], "run": i,
-               "seed": seed}
-        key = sample_key(key_base, b, text, subs, corner)
-        r = kept.get(key) if times == 1 else None
-        if r is not None:
-            return {**out, "passed": not r["violations"], "reused": True,
-                    "timed_out": False, **r}
+        return text, subs, sample_key(key_base, b, text, subs, corner)
+
+    def outcome(task: tuple, r: dict, reused: bool, timed_out: bool) -> dict:
+        b, corner, i, seed = task
+        return {"bench": b["name"], "corner": corner["name"], "run": i,
+                "seed": seed, "passed": not r["violations"],
+                "reused": reused, "timed_out": timed_out,
+                "measures": r["measures"], "violations": r["violations"]}
+
+    def reuse(task: tuple) -> dict | None:
+        r = kept.get(deck(task)[2]) if kept.kept else None
+        return None if r is None else outcome(task, r, True, False)
+
+    def one(task: tuple, times: int = 1) -> dict:
+        b, corner, i, _ = task
+        text, subs, key = deck(task)
         name = f"{b['stem']}__mc{i}"
         limit = timeout
         if times > 1:
@@ -1049,28 +1264,39 @@ def run(argv=None):
                         speclib.MAX_SIM_TIMEOUT_S)
         r = sim_run.run_bench_at_corner(
             eda_bin, name, text, b["bounds"], subs, corner, out_dir, limit,
-            check="mc", condition=b["condition"])
+            check="mc", condition=b["condition"], threads=1)
         # only a run ngspice ended itself, with no engine error, is kept: a
         # killed one would come back as a miss for ever
         if r["returncode"] == 0 and not r["engine_errors"]:
             kept.add(key, r["measures"], r["violations"])
-        return {**out, "passed": not r["violations"], "reused": False,
-                "timed_out": "sim_timeout" in r["engine_errors"],
-                "measures": r["measures"], "violations": r["violations"]}
+        return outcome(task, r, False, "sim_timeout" in r["engine_errors"])
 
-    def sample(groups_now: list[tuple[dict, dict]]) -> list[dict]:
+    def sample(groups_now: list[tuple[dict, dict]],
+               later: list[dict]) -> list[dict]:
         """Every sample of these groups, the timed-out ones run once more -
         but not in a group most of which timed out: that bench hangs, or its
-        limit is wrong, and waiting longer for each would take hours."""
+        limit is wrong, and waiting longer for each would take hours. The
+        kept ones are read before the pool starts, so the estimate counts
+        only runs to simulate; `later` names the benches of the groups still
+        to be picked, for the estimate."""
         tasks = plan(groups_now, runs)
-        done = bench_strength.run_pool(tasks, one, jobs)
+        done = [reuse(t) for t in tasks]
+        fresh = [k for k, o in enumerate(done) if o is None]
+        to_run = collections.Counter(task_kind(tasks[k]) for k in fresh)
+        to_run.update({(b["name"], None): runs for b in later})
+        pace.plan(to_run, kept=len(tasks) - len(fresh))
+        for k, o in zip(fresh, pooled([tasks[k] for k in fresh], one, pace,
+                                      task_kind)):
+            done[k] = o
         late: dict[tuple, list[int]] = {}
         for k, o in enumerate(done):
             if o["timed_out"]:
                 late.setdefault((o["bench"], o["corner"]), []).append(k)
         again = [k for ks in late.values() if 2 * len(ks) <= runs for k in ks]
-        second = bench_strength.run_pool(
-            [tasks[k] for k in again], lambda t: one(t, RETRY_TIMES), jobs)
+        retry = Pace("timed-out samples again")
+        retry.plan(collections.Counter(task_kind(tasks[k]) for k in again))
+        second = pooled([tasks[k] for k in again],
+                        lambda t: one(t, RETRY_TIMES), retry, task_kind)
         for k, o in zip(again, second):
             done[k] = o
             retried.append({"bench": o["bench"], "corner": o["corner"],
@@ -1094,7 +1320,8 @@ def run(argv=None):
                                                       [*(x for x, _ in tt_groups),
                                                        *other]}))
     seeds = [cfg["seed"] + i for i in range(runs)]
-    outcomes = sample(tt_groups)
+    pace = Pace("Monte Carlo samples", swept.times())
+    outcomes = sample(tt_groups, other)
 
     def group_stats(bname: str, corner: dict) -> dict:
         b = next(x for x in benches if x["name"] == bname)
@@ -1114,7 +1341,7 @@ def run(argv=None):
         if w is not None:
             worst[b["name"]] = w
             worst_groups.append((b, sweep_by_name[w["corner"]]))
-    outcomes += sample(worst_groups)
+    outcomes += sample(worst_groups, [])
     kept.close()
 
     no_term = sorted({f"{d['instance']} ({d['model']})"
