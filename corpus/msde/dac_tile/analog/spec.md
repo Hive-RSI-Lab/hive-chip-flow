@@ -39,8 +39,11 @@ every code.
 - `bmsb`, `blsb` are 3.3V CMOS inputs from the digital side
   (../interface.yaml).
 - `vout` is the ladder's output, about 5k ohm of source resistance, and
-  goes to the analog pad `ua[0]` (../interface.yaml `ua_pins`). The bench
-  loads it with 1pF.
+  goes to the analog pad `ua[0]` (../interface.yaml `ua_pins`, and
+  spec.yaml's own `ua_pins`). The benches load it with 1pF of route and run
+  twice, bare and through the engine's `ua` pad model. The pad slows the
+  largest step from 18-25ns to 134-191ns (1%, post-layout), so
+  the benches hold each code 500ns.
 - `vdd`/`vss` are the 3.3V rails.
 
 ## Layout

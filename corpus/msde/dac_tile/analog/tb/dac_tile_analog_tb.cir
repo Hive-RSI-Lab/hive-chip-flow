@@ -4,10 +4,13 @@
 * the PDK's separate `.lib res_<corner>` section the ppolyf_u_1k ladder
 * resistors need (corpus/ade/r2r_dac/tb/r2r_dac_tb.cir has the same line).
 *
-* The four codes are held 100ns each, in the order 00, 01, 10, 11
-* (bmsb blsb), and vout is read 10ns before each change. vout drives 1pF,
-* an analog pad's input plus its route: the ladder's ~5k output
-* resistance settles that in ~5ns.
+* The four codes are held 500ns each, in the order 00, 01, 10, 11
+* (bmsb blsb), and vout is read 10ns before each change. vout drives 1pF
+* of route here. spec.yaml lists vout under ua_pins, so sim_run.py runs
+* this bench twice, bare and through its TT ua pad model (500 ohm, 5pF and
+* the pad's diodes). Through the pad a code takes about 134-191ns to
+* settle to 1%: a 100ns hold read the last code's tail, not this one's
+* level.
 .include '{{PDK}}/libs.tech/ngspice/design.spice'
 .lib '{{PDK}}/libs.tech/ngspice/sm141064.spice' {{CORNER}}
 .lib '{{PDK}}/libs.tech/ngspice/sm141064.spice' {{RES_CORNER}}
@@ -16,14 +19,14 @@
 {{SIZING}}
 
 vdd_src vdd 0 {{VDD}}
-vbmsb bmsb 0 PWL(0 0 199.9n 0 200n {{VDD}} 400n {{VDD}})
-vblsb blsb 0 PWL(0 0 99.9n 0 100n {{VDD}} 199.9n {{VDD}} 200n 0 299.9n 0 300n {{VDD}} 400n {{VDD}})
+vbmsb bmsb 0 PWL(0 0 999.9n 0 1000n {{VDD}} 2000n {{VDD}})
+vblsb blsb 0 PWL(0 0 499.9n 0 500n {{VDD}} 999.9n {{VDD}} 1000n 0 1499.9n 0 1500n {{VDD}} 2000n {{VDD}})
 xdut bmsb blsb vout vdd 0 dac_tile_analog
 cload vout 0 1p
 
-.tran 1n 400n
-.measure tran vout_00 FIND v(vout) AT=90n
-.measure tran vout_01 FIND v(vout) AT=190n
-.measure tran vout_10 FIND v(vout) AT=290n
-.measure tran vout_11 FIND v(vout) AT=390n
+.tran 1n 2000n
+.measure tran vout_00 FIND v(vout) AT=490n
+.measure tran vout_01 FIND v(vout) AT=990n
+.measure tran vout_10 FIND v(vout) AT=1490n
+.measure tran vout_11 FIND v(vout) AT=1990n
 .end

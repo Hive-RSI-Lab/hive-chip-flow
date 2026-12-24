@@ -416,10 +416,11 @@ gate_inputs:
   msde:
     # #113: every file each gate opens (tests/test_msde_freshness.py plants
     # an edit per input and checks exactly these gates go stale).
-    # split reads interface.yaml and the two root-level side specs, and
-    # (#169) the nested digital spec's clock domains and its cdc.yaml.
+    # split reads interface.yaml and the two root-level side specs,
+    # (#169) the nested digital spec's clock domains and its cdc.yaml, and
+    # (#491) the nested analog spec's ua_pins.
     split:    [interface, digital_side_spec, analog_side_spec, digital_spec,
-               digital_cdc]
+               digital_cdc, analog_spec]
     # the bench simulates the released RTL and the sized analog netlist; its
     # analog model (ideal or transistor .sp) lives in tb/. A calibrated
     # model's source has no file of its own until model_check (#107) lands.
