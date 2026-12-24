@@ -1151,7 +1151,7 @@ def test_a_shipped_cell_that_does_not_parse_is_named(tmp_path, monkeypatch, caps
     _, cell = _shipped_cell()
     report, facts = _drift_run(cell, tmp_path, monkeypatch, capsys,
                                name=f"{LIB}__icgtn_1")
-    assert not report.get("findings")
+    assert report["violations"] == []
     assert facts["compared"] == 0 and "stray word" in facts["skipped"][0]
 
 
