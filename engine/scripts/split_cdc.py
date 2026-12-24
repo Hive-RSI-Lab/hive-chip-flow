@@ -30,6 +30,7 @@ import checklib  # noqa: E402
 from checklib import CheckError  # noqa: E402
 
 import yaml  # noqa: E402
+import yamlio  # noqa: E402
 
 import check_split  # noqa: E402
 
@@ -54,7 +55,7 @@ def run(argv=None):
     path = ws / check_split.DIGITAL_CDC
     data = {}
     if path.is_file():
-        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        data = yamlio.safe_load(path.read_text(encoding="utf-8")) or {}
         if not isinstance(data, dict):
             raise CheckError(f"{path} must be a YAML mapping")
     ports = check_split.load_cdc_ports(path)

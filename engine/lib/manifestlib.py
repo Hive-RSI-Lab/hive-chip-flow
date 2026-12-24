@@ -38,7 +38,7 @@ import time
 from functools import lru_cache
 from pathlib import Path
 
-import yaml
+import yamlio
 
 import checklib
 import statelib
@@ -120,8 +120,8 @@ def _signed_counterpart(ws: Path, source: str, top: str) -> tuple[str, list[str]
         ref = "top/harden/info.yaml"
         if not (ws / ref).is_file():
             return None
-        ours = (yaml.safe_load(p.read_text(encoding="utf-8")) or {}).get("project") or {}
-        theirs = (yaml.safe_load((ws / ref).read_text(encoding="utf-8")) or {}).get("project") or {}
+        ours = (yamlio.safe_load(p.read_text(encoding="utf-8")) or {}).get("project") or {}
+        theirs = (yamlio.safe_load((ws / ref).read_text(encoding="utf-8")) or {}).get("project") or {}
         return ref, [f for f in INFO_FIELDS if f in theirs
                      and str(ours.get(f)) != str(theirs[f])]
     if source.startswith("tt/src/"):

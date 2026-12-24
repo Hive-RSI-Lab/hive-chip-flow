@@ -197,9 +197,9 @@ def now() -> str:
 
 
 def load_gates_yaml(path: Path | None = None) -> dict:
-    import yaml
+    import yamlio
     p = path or GATES_YAML
-    data = yaml.safe_load(p.read_text(encoding="utf-8"))
+    data = yamlio.safe_load(p.read_text(encoding="utf-8"))
     gates = data.get("gates") or {}
     if not gates:
         raise CheckError(f"{p}: no gates defined")

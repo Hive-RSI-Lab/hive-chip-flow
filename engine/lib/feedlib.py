@@ -248,8 +248,8 @@ def solve(edges, marks, sources: set[str], current_a: float):
 def cut_table(path=emirlib.REFERENCE) -> dict:
     """{(lower metal, upper metal): {name, limit (A per cut), ohm}} from
     em_limits.yaml's metal-to-metal cuts, layer names lower case."""
-    import yaml
-    data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    import yamlio
+    data = yamlio.safe_load(Path(path).read_text(encoding="utf-8"))
     out = {}
     for name, row in data["cuts"].items():
         lo, hi = (str(x).lower() for x in row["between"])

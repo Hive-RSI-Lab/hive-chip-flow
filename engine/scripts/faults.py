@@ -70,11 +70,11 @@ COPY_SUBDIRS = ("rtl", "netlist", "tb", "holdout", "formal", "cover", "sizing",
 
 
 def load_manifest(rung_dir: Path) -> dict:
-    import yaml
+    import yamlio
     p = rung_dir / "faults" / "manifest.yaml"
     if not p.is_file():
         raise CheckError(f"no faults manifest at {p}")
-    data = yaml.safe_load(p.read_text(encoding="utf-8"))
+    data = yamlio.safe_load(p.read_text(encoding="utf-8"))
     if not isinstance(data, dict) or not data.get("faults"):
         raise CheckError(f"{p}: no non-empty 'faults' list")
     return data
@@ -127,12 +127,12 @@ def make_scratch_workspace(tmp_root: Path, rung_dir: Path, skill: str,
     # (statelib.split_block_name), which state.py init now insists on;
     # spec.yaml's `top` only when the parent has no block to split.
     if skill == "msde":
-        import yaml
+        import yamlio
         import statelib
         for side, side_skill in (("digital", "vde"), ("analog", "ade")):
             src = rung_dir / side
             if (src / "spec.yaml").is_file():
-                spec = yaml.safe_load((src / "spec.yaml").read_text(
+                spec = yamlio.safe_load((src / "spec.yaml").read_text(
                     encoding="utf-8")) or {}
                 block = (statelib.split_block_name(ws / side)
                          or spec.get("top") or side)

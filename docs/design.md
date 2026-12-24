@@ -16,7 +16,7 @@ chip-flow/
   SKILL.md                   the engine's page: eda, check_env, and that design work goes to /vde /ade /msde
   engine/scripts/            state.py gate.py task_router.py fix_dispatch.py jobs.py faults.py optimise.py
                              bench.py attest.py release.py check_env.py check_<gate>.py ...
-  engine/lib/                checklib safelib statelib benchlib simlib speclib
+  engine/lib/                checklib safelib statelib benchlib simlib speclib yamlio (every YAML read)
   engine/reference/          gates.yaml invalidation.yaml tasks.yaml corners.yaml pex_rc_knobs.yaml pex_rc_variants.yaml tt/ (the TT template, pinned)
   skills/{vde,ade,msde}/     SKILL.md agents/ reference/{tasks.yaml,recipes/,remediations/,topologies/} templates/
   corpus/<skill>/<design>/   spec.md spec.yaml reference solution faults/ holdout/

@@ -165,6 +165,7 @@ import speclib  # noqa: E402
 import statelib  # noqa: E402
 import ttlib  # noqa: E402
 import yaml  # noqa: E402
+import yamlio  # noqa: E402
 from checklib import CheckError  # noqa: E402
 
 SCRIPT = "check_top_harden"
@@ -186,10 +187,9 @@ STRIPE_SPACING_UM = 0.3
 
 
 def _yaml(path: Path, what: str) -> dict:
-    import yaml
     if not path.is_file():
         raise CheckError(f"no {what} at {path}")
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data = yamlio.safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise CheckError(f"{path}: not a YAML mapping")
     return data
@@ -1756,7 +1756,7 @@ def feed_check(odb: Path, work: Path, spec: dict, loads: dict,
                          f"{odb.parent}: the macro's power feed can't be "
                          "solved")
     signoff = speclib.harden_signoff(spec) or {}
-    rule = yaml.safe_load(check_harden_gates().read_text(encoding="utf-8"))[
+    rule = yamlio.safe_load(check_harden_gates().read_text(encoding="utf-8"))[
         "harden_metrics"]["ir__drop__worst"]
     pct = signoff.get("ir_budget_pct", rule["max_pct_vdd"])
     drop0 = metrics.get("ir__drop__worst")
@@ -2016,7 +2016,7 @@ def run(argv=None):
     final_nl = (top / "harden" / "runs" / check_harden.RUN_TAG / "final" / "nl"
                 / f"{ttlib.wrapper_name(spec)}.nl.v")
     if final_nl.is_file():
-        iface = yaml.safe_load((ws / "interface.yaml").read_text(encoding="utf-8"))
+        iface = yamlio.safe_load((ws / "interface.yaml").read_text(encoding="utf-8"))
         want = {str(sig["name"]).lower() for sig in iface.get("signals") or []}
         want |= {str(k).lower() for k in iface.get("ua_pins") or {}}
         text = final_nl.read_text(encoding="utf-8", errors="replace")

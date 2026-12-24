@@ -514,6 +514,17 @@ def test_fault_share_caches_and_refuses_what_didnt_run(tmp_path, monkeypatch):
     assert not (tmp_path / "cache" / "faults" / "k-two.json").exists()
 
 
+def test_what_a_module_names_follows_its_source():
+    """_names_in is kept by content: imports, scripts and path parts, no
+    docstrings, and an edited module is read again (#761)."""
+    src = b'"""not_me.py"""\nimport yamlio, a.b\nfrom c.d import e\nx = "scripts/run_me.py"\n'
+    mods, parts = score._names_in(src)
+    assert mods == {"yamlio", "a", "c", "run_me"}
+    assert parts == {"scripts", "run_me.py"}
+    assert score._names_in(src + b"import later\n")[0] == mods | {"later"}
+    assert score._names_in(b"def (:\n") is None
+
+
 def test_fault_sources_moves_with_the_rung(tmp_path):
     r = [x for x in score_faults.read_rungs() if x.id == "vde/spi_fifo"][0]
     eng = score.Engine()   # one engine graph for the first two keys

@@ -211,10 +211,10 @@ def hash_evaluator(ws: Path, target_rel: str) -> str:
 
 
 def load_sizing_yaml(path: Path) -> dict:
-    import yaml
+    import yamlio
     if not path.is_file():
         raise CheckError(f"no sizing file at {path}")
-    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    data = yamlio.safe_load(path.read_text(encoding="utf-8")) or {}
     if not isinstance(data, dict) or not data:
         raise CheckError(f"{path} must be a non-empty mapping of "
                          "{name: {value, min, max}}")
@@ -485,6 +485,7 @@ def run_numeric(argv=None):
     bounds_arr = [(start_sizing[n]["min"], start_sizing[n]["max"]) for n in names]
 
     eda_bin = sim_run.EDA_BIN
+    t_root = sim_run.toolchain_root(eda_bin)  # once: a trial each is a process each
     sweep, _scoped_out = sim_run.spec_sweep(ws)
     by_name = {c["name"]: c for c in sweep}
     typical = check_pex_sim.typical_corner(sweep)["name"]
@@ -561,7 +562,7 @@ def run_numeric(argv=None):
             ws, eda_bin=eda_bin, corners=[by_name[c] for c in search["corners"]],
             timeout=args.timeout, check=SCRIPT,
             out_subdir=f"log/optimise/w{slot}/trial", sizing=sizing,
-            scope_corners=sweep)
+            scope_corners=sweep, t_root=t_root)
         return full_corner_margin(result["results"], benches)
 
     def evaluate(sizing: dict, note: str, checked: bool = False) -> float:
@@ -1113,13 +1114,14 @@ def _eval_workspace(ws: Path, profile: dict) -> Path:
     formal runs in the bounded fast profile (depth capped)."""
     import shutil
     import yaml
+    import yamlio
     ev = ws / EVALUATOR_SUBDIR
     ew = ws / "log" / "optimise" / "evalws"
     shutil.rmtree(ew, ignore_errors=True)
     (ew / "spec").mkdir(parents=True)
     (ew / "rtl").mkdir()
     (ew / "synth").mkdir()
-    spec = yaml.safe_load((ev / "spec.yaml").read_text(encoding="utf-8"))
+    spec = yamlio.safe_load((ev / "spec.yaml").read_text(encoding="utf-8"))
     formal = dict(spec.get("formal") or {})
     formal["depth"] = min(int(formal.get("depth", FAST_FORMAL_DEPTH)),
                           int(profile["fast_formal_depth"]))
@@ -1342,14 +1344,14 @@ def run_seq_equiv(ew: Path, ev: Path, profile: dict, detail: list) -> str:
     the spec's ports from reset (seqequivlib). pass: proved equivalent;
     fail: a counterexample (its port, clock and trace go on `detail`);
     UNPROVEN: the prover could not decide, so the tests alone stand."""
-    import yaml
+    import yamlio
     import seqequivlib
     base = ev / BASELINE_RTL
     if not base.is_dir():
         detail.append("seq_equiv: no frozen baseline RTL (an evaluator "
                       "from before #85) - not proved, tests alone")
         return UNPROVEN
-    spec = yaml.safe_load((ev / "spec.yaml").read_text(encoding="utf-8"))
+    spec = yamlio.safe_load((ev / "spec.yaml").read_text(encoding="utf-8"))
     ref = [base / r for r in profile["rtl"] if (base / r).is_file()]
     uut = [ew / r for r in profile["rtl"] if (ew / r).is_file()]
     v = seqequivlib.prove(

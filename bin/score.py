@@ -59,6 +59,7 @@ Prints one line per block and rung, each term, then the score alone.
 from __future__ import annotations
 
 import ast
+import functools
 import hashlib
 import json
 import os
@@ -218,6 +219,32 @@ def sources(b: Block) -> str:
     return _hash_files(set(_block_files(b)) | set(_tracked("engine", "bin/eda")))
 
 
+@functools.lru_cache(maxsize=None)
+def _names_in(source: bytes) -> tuple[frozenset[str], frozenset[str]] | None:
+    """(modules imported or named as `<module>.py`, path parts of every string
+    but a docstring) in one python source; None when it does not parse. Keyed
+    by the bytes, so a second Engine parses only the files that changed."""
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return None
+    nodes = list(ast.walk(tree))
+    docs = {id(n.value) for n in nodes if isinstance(n, ast.Expr)
+            and isinstance(n.value, ast.Constant) and isinstance(n.value.value, str)}
+    mods: set[str] = set()
+    parts: set[str] = set()
+    for n in nodes:
+        if isinstance(n, ast.Import):
+            mods |= {a.name.split(".")[0] for a in n.names}
+        elif isinstance(n, ast.ImportFrom) and n.module and not n.level:
+            mods.add(n.module.split(".")[0])
+        elif isinstance(n, ast.Constant) and isinstance(n.value, str) \
+                and id(n) not in docs:
+            parts |= set(n.value.replace("\\", "/").split("/"))
+    mods |= {p[:-3] for p in parts if p.endswith(".py")}
+    return frozenset(mods), frozenset(parts)
+
+
 class Engine:
     """What each engine module reads of the engine, from its source: the
     engine modules it imports (anywhere in it, lazily too) or names as a
@@ -249,26 +276,12 @@ class Engine:
         self.unnamed = {d for k, fs in data.items() if k not in named for d in fs}
 
     def _scan(self, path: Path, data: dict) -> tuple[set[str], set[str]]:
-        try:
-            tree = ast.parse(path.read_bytes())
-        except (SyntaxError, ValueError):
+        names = _names_in(path.read_bytes())
+        if names is None:
             # unreadable as python: it reads all of the engine, say
             return set(self.mods), set(data)
-        docs = {id(n.value) for n in ast.walk(tree) if isinstance(n, ast.Expr)
-                and isinstance(n.value, ast.Constant) and isinstance(n.value.value, str)}
-        mods: set[str] = set()
-        keys: set[str] = set()
-        for n in ast.walk(tree):
-            if isinstance(n, ast.Import):
-                mods |= {a.name.split(".")[0] for a in n.names}
-            elif isinstance(n, ast.ImportFrom) and n.module and not n.level:
-                mods.add(n.module.split(".")[0])
-            elif isinstance(n, ast.Constant) and isinstance(n.value, str) \
-                    and id(n) not in docs:
-                parts = set(n.value.replace("\\", "/").split("/"))
-                mods |= {p[:-3] for p in parts if p.endswith(".py")}
-                keys |= parts & set(data)
-        return mods & set(self.mods), keys
+        mods, parts = names
+        return mods & self.mods.keys(), parts & data.keys()
 
     def closure(self, roots: list[str]) -> set[str] | None:
         """Every engine file the modules `roots` read, transitively; None

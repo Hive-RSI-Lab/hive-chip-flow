@@ -556,3 +556,16 @@ def test_a_record_older_than_the_pdk_pin_does_not_verify(tmp_path, monkeypatch):
     verdict = attest_mod.verify(ws)
     assert not verdict["valid"]
     assert "signed off on PDK None" in verdict["reason"]
+
+
+def test_the_schema_check_loads_no_url_grammar(monkeypatch):
+    """rfc3987_syntax costs a second of CPU in every tool run and checks a
+    format the schema doesn't use (#761). The check itself still bites, and a
+    later import of the package isn't left blocked."""
+    for name in [m for m in sys.modules
+                 if m.partition(".")[0] in ("jsonschema", "rfc3987_syntax", "lark")]:
+        monkeypatch.delitem(sys.modules, name)
+    assert "checks_schema_violation" in attest_mod.schema_problem({})
+    assert "lark" not in sys.modules
+    assert "rfc3987_syntax" not in sys.modules
+    assert '"format"' not in attest_mod.SCHEMA_PATH.read_text(encoding="utf-8")

@@ -86,8 +86,8 @@ def reference_cell(ws: Path, block: str, ref_text: str) -> str:
     cell = block
     spec = ws / "spec" / "spec.yaml"
     if spec.is_file():
-        import yaml
-        data = yaml.safe_load(spec.read_text(encoding="utf-8")) or {}
+        import yamlio
+        data = yamlio.safe_load(spec.read_text(encoding="utf-8")) or {}
         if isinstance(data, dict) and data.get("top"):
             cell = str(data["top"])
     if cell.lower() not in netlistlib.subckt_pins(ref_text):

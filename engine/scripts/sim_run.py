@@ -157,8 +157,8 @@ def load_sizing(ws: Path) -> dict:
     p = ws / "sizing" / "sizing.yaml"
     if not p.is_file():
         return {}
-    import yaml
-    data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    import yamlio
+    data = yamlio.safe_load(p.read_text(encoding="utf-8")) or {}
     if not isinstance(data, dict):
         raise CheckError(f"{p} must be a YAML mapping of {{name: value-or-"
                          "{value,min,max}}}")
@@ -476,7 +476,8 @@ def run_workspace_benches(ws: Path, eda_bin: Path | None = None,
                           scope_corners: list[dict] | None = None,
                           refuse_unswept: bool = False,
                           sizing: dict | None = None,
-                          pool=None, threads: int | None = None) -> dict:
+                          pool=None, threads: int | None = None,
+                          t_root: Path | None = None) -> dict:
     """Run every tb/*.cir with a bounds sidecar at every requested corner
     (default: corners.py's default_corners()) - `corners` passes the corner
     dicts themselves (a spec's grid has names corners.yaml never lists),
@@ -495,7 +496,9 @@ def run_workspace_benches(ws: Path, eda_bin: Path | None = None,
     for sizing/sizing.yaml (optimise.py scores a candidate it has not
     written) - default: the file on disk. `pool(tasks, fn)` runs the
     simulations and returns fn's results in task order (default: one after
-    another), `threads` is each one's OpenMP limit. Returns {top,
+    another), `threads` is each one's OpenMP limit, `t_root` eda_bin's
+    toolchain root when a caller that runs this hundreds of times has asked
+    for it once (default: asked here). Returns {top,
     corners, results: [run_bench_at_corner() dicts], not_scored: [{bench,
     corner, reason}], out_of_scope: [{bench, scored_at}], violations:
     [flattened]}."""
@@ -508,7 +511,7 @@ def run_workspace_benches(ws: Path, eda_bin: Path | None = None,
         raise CheckError("spec.yaml has no numeric 'supply.vdd' - run "
                          "spec_lint first")
 
-    t_root = toolchain_root(eda_bin)
+    t_root = t_root or toolchain_root(eda_bin)
     netlist_path = find_netlist(ws)
     sizing = load_sizing(ws) if sizing is None else sizing
     corners_data = corners_mod.load()
