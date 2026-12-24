@@ -86,6 +86,7 @@ import padlib  # noqa: E402
 from checklib import CheckError  # noqa: E402
 
 import yaml  # noqa: E402
+import yamlio  # noqa: E402
 
 SCRIPT = "check_split"
 INTERFACE_REL = "interface.yaml"
@@ -111,7 +112,7 @@ def _load_yaml_mapping(path: Path, what: str) -> dict:
     if not path.is_file():
         raise CheckError(f"no {what} at {path}")
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        data = yamlio.safe_load(path.read_text(encoding="utf-8"))
     except yaml.YAMLError as exc:
         raise CheckError(f"{path} is not valid YAML: {exc}") from exc
     if not isinstance(data, dict):

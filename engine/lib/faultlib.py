@@ -18,6 +18,7 @@ import re
 from pathlib import Path
 
 import yaml
+import yamlio
 
 
 def append_latch_stub(rtl_path: Path) -> None:
@@ -44,7 +45,7 @@ def strip_requirement_check(spec_yaml_path: Path, req_id: str | None = None) -> 
     """Remove the 'check:' key from one requirement (the one named req_id,
     or the first, when req_id is None). Fault gates.yaml names for
     `spec_lint`: "a requirement with no way to check it"."""
-    data = yaml.safe_load(spec_yaml_path.read_text(encoding="utf-8"))
+    data = yamlio.safe_load(spec_yaml_path.read_text(encoding="utf-8"))
     target = None
     for r in data.get("requirements") or []:
         if req_id is None or r.get("id") == req_id:

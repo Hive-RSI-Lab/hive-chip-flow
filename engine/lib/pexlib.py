@@ -62,6 +62,7 @@ import subprocess
 from pathlib import Path
 
 import yaml
+import yamlio
 
 SIDEWALL_CAL = (Path(__file__).resolve().parents[1] / "reference"
                 / "magic_sidewall_cal.yaml")
@@ -246,7 +247,7 @@ def parse_spef(text: str) -> dict[str, dict]:
 def load_sidewall_cal(path: Path = SIDEWALL_CAL) -> dict:
     """{layer: {c, offset, pdk_c, pdk_offset}} from the calibration file."""
     try:
-        data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+        data = yamlio.safe_load(Path(path).read_text(encoding="utf-8"))
         cal = data["sidewall"]
         for layer, v in cal.items():
             for key in ("c", "offset", "pdk_c", "pdk_offset"):

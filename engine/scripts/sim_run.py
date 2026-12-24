@@ -157,8 +157,8 @@ def load_sizing(ws: Path) -> dict:
     p = ws / "sizing" / "sizing.yaml"
     if not p.is_file():
         return {}
-    import yaml
-    data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    import yamlio
+    data = yamlio.safe_load(p.read_text(encoding="utf-8")) or {}
     if not isinstance(data, dict):
         raise CheckError(f"{p} must be a YAML mapping of {{name: value-or-"
                          "{value,min,max}}}")

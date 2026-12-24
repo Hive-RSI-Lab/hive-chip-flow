@@ -43,9 +43,9 @@ SCRIPT = "macro_lib"
 def declared(ws: Path) -> dict | None:
     """The analog spec's macro_timing, or None. Unreadable raises: doubt is
     never "not declared"."""
-    import yaml
+    import yamlio
     path = Path(ws) / "analog" / "spec" / "spec.yaml"
-    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    data = yamlio.safe_load(path.read_text(encoding="utf-8")) or {}
     return data.get("macro_timing") or None
 
 
@@ -61,9 +61,9 @@ def not_applicable_at_release(ws: Path) -> str | None:
 
 
 def crossing_pins(ws: Path) -> dict[str, str]:
-    import yaml
+    import yamlio
     import check_top_harden
-    iface = yaml.safe_load((Path(ws) / "interface.yaml").read_text(encoding="utf-8")) or {}
+    iface = yamlio.safe_load((Path(ws) / "interface.yaml").read_text(encoding="utf-8")) or {}
     signals = {s["name"].lower(): s["direction"] for s in iface.get("signals") or []}
     widths = {s["name"].lower(): int(s.get("width", 1))
               for s in iface.get("signals") or []}

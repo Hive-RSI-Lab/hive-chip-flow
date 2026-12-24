@@ -672,6 +672,29 @@ def test_ade_record_from_before_588_stays_fresh_until_the_spec_changes(
     assert "mc" not in _not_fresh(ws)
 
 
+def test_a_report_hashes_each_kind_once_and_the_next_one_again(
+        tmp_path, monkeypatch):
+    """All these gates read the spec: one report hashes it once (#761), and an
+    edit between two reports in one process stales every one of them."""
+    ws = _ade_ws_with_passes(tmp_path, ADE_SPEC_READERS)
+    data = json.loads((ws / "state.json").read_text(encoding="utf-8"))
+    hashed: list[str] = []
+    real = statelib.hash_kind
+    monkeypatch.setattr(statelib, "hash_kind", lambda ws, kind, *a: (
+        hashed.append(kind), real(ws, kind, *a))[1])
+
+    def not_fresh():
+        gates = statelib.freshness_report(data, ws)["gates"]
+        return {g for g, v in gates.items() if not v["fresh"]}
+
+    assert not_fresh() == set()
+    assert "spec_yaml_sans_macro_timing" in hashed
+    assert len(hashed) == len(set(hashed)), "a kind was hashed twice"
+    (ws / "spec" / "spec.yaml").write_text(
+        ADE_SPEC.replace("mirror", "mirror2"), encoding="utf-8")
+    assert not_fresh() == set(ADE_SPEC_READERS)
+
+
 def test_ade_macro_timing_edit_class_marks_spec_lint_and_release(tmp_path):
     ws = _ade_ws_with_passes(tmp_path, ADE_SPEC_READERS)
     state_mod.run(["edit", "--workspace", str(ws), "--class",

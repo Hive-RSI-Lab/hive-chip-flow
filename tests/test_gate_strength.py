@@ -23,6 +23,7 @@ import checklib  # noqa: E402
 import gate as gate_mod  # noqa: E402
 import state as state_mod  # noqa: E402
 import statelib  # noqa: E402
+import yamlio  # noqa: E402
 
 REAL_GATES = ENGINE / "reference" / "gates.yaml"
 
@@ -43,7 +44,7 @@ def pass_every_gate(ws: Path, skill="vde", fail: str | None = None) -> None:
 
 def gates_with(tmp_path: Path, name: str, skill: str, gate: str, value) -> Path:
     """A copy of the real gates.yaml with one row's strength set."""
-    data = yaml.safe_load(REAL_GATES.read_text(encoding="utf-8"))
+    data = yamlio.safe_load(REAL_GATES.read_text(encoding="utf-8"))
     data["gates"][skill][gate]["strength"] = value
     p = tmp_path / name
     p.write_text(yaml.safe_dump(data), encoding="utf-8")
@@ -62,7 +63,7 @@ def freshness(ws: Path) -> dict:
 # ---------------------------------------------------------------- the table
 
 def test_every_gate_row_declares_an_integer_strength():
-    data = yaml.safe_load(REAL_GATES.read_text(encoding="utf-8"))
+    data = yamlio.safe_load(REAL_GATES.read_text(encoding="utf-8"))
     for skill, rows in data["gates"].items():
         for gate, row in rows.items():
             assert type(row.get("strength")) is int, (skill, gate)
@@ -226,7 +227,7 @@ def test_an_engine_change_with_no_bump_leaves_it_fresh(tmp_path, monkeypatch):
     ws = make_ws(tmp_path)
     pass_every_gate(ws)
     before = freshness(ws)["gates"]
-    data = yaml.safe_load(REAL_GATES.read_text(encoding="utf-8"))
+    data = yamlio.safe_load(REAL_GATES.read_text(encoding="utf-8"))
     data["gates"]["vde"]["lint"]["fail_severities"] = ["error", "warning"]
     edited = tmp_path / "edited.yaml"
     edited.write_text(yaml.safe_dump(data), encoding="utf-8")

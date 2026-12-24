@@ -297,8 +297,9 @@ def owed_gates(ws: Path, skill: str, imap: dict | None = None,
     if release or skill != "msde" or not boundary.is_v1_block(ws):
         return gates
     import yaml
+    import yamlio
     try:
-        data = yaml.safe_load((Path(ws) / "interface.yaml").read_text(encoding="utf-8"))
+        data = yamlio.safe_load((Path(ws) / "interface.yaml").read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError):
         return gates
     if boundary.interface_version(data or {}) == boundary.TYPED_VERSION:

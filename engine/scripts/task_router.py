@@ -39,7 +39,7 @@ REPO = ENGINE.parent
 sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(ENGINE / "lib"))
 
-import yaml  # noqa: E402
+import yamlio  # noqa: E402
 
 from checklib import CheckError, utf8_stdout  # noqa: E402
 import statelib  # noqa: E402
@@ -102,13 +102,13 @@ def load_tasks(skill: str, path: Path | str | None = None) -> dict:
     wins on a name collision). `path` overrides the ENGINE table only
     (tests)."""
     p = Path(path) if path else TASKS
-    data = yaml.safe_load(p.read_text(encoding="utf-8"))
+    data = yamlio.safe_load(p.read_text(encoding="utf-8"))
     if not isinstance(data, dict) or not isinstance(data.get("verbs"), dict):
         raise CheckError(f"{p}: no verbs table")
     verbs = dict(data["verbs"])
     skill_path = _skill_tasks_path(skill)
     if skill_path.is_file():
-        skill_data = yaml.safe_load(skill_path.read_text(encoding="utf-8"))
+        skill_data = yamlio.safe_load(skill_path.read_text(encoding="utf-8"))
         verbs.update((skill_data or {}).get("verbs") or {})
     return {"version": data.get("version", 1), "verbs": verbs}
 
@@ -117,7 +117,7 @@ def load_gate_order(skill: str, path: Path | str | None = None) -> list[str]:
     """Gate names in PIPELINE order for this skill (by phase, then
     gates.yaml declaration order)."""
     p = Path(path) if path else GATES
-    gates = yaml.safe_load(p.read_text(encoding="utf-8"))["gates"]
+    gates = yamlio.safe_load(p.read_text(encoding="utf-8"))["gates"]
     rows = gates.get(skill) or {}
     order = list(rows)
     return sorted(order, key=lambda g: (str(rows[g].get("phase", "P9")),

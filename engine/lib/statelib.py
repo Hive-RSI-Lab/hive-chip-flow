@@ -51,6 +51,7 @@ import sys
 from pathlib import Path
 
 import yaml
+import yamlio
 
 # engine/lib/statelib.py -> parents[0]=engine/lib, parents[1]=engine
 DEFAULT_MAP = Path(__file__).resolve().parents[1] / "reference" / "invalidation.yaml"
@@ -79,7 +80,7 @@ def load_map(path: Path | str | None = None) -> dict:
     key = (str(p), p.stat().st_mtime)
     if key in _MAP_CACHE:
         return _MAP_CACHE[key]
-    data = yaml.safe_load(p.read_text(encoding="utf-8"))
+    data = yamlio.safe_load(p.read_text(encoding="utf-8"))
     if not isinstance(data.get("artifact_kinds"), dict) or not data["artifact_kinds"]:
         raise ValueError(f"{p}: missing/empty section 'artifact_kinds'")
     for section in ("gate_inputs", "edit_classes"):
@@ -256,7 +257,7 @@ def _norm_json_canonical(path: Path) -> bytes:
     YAML (spec.yaml, config.json: a chip-flow spec is written in YAML, a
     LibreLane config in JSON; both are 'specs and configs', docs/design.md
     1.6, and yaml.safe_load reads JSON as a YAML subset)."""
-    doc = yaml.safe_load(_text(path.read_bytes()))
+    doc = yamlio.safe_load(_text(path.read_bytes()))
     return json.dumps(doc, sort_keys=True, ensure_ascii=True,
                       separators=(",", ":")).encode("utf-8")
 
@@ -310,7 +311,7 @@ def _norm_json_canonical_sans_macro_timing(path: Path) -> bytes:
     json_canonical's. A spec without `macro_timing:` hashes like
     json_canonical; one that is not a mapping raises, so hash_artifact's raw
     fallback takes over (fail-safe)."""
-    doc = yaml.safe_load(_text(path.read_bytes()))
+    doc = yamlio.safe_load(_text(path.read_bytes()))
     if not isinstance(doc, dict):
         raise ValueError(f"{path} is not a mapping")
     doc = {k: v for k, v in doc.items() if k != "macro_timing"}
@@ -322,7 +323,7 @@ def _spec_sans(path: Path, drop: tuple[str, ...]) -> bytes:
     """json_canonical of spec.yaml without the top-level keys in `drop`. A
     document that is not a mapping raises, so hash_artifact's raw fallback takes
     over (fail-safe: over-invalidates, never under)."""
-    doc = yaml.safe_load(_text(path.read_bytes()))
+    doc = yamlio.safe_load(_text(path.read_bytes()))
     if not isinstance(doc, dict):
         raise ValueError(f"{path} is not a mapping")
     doc = {k: v for k, v in doc.items() if k not in drop}
@@ -395,7 +396,7 @@ def _norm_json_canonical_sans_roots(path: Path) -> bytes:
     during the run, and the gate went stale on its first pass. Any other
     change still moves the hash. A document that is not a mapping raises
     (hash_artifact's raw fallback)."""
-    doc = yaml.safe_load(_text(path.read_bytes()))
+    doc = yamlio.safe_load(_text(path.read_bytes()))
     if not isinstance(doc, dict):
         raise ValueError(f"{path} is not a mapping")
     roots = _config_roots(doc, path)
@@ -467,7 +468,7 @@ def _norm_harden_signoff(path: Path, with_runs: bool = True) -> bytes:
         raise ValueError(f"{path} is not a directory")
     cfg = path / "config.json"
     try:
-        doc = yaml.safe_load(_text(cfg.read_bytes())) if cfg.is_file() else {}
+        doc = yamlio.safe_load(_text(cfg.read_bytes())) if cfg.is_file() else {}
     except yaml.YAMLError:
         doc = {}
     roots = _config_roots(doc if isinstance(doc, dict) else {}, cfg)
@@ -1012,6 +1013,19 @@ def hash_kind(ws: Path, kind: str, imap: dict,
         else view_record_hash(ws, kind, imap)
 
 
+def hash_kind_once(ws: Path, kind: str, imap: dict, registry: dict | None,
+                   seen: dict | None) -> tuple[str, str | None]:
+    """hash_kind, reading each kind once per `seen` dict. A caller makes a
+    fresh dict for one look at one workspace and drops it: most gates read the
+    spec and the rtl, and a report over twenty of them hashed both twenty times.
+    Never keep one across a tool run or an edit; None hashes every time."""
+    if seen is None:
+        return hash_kind(ws, kind, imap, registry)
+    if kind not in seen:
+        seen[kind] = hash_kind(ws, kind, imap, registry)
+    return seen[kind]
+
+
 def _cosim_corners_owed(ws: Path) -> bool:
     lib = str(Path(__file__).resolve().parent)
     if lib not in sys.path:
@@ -1065,11 +1079,12 @@ def gate_inputs_here(ws: Path, skill: str, gate: str, imap: dict) -> list[str]:
 
 
 def gate_input_hashes(ws: Path, skill: str, gate: str, imap: dict,
-                      registry: dict | None = None) -> dict[str, str | None]:
+                      registry: dict | None = None,
+                      seen: dict | None = None) -> dict[str, str | None]:
     """{kind: hash|None} for every input the gate reads here; {} for a gate
     the map does not know (freshness then reports it 'unknown', never
-    'fresh')."""
-    return {k: hash_kind(ws, k, imap, registry)[1]
+    'fresh'). `seen` is hash_kind_once's."""
+    return {k: hash_kind_once(ws, k, imap, registry, seen)[1]
             for k in gate_inputs_here(ws, skill, gate, imap)}
 
 
@@ -1081,7 +1096,7 @@ def load_strengths(path: Path | str | None = None) -> dict:
     key = (str(p), p.stat().st_mtime)
     if key in _STRENGTH_CACHE:
         return _STRENGTH_CACHE[key]
-    data = yaml.safe_load(p.read_text(encoding="utf-8"))
+    data = yamlio.safe_load(p.read_text(encoding="utf-8"))
     out: dict[str, dict[str, int]] = {}
     for skill, rows in (data.get("gates") or {}).items():
         out[skill] = {}
@@ -1129,7 +1144,7 @@ def view_changes(gate_entry: dict, ws: Path) -> list[str]:
     views = (gate_entry.get("last") or {}).get("views") or {}
     if not views:
         return []
-    table = yaml.safe_load(RC_VARIANTS_PATH.read_text(encoding="utf-8"))
+    table = yamlio.safe_load(RC_VARIANTS_PATH.read_text(encoding="utf-8"))
     pairs = (table or {}).get("variants") or {}
     return sorted(
         f"view:{name}" for name, v in views.items()
@@ -1159,7 +1174,8 @@ def _check_supersedes(p: Path, data: dict) -> None:
 
 
 def superseded_hashes(ws: Path, recorded: dict, current: dict, imap: dict,
-                      registry: dict | None = None
+                      registry: dict | None = None,
+                      seen: dict | None = None
                       ) -> dict[str, tuple[str, str | None]]:
     """{new kind: (old kind, old kind's current hash)} for each kind of
     `current` the record never hashed but whose `supersedes:` kind it did
@@ -1173,7 +1189,7 @@ def superseded_hashes(ws: Path, recorded: dict, current: dict, imap: dict,
         old = (imap["artifact_kinds"].get(new) or {}).get("supersedes")
         if (old and new not in recorded and old in recorded
                 and old not in current):
-            out[new] = (old, hash_kind(ws, old, imap, registry)[1])
+            out[new] = (old, hash_kind_once(ws, old, imap, registry, seen)[1])
     return out
 
 
@@ -1316,16 +1332,18 @@ def freshness_report(data: dict, ws: Path,
     skill = data.get("skill") or ""
     registry = data.get("artifacts") or {}
 
+    seen: dict[str, tuple[str, str | None]] = {}  # this report's hashes
+
     gates_out: dict[str, dict] = {}
     for gname, gentry in (data.get("gates") or {}).items():
-        current = gate_input_hashes(ws, skill, gname, imap, registry)
+        current = gate_input_hashes(ws, skill, gname, imap, registry, seen)
         recorded = (gentry.get("last") or {}).get("inputs")
         verdict = gate_freshness(gentry, current, gname,
                                  gate_strength(skill, gname),
                                  view_changes(gentry, ws),
                                  optional_kinds(imap),
                                  superseded_hashes(ws, recorded, current,
-                                                   imap, registry))
+                                                   imap, registry, seen))
         gates_out[gname] = {
             "status": gentry.get("status"),
             "recorded_inputs": (gentry.get("last") or {}).get("inputs"),
@@ -1362,7 +1380,7 @@ def freshness_report(data: dict, ws: Path,
         for kind in (imap["gate_inputs"].get(skill) or {}).get(gname, []):
             if kind in seen_kinds or kind in art_out:
                 continue
-            rel, cur = hash_kind(ws, kind, imap, registry)
+            rel, cur = hash_kind_once(ws, kind, imap, registry, seen)
             art_out[kind] = {
                 "path": rel, "kind": kind,
                 "exists": resolve(ws, rel).exists(),

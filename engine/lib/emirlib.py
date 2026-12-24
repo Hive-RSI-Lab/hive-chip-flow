@@ -132,9 +132,9 @@ def load_limits(path=REFERENCE) -> dict:
     outside} or None, temperature_c}. A cut layer drawn for several layer pairs (gf180's one
     contact layer serves diffusion, wells and poly) takes the lowest of
     their limits."""
-    import yaml
+    import yamlio
 
-    data = yaml.safe_load(Path(path).read_text())
+    data = yamlio.safe_load(Path(path).read_text())
     try:
         layers = {}
         for name, row in data["wires"].items():

@@ -129,7 +129,7 @@ import cocotblib  # noqa: E402
 import speclib  # noqa: E402
 from checklib import CheckError  # noqa: E402
 
-import yaml  # noqa: E402
+import yamlio  # noqa: E402
 
 SCRIPT = "check_cover"
 EDA_BIN = REPO / "bin" / "eda"
@@ -189,7 +189,7 @@ def load_excludes(ws: Path) -> dict[str, dict]:
     p = ws / EXCLUDE_REL
     if not p.is_file():
         return out
-    data = yaml.safe_load(p.read_text(encoding="utf-8")) or []
+    data = yamlio.safe_load(p.read_text(encoding="utf-8")) or []
     if not isinstance(data, list):
         raise CheckError(f"{p} must be a YAML list of exclusions")
     for i, entry in enumerate(data):

@@ -23,13 +23,14 @@ sys.path.insert(0, str(ENGINE / "lib"))
 import check_analog_drc  # noqa: E402
 import gate  # noqa: E402
 import yaml as _yaml  # noqa: E402
+import yamlio  # noqa: E402
 
 CORPUS = REPO / "corpus" / "ade"
 GATES_YAML = ENGINE / "reference" / "gates.yaml"
 
 
 def _drc_gate_row():
-    rows = _yaml.safe_load(GATES_YAML.read_text(encoding="utf-8"))["gates"]["ade"]
+    rows = yamlio.safe_load(GATES_YAML.read_text(encoding="utf-8"))["gates"]["ade"]
     return rows["drc"]
 
 

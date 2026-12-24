@@ -39,17 +39,17 @@ SPEC_REL = "analog/spec/spec.yaml"
 def declared(ws: Path) -> dict | None:
     """The analog spec's boundary section, or None. Unreadable raises: doubt
     is never "not declared"."""
-    import yaml
+    import yamlio
     path = Path(ws) / "analog" / "spec" / "spec.yaml"
-    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    data = yamlio.safe_load(path.read_text(encoding="utf-8")) or {}
     return data.get("boundary") or None
 
 
 def crossing_signals(ws: Path) -> tuple[dict, dict[str, dict]]:
     """(the interface's data, {pin: its signal's entry})."""
-    import yaml
+    import yamlio
     import check_top_harden
-    data = yaml.safe_load((Path(ws) / "interface.yaml").read_text(encoding="utf-8")) or {}
+    data = yamlio.safe_load((Path(ws) / "interface.yaml").read_text(encoding="utf-8")) or {}
     signals = {s["name"]: s for s in data.get("signals") or []}
     lowered = {name.lower(): sig for name, sig in signals.items()}
     pins = check_top_harden.signal_pins(

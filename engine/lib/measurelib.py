@@ -46,7 +46,7 @@ import math
 import re
 from pathlib import Path
 
-import yaml
+import yamlio
 
 ENGINE = Path(__file__).resolve().parent.parent
 GATES_YAML = ENGINE / "reference" / "gates.yaml"
@@ -57,7 +57,7 @@ BOUND_KEYS = set(LIMIT_KEYS) | {"source", "note"}
 
 
 def gate_names(skill: str) -> set[str]:
-    data = yaml.safe_load(GATES_YAML.read_text(encoding="utf-8")) or {}
+    data = yamlio.safe_load(GATES_YAML.read_text(encoding="utf-8")) or {}
     return set((data.get("gates") or {}).get(skill) or {})
 
 

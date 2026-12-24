@@ -81,8 +81,8 @@ def interface_version(data: dict) -> int | None:
 
 
 def load_levels(path: Path = LEVELS_PATH) -> dict:
-    import yaml
-    data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    import yamlio
+    data = yamlio.safe_load(Path(path).read_text(encoding="utf-8"))
     return data["levels"]
 
 

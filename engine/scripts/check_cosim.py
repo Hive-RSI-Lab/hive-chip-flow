@@ -335,8 +335,8 @@ def frame_spec(ws: Path) -> dict | None:
     if not isinstance(cell, str) or not cell:
         raise CheckError(f"no analog `top` at {apath} - the frame's macro "
                          "model is named after it")
-    import yaml
-    iface = yaml.safe_load((ws / "interface.yaml").read_text(
+    import yamlio
+    iface = yamlio.safe_load((ws / "interface.yaml").read_text(
         encoding="utf-8")) or {}
     signals = {str(s["name"]).lower() for s in iface.get("signals") or []}
     ports = {p.lower(): p for p in dspec.get("ports") or {}}
@@ -694,8 +694,8 @@ def pad_setup(ws: Path, tb_dir: Path, meta: dict) -> dict | None:
     `ua_pins_undeclared`: an analog spec that leaves one of those pins out
     of its own `ua_pins` (#491). split fails the same, but the spec may be
     written after split ran."""
-    import yaml
-    iface = yaml.safe_load((ws / "interface.yaml").read_text(
+    import yamlio
+    iface = yamlio.safe_load((ws / "interface.yaml").read_text(
         encoding="utf-8")) or {}
     ua = iface.get("ua_pins") or {}
     if not isinstance(ua, dict):

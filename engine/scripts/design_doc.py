@@ -115,8 +115,8 @@ class DocError(Exception):
 def load_yaml(path: Path):
     if not path.is_file():
         return None
-    import yaml
-    return yaml.safe_load(path.read_text(encoding="utf-8"))
+    import yamlio
+    return yamlio.safe_load(path.read_text(encoding="utf-8"))
 
 
 def load_state(ws: Path) -> dict:

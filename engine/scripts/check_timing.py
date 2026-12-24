@@ -173,7 +173,7 @@ import pexlib  # noqa: E402
 import speclib  # noqa: E402
 import cdclib  # noqa: E402
 import ttlib  # noqa: E402
-import yaml  # noqa: E402
+import yamlio  # noqa: E402
 from checklib import CheckError  # noqa: E402
 
 SCRIPT = "check_timing"
@@ -268,7 +268,7 @@ def pex_xcheck_severity(gates_path: Path | None = None) -> str:
 
 def _timing_row_severity(key: str, gates_path: Path | None) -> str:
     path = gates_path or GATES_YAML
-    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    data = yamlio.safe_load(path.read_text(encoding="utf-8")) or {}
     for table in (data.get("gates") or {}).values():
         for row in (table or {}).values():
             if isinstance(row, dict) and row.get("tool") == "timing":
