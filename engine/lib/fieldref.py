@@ -13,6 +13,9 @@ C with it one pair of nets at a time.
   - solve: one FasterCap pass on one fixed mesh, run twice: at SOLVE_ARGS'
     mesh and at FINE_ARGS', half its size. The fine solve's figures are the
     ones compared.
+  - matrix: the solve's figures, or an Unrun when its log has an error line.
+    FasterCap exits 0 and writes a matrix even when it says "Error: not
+    converging" at its iteration cap (#766).
   - judge: a matrix is used only if a real layout could have it: no self C
     at or below zero, no positive off-diagonal, no pair (the substrate's
     too) whose two entries are more than MAX_PAIR_GAP apart, no net coupled
@@ -71,6 +74,8 @@ MAX_EXCESS = 0.10    # a net's couplings over its self C
 SUBSTRATE = "vsubs"  # kpex's name for it, lowercased
 
 _MATRIX_RE = re.compile(r"Dimension (\d+) x \d+\r?\n((?:g\d+_.*\n?)+)")
+# FasterCap starts the line of an error it reports with "Error" or "ERROR"
+_ERROR_RE = re.compile(r"^[ \t]*error\b.*", re.I | re.M)
 _FET_RE = re.compile(r"^[np]fet", re.I)
 
 
@@ -184,7 +189,15 @@ def solve(lst: Path, log: Path, timeout: float = SOLVE_TIMEOUT,
 
 
 def matrix(text: str) -> tuple[list[str], list[list[float]]]:
-    """(net names lowercased, C matrix in fF) of a one-pass FasterCap log."""
+    """(net names lowercased, C matrix in fF) of a one-pass FasterCap log.
+    A log with an error line is an Unrun whatever matrix follows it. The
+    solver runs once per conductor, so one that stops at its iteration cap
+    says so once for each conductor it gave up on."""
+    errors = [line.strip() for line in _ERROR_RE.findall(text)]
+    if errors:
+        raise Unrun(f"FasterCap reported {len(errors)} "
+                    f"error{'s' * (len(errors) > 1)} in its solve, the "
+                    f"first: {errors[0][:300]}")
     found = _MATRIX_RE.findall(text)
     if len(found) != 1:
         raise Unrun(f"FasterCap's log has {len(found)} capacitance matrices, "

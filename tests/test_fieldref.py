@@ -35,6 +35,11 @@ SOLVED = ("Capacitance matrix is:\nDimension 3 x 3\n"
           "g1_VSUBS  1.34394e-08 -6.45705e-09 -2.24801e-09 \n"
           "g2_a  -6.42694e-09 1.43828e-08 -7.83102e-09 \n"
           "g3_b  -2.19992e-09 -7.8042e-09 1.04416e-08 \n\n")
+# the line FasterCap 6.0.7 prints for each conductor whose solve it stops at
+# its iteration cap; it then writes the matrix as usual and exits 0 (#766)
+GAVE_UP = ("GMRES Iteration: 0 1 2 3 \n"
+           "Error: not converging after 64 iterations, norm of the residual "
+           "is 0.000, while targeting 0.000\n\n")
 CROSSING = "C0 b a 7.21598f"
 WRONG = f"C0 b a {7.21598 * 0.4:.5f}f"
 
@@ -254,12 +259,23 @@ def _unrun(tmp_path, reason):
     (SOLVED.replace("-7.8042e-09", "-5.0e-09"), "36% apart"),
     (SOLVED.replace("1.04416e-08", "8.0e-09"), "more than its self C"),
     (SOLVED.replace("1.04416e-08", "nan"), "not a number"),
+    (GAVE_UP + SOLVED, "1 error in its solve, the first: Error: not "
+                       "converging after 64 iterations"),
+    (GAVE_UP * 3 + SOLVED, "3 errors in its solve"),
 ], ids=["no matrix", "two matrices", "cut short", "negative self C",
-        "positive coupling", "entries apart", "row excess", "nan"])
+        "positive coupling", "entries apart", "row excess", "nan",
+        "gave up on one conductor", "gave up on all three"])
 def test_a_matrix_no_layout_could_have_is_unrun(tmp_path, monkeypatch, text,
                                                 reason):
     _recorded(monkeypatch, tmp_path, text)
     _unrun(tmp_path, reason)
+
+
+def test_a_fine_solve_that_gave_up_is_unrun(tmp_path, monkeypatch):
+    # the coarse solve finished; the figures compared are the fine one's
+    _recorded(monkeypatch, tmp_path, lambda args: SOLVED
+              if args == fieldref.SOLVE_ARGS else GAVE_UP + SOLVED)
+    _unrun(tmp_path, "not converging after 64 iterations")
 
 
 def test_a_layout_past_the_checked_mesh_is_unrun_and_not_solved(
@@ -521,6 +537,13 @@ def test_a_solver_that_fails_is_unrun_with_its_message(tmp_path, monkeypatch):
     _unrun(tmp_path, "FasterCap exited 7: out of memory")
 
 
+def test_a_solver_that_gives_up_and_exits_0_is_unrun(tmp_path, monkeypatch):
+    log = tmp_path / "gave_up.log"
+    log.write_text(GAVE_UP + SOLVED, encoding="utf-8")
+    _launcher(tmp_path, monkeypatch, f"cat '{log}'\n")
+    _unrun(tmp_path, "not converging after 64 iterations")
+
+
 def test_the_solvers_swap_files_do_not_outlive_it(tmp_path, monkeypatch):
     _launcher(tmp_path, monkeypatch,
               'touch "$TMPDIR/frc1.tmp"\necho "swap $TMPDIR"\n')
@@ -618,3 +641,26 @@ def test_a_real_crossing_agrees_and_at_0_4_of_its_c_is_the_one_finding(
     found, _ = _compare(tmp_path, magic.replace(line, planted), ext=ext)
     assert [(v["kind"], v["refs"]) for v in found] == [(KIND, ["a", "b"])]
     assert found[0]["magic_ff"] == pytest.approx(0.4 * ff, rel=1e-3)
+
+
+@pytest.mark.slow
+def test_a_real_solve_stopped_at_its_iteration_cap_is_unrun(tmp_path):
+    """Two plates of 4 x 4 panels and a tolerance the solver cannot reach:
+    FasterCap itself gives up, and the same input at the usual
+    tolerance is a matrix `judge` accepts."""
+    for net, z in (("a", 0.0), ("b", 1.0)):
+        quads = [f"Q {net} {x} {y} {z} {x + 1} {y} {z} {x + 1} {y + 1} {z} "
+                 f"{x} {y + 1} {z}" for x in range(4) for y in range(4)]
+        (tmp_path / f"{net}.qui").write_text(
+            "\n".join([f"0 {net}", *quads, ""]), encoding="utf-8")
+    lst = tmp_path / "t.lst"
+    lst.write_text("C a.qui 1 0 0 0\nC b.qui 1 0 0 0\n", encoding="utf-8")
+    args = ["-b", "-i", "-v", "-m0.3", "-ap", "-f0.3"]
+    names, m = fieldref.matrix(
+        fieldref.solve(lst, tmp_path / "good.log", args=args))
+    assert names == ["a", "b"] and fieldref.judge(names, m) == []
+    text = fieldref.solve(lst, tmp_path / "capped.log",
+                          args=[*args, "-t1e-16"])
+    assert "Capacitance matrix is:" in text
+    with pytest.raises(fieldref.Unrun, match="Error: not converging after"):
+        fieldref.matrix(text)
