@@ -532,6 +532,9 @@ gates:
       # device terminals' currents are measured and followed over the GDS
       # (emwhole.py), and it fails as em_net_unsplit, by name, when a wire
       # or cut array is over its limit or the net cannot be followed.
+      # #780: magic can write a wire several times wider than it is drawn,
+      # so the wires of the nets it does split are followed the same way and
+      # fail as em_wire_over at their drawn width, beside the solve.
       phase: P5
       tool: analog_em_ir
       strength: 0

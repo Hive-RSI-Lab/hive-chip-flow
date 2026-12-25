@@ -13,10 +13,21 @@ in `log/em_ir/`.
 The limits are never edited per block. Fix the layout generator.
 
 - **em_wire_over**: the wire is too narrow for its current. Widen it in
-  the generator (the limit is per um of drawn width: metal1-4 0.67 mA/um,
-  metal5 1.21 mA/um), or run a parallel strap on another metal and join
-  them with enough vias. A rail carrying the whole block's current needs
-  the most width where it meets its pin.
+  the generator (the limit is per um of drawn width: metal1-4 0.67
+  mA/um, metal5 1.21 mA/um), or move the whole run to a wider wire on
+  another metal. A parallel strap does not clear it: the strap closes a
+  loop, and a wire on a loop is charged with the whole net's current. A
+  rail carrying the whole block's current needs the most width where it
+  meets its pin. When the message gives a "drawn" width and a box in um,
+  the gate measured the metal on the GDS: magic can report a wire
+  several times wider than it is drawn, so its own width is not proof
+  the wire is fine. `spots` lists the net's other lines that are too
+  narrow. A closed ring thinner than the whole net needs is refused for
+  the same reason, even with no device on it: widen it or open it. If
+  the message says the net's name is also on metal "not joined to the
+  rest of the net", draw the wire that joins the two pieces. If the
+  message says the wires "cannot be measured on the GDS", the net could
+  not be followed there: do what em_net_unsplit says for that case.
 - **em_cut_over**: too few cuts in one via or contact array for the
   current crossing it (0.18 mA a cut for contact and via1-4, 0.14 mA for
   a poly contact). Draw more cuts there, or move part of the current to a

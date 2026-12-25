@@ -53,6 +53,14 @@ From each operating point (emirlib.py has the detail):
     `unsplit_nets` ({net, mA, ratio to its limit, traced}). Its IR drop is
     not seen: a supply rail left whole reads 0 V.
 
+  Drawn widths (issue #780): the width magic's FastHenry file gives a wire
+    can be several times the metal drawn there. So every net it splits that
+    carries more than the narrowest wire takes is also followed on the GDS,
+    and each narrow line across its metal is charged the way a whole net's
+    is. Over the limit, or not to be followed, it is an `em_wire_over`
+    finding with the drawn width and place; the corner's `drawn_wires`
+    lists the nets as `unsplit_nets` does. A wire has to pass both ways.
+
 Each corner also records `supply_ma`, the current (mA) the bench's
 top-level voltage sources deliver into each pin they drive, and the report
 its `supply_ma_worst` per pin ({ma, corner}, the largest |mA|):
@@ -189,7 +197,7 @@ def find_tran_bench(ws: Path, block: str):
 
 def with_tran(bench_text: str, raw_name: str, probes=()) -> str:
     """The transient bench with every vector (and each body probe) saved
-    and written as an ascii raw file. The bench's own `.tran` line sets the
+    and written as a binary raw file. The bench's own `.tran` line sets the
     window: it must cover whole periods of the pulsed currents."""
     if not re.search(r"^\s*\.tran\b", bench_text, re.M | re.I):
         raise CheckError("the em_ir transient bench has no .tran line: it "
@@ -197,7 +205,7 @@ def with_tran(bench_text: str, raw_name: str, probes=()) -> str:
                          "over")
     save = " ".join(["all", *probes])
     return _with_control(
-        bench_text, ".control\nset noaskquit\nset filetype=ascii\n"
+        bench_text, ".control\nset noaskquit\nset filetype=binary\n"
         f"save {save}\nrun\nwrite {raw_name}\n.endc\n", "transient")
 
 
@@ -271,7 +279,7 @@ def analyse(corner_name, volts, fh, rnodes, resistors, clusters0, limits,
                     f"{'/'.join(s.layers)} wire near ({x:.2f}, {y:.2f}) um "
                     f"carries {abs(s.amps) * 1e3:.3g} mA = "
                     f"{dens * 1e-3:.3g} mA/um, over the {lim * 1e-3:.3g} "
-                    "mA/um DC limit: widen it (or add a parallel strap)",
+                    "mA/um DC limit: widen it",
                     "emirlib", x_um=round(x, 3), y_um=round(y, 3),
                     width_um=s.width, amps=abs(s.amps)))
         if b["cut_ratio"] > 1.0:
@@ -451,14 +459,10 @@ def check_unsplit(corner_name, currents, tracer_of, limits, rel_gds, topcell,
         facts.append(fact)
         if fact["ratio"] <= 1.0:
             continue
-        keys: dict = {}
-        for t, _i in rows:
-            if t.key is not None:
-                keys[t.key] = keys.get(t.key, 0) + 1
         said = (f"net {net} @ {corner_name}: magic drew it as one node with "
                 f"no wire resistor, and it carries {amps * 1e3:.3g} mA{when}")
         try:
-            spots = tracer_of().spots(net, keys, amps)
+            spots = tracer_of().spots(net, emwhole.device_keys(rows), amps)
         except emirlib.EmirError as exc:
             fact["untraced"] = str(exc)
             violations.append(checklib.violation(
@@ -484,13 +488,82 @@ def check_unsplit(corner_name, currents, tracer_of, limits, rel_gds, topcell,
             f"{said}: {what} at ({b[0]:.2f}, {b[1]:.2f})-({b[2]:.2f}, "
             f"{b[3]:.2f}) um can carry {i * 1e3:.3g} mA of it, over the "
             f"{s.limit * 1e3:.3g} mA it is rated for"
-            f"{' and is on a loop, so charged with all of it' * (s.sides is None)}"
+            f"{' and is on a loop or slanted, so charged with all of it' * (s.sides is None)}"
             f": {fix}", "emirlib", net=net, amps=amps, box_um=b,
             layer=s.layer, ratio=round(ratio, 4),
             spots=[{"layer": o.layer, "box_um": o.box, "mA": round(j * 1e3, 6),
                     "limit_mA": round(o.limit * 1e3, 6), "ratio": round(r, 4)}
                    for r, j, o in over[:8]]))
     return violations, sorted(facts, key=lambda f: -f["ratio"])
+
+
+def check_drawn_wires(corner_name, resistors, volts, rnodes, tracer_of,
+                      limits, rel_gds, topcell, weights=None):
+    """(violations, facts) of the wires of the nets extresist split, at
+    their drawn width (issue #780; emwhole.py has the method). analyse()
+    takes a wire's width from magic's FastHenry file, which can name one
+    several times wider than the metal. The current of each extracted node
+    comes from the wire `resistors` and `volts`, its place from `rnodes`;
+    the rest is as in check_unsplit."""
+    violations, facts = [], []
+    when = "" if weights is None else " in the transient"
+    by_net = {}
+    for r in resistors:
+        if r[2] > 0:
+            by_net.setdefault(emirlib.base_net(r[0]), []).append(r)
+    for net, mine in sorted(by_net.items()):
+        rows = emwhole.node_rows(net, mine, volts)
+        amps = emwhole.stat(emwhole.whole_current(rows), weights, limits)
+        if amps < emirlib.I_FLOOR_A:
+            continue
+        fact = {"net": net, "mA": round(amps * 1e3, 6), "traced": False,
+                "ratio": round(emwhole.plain_wire_ratio(amps, limits), 4)}
+        facts.append(fact)
+        if fact["ratio"] <= 1.0:
+            continue
+        said = f"{net} @ {corner_name}: "
+        try:
+            tracer = tracer_of()
+            places = tracer.node_places(net, rnodes)
+            rows = emwhole.node_rows(net, mine, volts, places)
+            if not rows:
+                raise emirlib.EmirError("no extracted node is on its wires")
+            spots = tracer.spots(net, {}, amps, places)
+        except emirlib.EmirError as exc:
+            fact["untraced"] = str(exc)
+            violations.append(checklib.violation(
+                CHECK, "error", rel_gds, topcell, "em_wire_over",
+                [net, corner_name],
+                f"{said}the net carries {amps * 1e3:.3g} mA{when}, more than "
+                f"the narrowest wire takes, and its wires cannot be measured "
+                f"on the GDS: {exc}", "emirlib", net=net, amps=amps,
+                ratio=fact["ratio"]))
+            continue
+        rated = emwhole.judge(rows, [s for s in spots if s.cuts is None],
+                              weights, limits)
+        # no spot: every wire takes the net's whole current, so none is rated
+        fact.update(traced=True,
+                    ratio=round(rated[0][0], 4) if rated else None)
+        over = [r for r in rated if r[0] > 1.0]
+        if not over:
+            continue
+        ratio, i, s = over[0]
+        b = s.box
+        violations.append(checklib.violation(
+            CHECK, "error", rel_gds, topcell, "em_wire_over",
+            [net, corner_name],
+            f"{said}the {s.width_um:g} um wide {s.layer} drawn at "
+            f"({b[0]:.2f}, {b[1]:.2f})-({b[2]:.2f}, {b[3]:.2f}) um can carry "
+            f"{i * 1e3:.3g} mA{when}, over the {s.limit * 1e3:.3g} mA it is "
+            f"rated for"
+            f"{' (it is on a loop or slanted, so charged with all the net carries)' * (s.sides is None)}"
+            ": widen it", "emirlib", net=net, amps=i, box_um=b,
+            layer=s.layer, width_um=s.width_um, ratio=round(ratio, 4),
+            spots=[{"layer": o.layer, "box_um": o.box,
+                    "width_um": o.width_um, "mA": round(j * 1e3, 6),
+                    "limit_mA": round(o.limit * 1e3, 6), "ratio": round(r, 4)}
+                   for r, j, o in over[:8]]))
+    return violations, sorted(facts, key=lambda f: -(f["ratio"] or 0.0))
 
 
 def _series_of(names, arr):
@@ -593,7 +666,7 @@ def analyse_tran(corner_name, t, volts, fh, rnodes, resistors, clusters0,
                         f"{y:.2f}) um {word} {dens * 1e-3:.3g} mA/um, over "
                         f"its {RULE_WORDS[suffix]} limit ({lim * 1e-3:.3g} "
                         "mA/um DC, derated as em_limits.yaml's pulsed: "
-                        "says): widen it (or add a parallel strap)",
+                        "says): widen it",
                         "emirlib", x_um=round(x, 3), y_um=round(y, 3),
                         width_um=s.width, density_mA_per_um=dens * 1e-3,
                         ratio=round(rr, 4)))
@@ -860,7 +933,10 @@ def run(argv=None):
             uv, facts["unsplit_nets"] = check_unsplit(
                 cname, taps.currents(INST, branch.get), tracer, limits,
                 rel_gds, topcell)
-            violations += v + rv + uv
+            dv, facts["drawn_wires"] = check_drawn_wires(
+                cname, resistors, volts, rnodes, tracer, limits, rel_gds,
+                topcell)
+            violations += v + rv + uv + dv
             facts["resistors"] = rfacts
             facts["supply_ma"] = supply_currents(text, outer, ref_pins, out)
             if tran_tpl is not None:
@@ -877,8 +953,7 @@ def run(argv=None):
                 if not raw_path.is_file():
                     raise CheckError(f"at corner {cname}: the transient "
                                      f"bench wrote no {raw_name}")
-                series, t = _series_of(*emirlib.parse_ascii_raw(
-                    raw_path.read_text(encoding="utf-8", errors="replace")))
+                series, t = _series_of(*emirlib.parse_raw(raw_path))
                 tvolts = emirlib.dut_voltages(series, INST, ref_pins, touter)
                 tv, tfacts = analyse_tran(cname, t, tvolts, fh, rnodes,
                                           resistors, clusters, limits,
@@ -892,12 +967,16 @@ def run(argv=None):
                     cname, {r.name: series[r.probe(INST)] for r in insts},
                     insts, heads, limits, rel_gds, topcell,
                     emirlib.trapezoid_weights(t))
+                def branch_of(src, series=series):
+                    return series.get(f"i({src})")
+
                 tuv, tfacts["unsplit_nets"] = check_unsplit(
-                    cname, taps.currents(
-                        INST, lambda src: series.get(f"i({src})")),
-                    tracer, limits, rel_gds, topcell,
-                    emirlib.trapezoid_weights(t))
-                violations += tv + trv + tuv
+                    cname, taps.currents(INST, branch_of), tracer, limits,
+                    rel_gds, topcell, emirlib.trapezoid_weights(t))
+                tdv, tfacts["drawn_wires"] = check_drawn_wires(
+                    cname, resistors, tvolts, rnodes, tracer, limits, rel_gds,
+                    topcell, emirlib.trapezoid_weights(t))
+                violations += tv + trv + tuv + tdv
                 tfacts["resistors"] = trf
                 tfacts["supply_ma"], tfacts["supply_return_ma"] = supply_tran(
                     ttext, touter, ref_pins, series,

@@ -588,7 +588,7 @@ def test_head_row_is_held_to_its_contacts():
 
 # --- transient benches: pulsed nets (issue #268) -----------------------------
 
-RAW = """\
+RAW = b"""\
 Title: emir
 Date: today
 Plotname: Transient Analysis
@@ -599,23 +599,27 @@ Variables:
 \t0\ttime\ttime
 \t1\tv(xdut.out)\tvoltage
 \t2\ti(@b.xdut.x1.brb[i])\tcurrent
-Values:
- 0\t0.000000e+00
-\t1.0e+00
-\t2.0e-03
- 1\t1.000000e-06
-\t1.5e+00
-\t-1.0e-03
+Binary:
 """
 
 
-def test_parse_ascii_raw_and_series_names():
-    names, arr = emirlib.parse_ascii_raw(RAW)
+def test_parse_raw_and_series_names(tmp_path):
+    import numpy as np
+    raw = tmp_path / "t.raw"
+    data = np.array([0.0, 1.0, 2e-3, 1e-6, 1.5, -1e-3], dtype="<f8").tobytes()
+    raw.write_bytes(RAW + data)
+    names, arr = emirlib.parse_raw(raw)
     assert names == ["time", "v(xdut.out)", "i(@b.xdut.x1.brb[i])"]
-    assert arr.shape == (2, 3) and arr[1, 2] == pytest.approx(-1e-3)
+    assert arr.shape == (2, 3) and arr[1, 2] == -1e-3
     series, t = gate._series_of(names, arr)
     assert set(series) == {"xdut.out", "@b.xdut.x1.brb[i]"}
-    assert t[1] == pytest.approx(1e-6)
+    assert t[1] == 1e-6
+    for bad, why in ((RAW + data[:-8], "not the 2 x 3"),
+                     (RAW.replace(b"real", b"complex") + data, "real values"),
+                     (RAW[:40], "no Binary: line")):
+        raw.write_bytes(bad)
+        with pytest.raises(emirlib.EmirError, match=why):
+            emirlib.parse_raw(raw)
 
 
 def test_a_source_current_does_not_overwrite_its_node_voltage():
