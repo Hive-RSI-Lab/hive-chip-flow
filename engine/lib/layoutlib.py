@@ -1405,12 +1405,14 @@ SPLIT_PROBE = "_split_probe"  # added to the top cell's name
 def split_probe_lines(cell: str) -> list[str]:
     """magic commands that draw `cell`, one with a known answer: a net,
     `wire`, that runs from one transistor's drain along 10 um of 0.3 um wide
-    metal1 and then 10 um of 0.3 um wide polysilicon to another's gate.
+    metal1 and then 2 um of 0.3 um wide polysilicon to another's gate.
 
     extresist splits it at every RC variant of the tech, on magic 8.3.684
     and 8.3.692. Metal alone will not do: 8.3.684 leaves 300 um of it whole
-    at lrhc. Its R times C is under 1 ps, like the small nets of a real
-    block, so an extresist that drops small nets drops it too."""
+    at lrhc. The wire is small on purpose (84 ohm at the nominal variant,
+    R times C under 1 ps at every one), so that 8.3.692's 1 ps minimum delay
+    drops it as it drops a real block's small nets. An extresist that drops
+    only nets smaller than this one still passes."""
     def paint(x0, y0, x1, y1, layer):
         return [f"box {x0}um {y0}um {x1}um {y1}um", f"paint {layer}"]
 
@@ -1419,8 +1421,8 @@ def split_probe_lines(cell: str) -> list[str]:
             *paint(0.85, -0.5, 1.15, 1.5, "polysilicon"),
             *paint(1.4, 0.3, 11.5, 0.6, "metal1"),
             *paint(1.4, 0.3, 1.7, 0.6, "ndcontact"),
-            *paint(21.5, -0.5, 22.5, 1.4, "ndiffusion"),
-            *paint(11.2, 0.3, 23, 0.6, "polysilicon"),
+            *paint(13.5, -0.5, 14.5, 1.4, "ndiffusion"),
+            *paint(11.2, 0.3, 15, 0.6, "polysilicon"),
             *paint(11.2, 0.3, 11.5, 0.6, "polycontact"),
             "box 5um 0.3um 5um 0.6um", "label wire center metal1",
             "select top cell"]

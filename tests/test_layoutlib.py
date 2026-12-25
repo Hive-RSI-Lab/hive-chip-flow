@@ -21,10 +21,10 @@ import layoutlib  # noqa: E402
 
 # magic's netlist of the split probe cell when its wire is in resistors
 PROBE_SPLIT = """.subckt top_split_probe
-X0 a_4300_120# wire.t1 a_4300_n100# w_0_n100# nfet_03v3 w=1u l=0.3u
+X0 a_2700_120# wire.t1 a_2700_n100# w_0_n100# nfet_03v3 w=1u l=0.3u
 X1 wire.t0 a_170_n100# a_0_0# w_0_n100# nfet_03v3 w=1u l=0.3u
 R0 wire.t0 wire 9.8555
-R1 wire wire.t1 269.055
+R1 wire wire.t1 74.3888
 C0 wire w_0_n100# 1.81195f
 .ends
 """
