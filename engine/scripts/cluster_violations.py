@@ -425,6 +425,8 @@ FIXER_HINTS: dict[str, str] = {
     # setup it was given. cosim_corner_no_result stays unmapped ("review"):
     # a build, a timeout or an extraction with no netlist are different fixes
     "cosim_corner_not_applied": "testbench",
+    # a tb/ module named like one of the engine's: rename the bench's file
+    "bench_shadows_engine": "testbench",
     # cosim's model comparison: the declaration or its bench is what is
     # short. model_off_cell stays unmapped ("review"): the model or the cell
     # may be the wrong one; so does model_check_no_result

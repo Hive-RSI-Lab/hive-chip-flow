@@ -9,5 +9,5 @@ every local run passed with `engine/lib` on the path
 `padreset` is staged for you: release writes a standalone
 `test/padreset.py` whenever `tb/` imports it, so this fires for it only on a
 hand-edited tree. For any other engine module, drop the import from `tb/`
-(copy what the bench needs into a file of its own in `tb/`) and re-run
-release. Never point the Makefile or the workflow at a chip-flow checkout.
+(copy what the bench needs into a file of its own in `tb/`, under a name no
+engine module has) and re-run release. Never point the Makefile or the workflow at a chip-flow checkout.

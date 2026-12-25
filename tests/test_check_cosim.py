@@ -13,6 +13,7 @@ Icarus, ngspice's shared library)."""
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -507,6 +508,61 @@ def _bridge_ws(tmp_path: Path, top_v: str) -> Path:
         "analog_netlist": "ideal.sp", "analog_kind": "ideal"}),
         encoding="utf-8")
     return ws
+
+
+def _cosim_gate(ws: Path, monkeypatch, capsys) -> tuple[int, list[dict], list]:
+    """The gate's exit code and violations, and the sims it started."""
+    seen: list = []
+    monkeypatch.setattr(check_cosim.cocotblib, "run_cocotb",
+                        lambda *a, **k: seen.append(a))
+    code = check_cosim.main(["--workspace", str(ws)])
+    return code, json.loads(capsys.readouterr().out).get("violations"), seen
+
+
+@pytest.mark.parametrize("rel, engine", [
+    ("cosim_corners.py", "engine/lib/cosim_corners.py"),
+    ("sim_run.py", "engine/scripts/sim_run.py"),
+    ("simlib/__init__.py", "engine/lib/simlib.py")])
+def test_bench_module_named_like_an_engine_module_is_refused(
+        tmp_path, monkeypatch, capsys, rel, engine):
+    """CF #636: refused by name, before any sim."""
+    ws = _bridge_ws(tmp_path, "module top;\n  reg sync_q = 0;\nendmodule\n")
+    path = ws / "tb" / rel
+    path.parent.mkdir(exist_ok=True)
+    path.write_text("def run_one():\n    return 0\n", encoding="utf-8")
+    code, found, seen = _cosim_gate(ws, monkeypatch, capsys)
+    assert code == 1 and not seen, found
+    [bad] = found
+    assert bad["kind"] == "bench_shadows_engine"
+    assert bad["file"] == f"tb/{rel}" and engine in bad["msg"]
+
+
+def test_bench_modules_with_their_own_names_pass(tmp_path):
+    tb = tmp_path / "tb"
+    (tb / "data").mkdir(parents=True)
+    for name in ("test_top.py", "blk_corners.py", "padreset.py",
+                 "simlib.sp", "data/simlib.py"):
+        (tb / name).write_text("", encoding="utf-8")
+    assert check_cosim.bench_shadows_engine(tb) == []
+
+
+def test_the_engine_never_imports_what_a_bench_may_replace():
+    names = "|".join(check_cosim.BENCH_MAY_REPLACE)
+    pattern = re.compile(rf"^\s*(import|from)\s[^#\n]*\b({names})\b"
+                         rf"|import(_module)?\(\s*[\"']({names})\b", re.M)
+    assert pattern.search("import json, padreset")
+    assert pattern.search('x = _engine_import("padreset")')
+    hits = [p.name for base in check_cosim.ENGINE_DIRS
+            for p in base.glob("*.py") if pattern.search(p.read_text())]
+    assert hits == []
+
+
+@pytest.mark.parametrize("tb", sorted(
+    p.parent.relative_to(REPO).as_posix()
+    for root in ("blocks", "corpus")
+    for p in (REPO / root).glob("**/tb/cosim_bench.json")))
+def test_shipped_benches_do_not_shadow_the_engine(tb):
+    assert check_cosim.bench_shadows_engine(REPO / tb) == []
 
 
 def _uninit(tmp_path: Path, top_v: str) -> list[dict]:

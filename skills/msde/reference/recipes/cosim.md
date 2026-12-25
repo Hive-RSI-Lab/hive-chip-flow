@@ -16,6 +16,9 @@ this image. `docs/spikes/dcosim.md` says why and records the choice
 - A bench that writes `reports/cosim_measures.json` BEFORE any assertion
   can raise: every bounded measure, `digital_toggles` backed by that many
   `edge_times_ns`, and `spice_time_reached_ns`.
+- Python files in `tb/` with names of their own: one named like a module of
+  `engine/lib` or `engine/scripts` is refused (`bench_shadows_engine`).
+  `tb/padreset.py` is allowed.
 - For an `ideal` model of a cell the analog side has: a `model_check`, below.
 - For a transistor-level top, a bench that runs at a corner:
   `tb/`'s `analog_netlist` is a thin wrapper that instantiates the cell,
