@@ -5,6 +5,7 @@ layouts, no magic or ngspice runs, but for the slow tests at the end: the
 whole gate on the DAC tile's analog block."""
 from __future__ import annotations
 
+import inspect
 import re
 import sys
 from pathlib import Path
@@ -604,14 +605,14 @@ def test_findings_of_both_benches_reach_the_gates_result(
     def plant(name, kind):
         real = getattr(gate, name)
 
-        def planted(corner, currents, tracer, limits, gds, cell,
-                    weights=None):
-            _v, facts = real(corner, currents, tracer, limits, gds, cell,
-                             weights)
-            bench = "op" if weights is None else "tran"
+        def planted(*args):
+            _v, facts = real(*args)
+            given = inspect.signature(real).bind(*args).arguments
+            bench = "tran" if "weights" in given else "op"
             return [checklib.violation(
-                "em_ir", "error", str(gds), cell, kind, ["n", corner],
-                "planted", "emirlib", bench=bench)], facts
+                "em_ir", "error", str(given["rel_gds"]), given["topcell"],
+                kind, ["n", given["corner_name"]], "planted", "emirlib",
+                bench=bench)], facts
 
         monkeypatch.setattr(gate, name, planted)
 
