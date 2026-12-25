@@ -18,6 +18,7 @@ sys.path.insert(0, str(ENGINE / "scripts"))
 sys.path.insert(0, str(ENGINE / "lib"))
 
 import check_analog_em_ir as gate  # noqa: E402
+import checklib  # noqa: E402
 import emirlib  # noqa: E402
 import emwhole  # noqa: E402
 import faults  # noqa: E402
@@ -441,9 +442,11 @@ def test_findings_of_both_benches_reach_the_gates_result(
     def planted(corner, currents, tracer, limits, gds, cell, weights=None):
         _v, facts = real(corner, currents, tracer, limits, gds, cell, weights)
         bench = "op" if weights is None else "tran"
-        return [{"kind": "em_net_unsplit", "bench": bench}], facts
+        return [checklib.violation(
+            "em_ir", "error", str(gds), cell, "em_net_unsplit",
+            ["n", corner], "planted", "emirlib", bench=bench)], facts
 
     monkeypatch.setattr(gate, "check_unsplit", planted)
-    payload, code = gate.run(["--workspace", str(ws), "--block", "ota"])
-    assert code == 1
+    payload, out = gate.run(["--workspace", str(ws), "--block", "ota"])
     assert {v.get("bench") for v in payload["violations"]} == {"op", "tran"}
+    assert checklib.emit(payload, out) == 1

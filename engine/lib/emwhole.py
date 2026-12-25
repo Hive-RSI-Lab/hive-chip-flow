@@ -26,8 +26,8 @@ extresist's network, so a spot is charged with the side the label is not on:
 a contact on a dead end carries nothing. Where the current is not known it is
 taken high, never low: a spot on a loop is charged with the net's whole
 current; with no label, or one on each side, the larger side is taken; what
-has no place of its own (a gate, a bulk, a diode, a MIM plate, the wire
-capacitance) adds its size to every spot. A net over the plain bound that cannot be
+has no place of its own (a gate, bulk, diode, MIM plate or wire capacitance)
+adds its size to every spot. A net over the plain bound that cannot be
 traced, or a device on it that cannot be placed, is a finding, not a pass.
 
 Not judged: current crowding inside poly, diffusion and the MIM plate (they
