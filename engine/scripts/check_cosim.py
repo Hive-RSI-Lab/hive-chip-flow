@@ -18,6 +18,9 @@ bench's PYTHONPATH), MixedSignalBridge with two fixes: a sync point missed
 by a float rounding counts as reached (else ngspice's "Timestep too small"
 at the first sync), and an analog output is written on change to a `reg`,
 not Forced at every sync (which crashed vvp after a few hundred forces).
+engine/lib being on that path, a Python file in tb/ may not have the name of
+one of chip-flow's own modules (but for padreset.py, which only benches
+import): `bench_shadows_engine`, before any sim.
 
 `tb/cosim_bench.json` names the top module, its bounds sidecar, and the
 analog netlist it actually simulated:
@@ -168,6 +171,9 @@ REPO = ENGINE.parent
 sys.path.insert(0, str(ENGINE / "lib"))
 sys.path.insert(0, str(SCRIPTS))
 ENGINE_DIRS = (ENGINE / "lib", SCRIPTS)
+# an engine/lib module a bench may replace with its own: only benches import
+# it, and release ships the bench's copy when there is one (ttship)
+BENCH_MAY_REPLACE = {"padreset"}
 
 
 def _engine_import(name: str):
@@ -600,6 +606,30 @@ def top_module(sources: list[Path], top: str) -> tuple[Path, str, int] | None:
         if m:
             return path, text, m.start()
     return None
+
+
+def module_names(folder: Path) -> dict[str, str]:
+    """What `import` finds by name in `folder`: name -> its file there."""
+    found = {p.parent.name: f"{p.parent.name}/__init__.py"
+             for p in folder.glob("*/__init__.py")}
+    return {p.stem: p.name for p in folder.glob("*.py")} | found
+
+
+def bench_shadows_engine(tb_dir: Path) -> list[dict]:
+    """bench_shadows_engine for each Python module of tb/ named like one of
+    the engine's (ENGINE_DIRS). Both are imported by bare name, so the one
+    that loads first is what every later import of that name gets.
+    BENCH_MAY_REPLACE is left out. Only tb/ itself is read, not a folder in
+    it that a bench adds to sys.path."""
+    engine = {name: f"engine/{base.name}/{rel}" for base in ENGINE_DIRS
+              for name, rel in module_names(base).items()}
+    return [checklib.violation(
+        "cosim", "error", f"tb/{rel}", None, "bench_shadows_engine", [name],
+        f"tb/{rel} has the name of chip-flow's own {engine[name]}: both are "
+        f"imported as `{name}`, so whichever loads first is used for both. "
+        "Rename the bench's file and its imports", "check_cosim")
+        for name, rel in sorted(module_names(tb_dir).items())
+        if name in engine and name not in BENCH_MAY_REPLACE]
 
 
 def bridge_reg_uninit(tb_dir: Path, sources: list[Path],
@@ -1444,10 +1474,12 @@ def run(argv=None):
     modules = cocotblib.test_modules(tb_dir)
     if not modules:
         raise CheckError(f"no test_*.py modules under {tb_dir}")
-    # before any sim: a bridge reg with no start value (#528)
-    uninit = bridge_reg_uninit(tb_dir, sources, meta["top"])
-    if uninit:
-        payload = checklib.report(SCRIPT, interface_path, uninit,
+    # before any sim: a bench module named like one of the engine's (#636),
+    # and a bridge reg with no start value (#528)
+    refused = (bench_shadows_engine(tb_dir)
+               + bridge_reg_uninit(tb_dir, sources, meta["top"]))
+    if refused:
+        payload = checklib.report(SCRIPT, interface_path, refused,
                                   top=meta["top"],
                                   analog_netlist=meta["analog_netlist"],
                                   analog_kind=meta["analog_kind"])
