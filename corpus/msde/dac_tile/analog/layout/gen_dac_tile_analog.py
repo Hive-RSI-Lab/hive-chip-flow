@@ -76,7 +76,9 @@ COMP_DUMMY = (22, 4)
 DUMMY = 5.0         # dummy COMP square, the PDK fill script's (DCF.1c)
 DUMMY_GAP = 1.9     # DCF.2b: dummy to dummy
 DUMMY_SPACE = 3.5   # DCF.8a: dummy to the resistor marking layer
-LINK = 0.38       # drain link width
+# Drain link width: the link carries the ladder's 0.32 mA at the fast
+# corner, and metal1 takes 0.67 mA/um (engine/reference/em_limits.yaml).
+LINK = 0.5
 RAIL = 1.0        # metal1 rail and metal3 strap height
 WIRE = 0.3        # metal1 vout line width
 MIN_W = 45.2      # >= the TT PDN's 38.87um pitch plus one VPWR/VGND pair
@@ -98,9 +100,10 @@ def via(top, cx, cy, layer_via, layers_metal):
 # A via that carries supply or ladder current: RAIL_CUTS cuts in a row
 # along its wire. The whole tile's supply current crosses metal1-metal3 at
 # the three stacks per rail, and the ladder's crosses metal1-metal2 at
-# each end of dm and dl; one cut carries 0.18 mA under the DRM's DC
-# electromigration limit (engine/reference/em_limits.yaml), and a single
-# cut there fails the em_ir gate at the fast corner.
+# each end of dm and dl and at each leg of n0; one cut carries 0.18 mA
+# under the DRM's DC electromigration limit
+# (engine/reference/em_limits.yaml), and a single cut there fails the
+# em_ir gate at the fast corner.
 RAIL_CUTS = 3
 VIA_SPACE = 0.26  # GF180 via1/via2 cut to cut
 
@@ -311,7 +314,8 @@ def generate():
     # joined to it across
     spine_x = centre(rows[1]["b"])[0]
     for k in (1, 2, 3):
-        via12(top, *centre(rows[k]["b"]))
+        rail_via(top, *centre(rows[k]["b"]), "via1", ("metal1", "metal2"),
+                 along="y")
     vwire(top, spine_x, centre(rows[1]["b"])[1], centre(rows[3]["b"])[1], M2)
     bx2, by2 = centre(rows[2]["b"])
     hwire(top, bx2, spine_x, by2, M2)
