@@ -43,11 +43,12 @@ included, and the .res.ext where the node is, so these nets need no source:
 3. A node on more than one layer of its net that the line parts, or on none,
 adds its size. A cut array or node the line itself touches may be on either
 side of it: half its current goes to each and half its size is added. The
-pin's current is what all the others leave over. A device terminal off the drawing is a bulk, which magic
-places at the device: it is left out with its resistors (wells, not wire),
-so its current goes in where they meet the drawn net. The cut arrays of such
-a net are left to emirlib.assign_cuts, which counts the cuts on the GDS but
-finds the arrays a net reaches by the rectangles magic writes.
+pin's current is what all the others leave over. A device terminal off the
+drawing is a bulk, which magic places at the device: it is left out with its
+resistors (wells, not wire), so its current goes in where they meet the drawn
+net. The cut arrays of such a net are left to emirlib.assign_cuts, which
+counts the cuts on the GDS but finds the arrays a net reaches by the
+rectangles magic writes.
 
 Not judged: current crowding inside poly, diffusion and the MIM plate (they
 have no wire limit), the uneven share between the cuts of one array and in
