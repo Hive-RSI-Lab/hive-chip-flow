@@ -16,7 +16,14 @@ The limits are never edited per block. Fix the layout generator.
   the generator (the limit is per um of drawn width: metal1-4 0.67 mA/um,
   metal5 1.21 mA/um), or run a parallel strap on another metal and join
   them with enough vias. A rail carrying the whole block's current needs
-  the most width where it meets its pin.
+  the most width where it meets its pin. When the message gives a "drawn"
+  width and a box in um, the gate measured the metal on the GDS: magic can
+  report a wire several times wider than it is drawn, so its own width is
+  not proof the wire is fine. `spots` lists the net's other lines that are
+  too narrow. A wire on a loop is charged with the whole net's current, as
+  for em_net_unsplit below. If the message says the wires "cannot be
+  measured on the GDS", the net could not be followed there: do what
+  em_net_unsplit says for that case.
 - **em_cut_over**: too few cuts in one via or contact array for the
   current crossing it (0.18 mA a cut for contact and via1-4, 0.14 mA for
   a poly contact). Draw more cuts there, or move part of the current to a

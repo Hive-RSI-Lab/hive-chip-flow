@@ -63,10 +63,17 @@ def test_every_terminal_on_a_whole_net_gets_its_own_source():
     dev = next(ln for ln in lines if ln.startswith("X0 ")).split()
     src = next(ln for ln in lines if ln.startswith(f"{mid[0].src} ")).split()
     assert src[1] == "mid" and src[2] == dev[1] and src[3] == "0"
-    assert dev[3:5] == ["vss.t0", "vss.t1"] and "ps=2u" in dev
+    assert "ps=2u" in dev
+    # so do the terminals of a split net, on the node magic gave each: its
+    # current is asked for apart, for the wires drawn on it (issue #780)
+    assert taps.nets(split=True) == ["out", "vss"]
+    src = next(ln for ln in lines if ln.split()[2:3] == [dev[3]]).split()
+    assert src[1] == "vss.t0"
+    assert [(t.net, t.key[0], t.split) for t in taps.taps
+            if t.src == src[0]] == [("vss", "nfet_03v3", True)]
     # the wire capacitance of mid sits behind a source of its own
     cap = next(ln for ln in lines if ln.startswith("C0 ")).split()
-    assert cap[2:] == ["vss", "1f"]
+    assert cap[3:] == ["1f"]
     src = next(ln for ln in lines if ln.split()[2:3] == [cap[1]]).split()
     assert src[1] == "mid"
     assert [t.key for t in mid if t.src == src[0]] == [None]
@@ -81,12 +88,14 @@ def test_a_diode_on_a_whole_net_is_counted():
     text, taps = _taps(PEX.replace(
         "C0 mid", "D0 vss.t0 mid diode_nd2ps_03v3 pj=4u area=1p\nC0 mid"))
     dio = next(ln for ln in text.splitlines() if ln.startswith("D0 ")).split()
-    assert dio[1] == "vss.t0" and dio[3:] == [
-        "diode_nd2ps_03v3", "pj=4u", "area=1p"]
-    src = next(ln for ln in text.splitlines()
-               if ln.startswith("vemw") and ln.split()[2] == dio[2]).split()
-    assert [(t.net, t.key) for t in taps.taps if t.src == src[0]] == [
-        ("mid", None)]
+    assert dio[3:] == ["diode_nd2ps_03v3", "pj=4u", "area=1p"]
+    for node, came_from, net in ((dio[1], "vss.t0", "vss"),
+                                 (dio[2], "mid", "mid")):
+        src = next(ln for ln in text.splitlines() if ln.startswith("vemw")
+                   and ln.split()[2] == node).split()
+        assert src[1] == came_from
+        assert [(t.net, t.key) for t in taps.taps if t.src == src[0]] == [
+            (net, None)]
 
 
 def test_a_card_of_an_unknown_kind_is_refused():
@@ -94,11 +103,20 @@ def test_a_card_of_an_unknown_kind_is_refused():
         _taps(PEX.replace("C0 mid", "B1 mid vss i=1m\nC0 mid"))
 
 
-def test_a_netlist_with_no_whole_net_is_left_as_it_is():
-    split = PEX.replace(".ends", "R5 mid x 1\nR6 in y 1\nR7 vdd z 1\n.ends")
-    text, taps = _taps(split)
-    assert not taps.taps
-    assert text.split() == split.replace("\n+", "").split()
+def test_whole_and_split_nets_are_never_given_together():
+    """Every net is judged once: a whole one on all its spots, a split one
+    on its wires alone."""
+    _text, taps = _taps(PEX.replace(
+        ".ends", "R5 mid x 1\nR6 in y 1\nR7 vdd z 1\n.ends"))
+    assert not taps.nets()
+    assert taps.nets(split=True) == ["in", "mid", "out", "vdd", "vss"]
+    _text, taps = _taps()
+    whole = taps.currents("xdut", lambda s: 1e-3)
+    split = taps.currents("xdut", lambda s: 1e-3, split=True)
+    assert sorted(whole) == ["in", "mid", "vdd"]
+    assert sorted(split) == ["out", "vss"]
+    assert sum(map(len, (*whole.values(), *split.values()))) == len(
+        taps.taps)
 
 
 def test_a_terminal_with_no_current_is_refused():
@@ -344,9 +362,61 @@ def test_a_net_that_cannot_be_followed_is_a_finding(tmp_path):
     assert "touches 0 pieces" in facts[0]["untraced"]
 
 
+# --- the wires of a split net, at their drawn width (issue #780) -------------
+
+def _wires(tracer, i, weights=None):
+    rows = {"mid": [(emwhole.Tap("mid", "vemw0", KEY_A, split=True), i),
+                    (emwhole.Tap("mid", "vemw1", KEY_B, split=True), -i)],
+            "in": [(emwhole.Tap("in", "vemw2", None, split=True),
+                    1e-12 * i)]}
+    return gate.check_drawn_wires("ff", rows, lambda: tracer, LIM, "x.gds",
+                                  "top", weights)
+
+
+NECK = (("metal1", (1, .5, 5, 1.5)), ("metal1", (5, .8, 6, 1.2)),
+        ("metal1", (6, .5, 10.5, 1.5)))
+
+
+def test_a_split_nets_thin_wire_is_named_at_its_drawn_width(tmp_path):
+    t = _drawn(tmp_path, *NECK)
+    v, facts = _wires(t, 0.26e-3)                     # 0.4 um takes 0.268 mA
+    assert not v and facts[0]["traced"] and facts[0]["ratio"] is None
+    v, _facts = _wires(t, 0.3e-3)
+    assert [(x["kind"], x["net"], x["layer"], x["width_um"]) for x in v] == [
+        ("em_wire_over", "mid", "metal1", 0.4)]
+    assert v[0]["ratio"] == pytest.approx(0.3 / 0.268, abs=1e-3)
+    assert v[0]["box_um"][1] == 0.8 and v[0]["box_um"][3] == 1.2
+    assert [s["width_um"] for s in v[0]["spots"]] == [0.4]
+    assert "mid @ ff" in str(v[0])
+
+
+def test_a_split_nets_cuts_are_left_to_em_cut_over(tmp_path):
+    """magic writes a resistor per cut array of a split net, and that rule
+    takes the current of each."""
+    t = _drawn(tmp_path, WIDE, cuts=1)
+    assert _over(_judge(t, 0.3e-3)) and not _wires(t, 0.3e-3)[0]
+
+
+def test_a_split_net_in_the_plain_bound_passes_without_the_layout():
+    v, facts = _wires(None, 0.1e-3)
+    assert not v and [(f["net"], f["traced"]) for f in facts] == [
+        ("mid", False)]
+    assert facts[0]["ratio"] == pytest.approx(0.1 / (0.23 * 0.67), abs=1e-3)
+
+
+def test_a_split_net_that_cannot_be_measured_is_a_finding(tmp_path):
+    t = _drawn(tmp_path, ("metal1", (1, .5, 4, 1.5)))
+    v, facts = _wires(t, 0.3e-3)
+    assert [x["kind"] for x in v] == ["em_wire_over"]
+    assert "cannot be measured on the GDS" in str(v[0])
+    assert "touches 0 pieces" in facts[0]["untraced"]
+
+
 # --- the gate on a real block ------------------------------------------------
 
 LINK = ("LINK = 0.5\n", "LINK = 0.38\n")
+STRIP = ("rect(top, sub3[0], vss_y0, sub3[2], sub3[3], M1)",
+         "rect(top, sub3[0] + 0.07, vss_y0, sub3[2] - 0.07, sub3[3], M1)")
 N0_ONE_CUT = (
     'rail_via(top, *centre(rows[k]["b"]), "via1", ("metal1", "metal2"),\n'
     '                 along="y")\n', 'via12(top, *centre(rows[k]["b"]))\n')
@@ -416,6 +486,19 @@ def test_a_thin_link_and_a_single_via_on_whole_nets_fail_by_name(tmp_path):
 
 
 @pytest.mark.slow
+def test_a_split_nets_thin_strip_fails_though_magic_writes_it_wide(tmp_path):
+    """The ladder's foot down a 0.24 um strip to the vss rail, which the DRC
+    allows. magic writes no segment of vss under 1 um wide, so the density
+    read from its widths passes the strip (issue #780)."""
+    found, _nets = _dac_tile(tmp_path, STRIP)
+    assert {(v["kind"], v["net"], v["layer"], v["width_um"])
+            for v in found} == {("em_wire_over", "vss", "metal1", 0.24)}
+    fh, = tmp_path.rglob("log/em_ir/*.fh")
+    vss = emirlib.parse_fh(fh.read_text(encoding="utf-8"))["vss"]
+    assert min(w for _a, _b, w, _h in vss.segs) == 1.0
+
+
+@pytest.mark.slow
 @pytest.mark.parametrize("edits, over", [((), False), ((ONE_CUT,), True)])
 def test_a_supply_net_merged_back_is_judged_on_its_drawing(
         tmp_path, monkeypatch, edits, over):
@@ -437,16 +520,25 @@ def test_findings_of_both_benches_reach_the_gates_result(
     either one fails the gate."""
     ws = faults.make_scratch_workspace(
         tmp_path, REPO / "corpus" / "ade" / "ota", "ade", "ota")
-    real = gate.check_unsplit
 
-    def planted(corner, currents, tracer, limits, gds, cell, weights=None):
-        _v, facts = real(corner, currents, tracer, limits, gds, cell, weights)
-        bench = "op" if weights is None else "tran"
-        return [checklib.violation(
-            "em_ir", "error", str(gds), cell, "em_net_unsplit",
-            ["n", corner], "planted", "emirlib", bench=bench)], facts
+    def plant(name, kind):
+        real = getattr(gate, name)
 
-    monkeypatch.setattr(gate, "check_unsplit", planted)
+        def planted(corner, currents, tracer, limits, gds, cell,
+                    weights=None):
+            _v, facts = real(corner, currents, tracer, limits, gds, cell,
+                             weights)
+            bench = "op" if weights is None else "tran"
+            return [checklib.violation(
+                "em_ir", "error", str(gds), cell, kind, ["n", corner],
+                "planted", "emirlib", bench=bench)], facts
+
+        monkeypatch.setattr(gate, name, planted)
+
+    plant("check_unsplit", "em_net_unsplit")
+    plant("check_drawn_wires", "em_wire_over")
     payload, out = gate.run(["--workspace", str(ws), "--block", "ota"])
-    assert {v.get("bench") for v in payload["violations"]} == {"op", "tran"}
+    assert {(v["kind"], v.get("bench")) for v in payload["violations"]} == {
+        (kind, bench) for kind in ("em_net_unsplit", "em_wire_over")
+        for bench in ("op", "tran")}
     assert checklib.emit(payload, out) == 1

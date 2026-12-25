@@ -530,7 +530,9 @@ def check_drawn_wires(corner_name, currents, tracer_of, limits, rel_gds,
             continue
         rated = emwhole.judge(rows, [s for s in spots if s.cuts is None],
                               weights, limits)
-        fact.update(traced=True, ratio=round(rated[0][0], 4) if rated else 0.0)
+        # no spot: every wire takes the net's whole current, so none is rated
+        fact.update(traced=True,
+                    ratio=round(rated[0][0], 4) if rated else None)
         over = [r for r in rated if r[0] > 1.0]
         if not over:
             continue
@@ -551,7 +553,7 @@ def check_drawn_wires(corner_name, currents, tracer_of, limits, rel_gds,
                     "width_um": o.width_um, "mA": round(j * 1e3, 6),
                     "limit_mA": round(o.limit * 1e3, 6), "ratio": round(r, 4)}
                    for r, j, o in over[:8]]))
-    return violations, sorted(facts, key=lambda f: -f["ratio"])
+    return violations, sorted(facts, key=lambda f: -(f["ratio"] or 0.0))
 
 
 def _series_of(names, arr):
