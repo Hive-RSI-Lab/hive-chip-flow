@@ -550,7 +550,7 @@ def ring_ws(tmp_path: Path, corners: dict) -> Path:
     (ws / "tb" / "ring5.sp").write_text(RING_WRAPPER, encoding="utf-8")
     bench = json.loads((ws / "tb/cosim_bench.json").read_text())
     (ws / "tb/cosim_bench.json").write_text(json.dumps(
-        {**bench, "corners": corners}))
+        {**bench, "analog_kind": "transistor", "corners": corners}))
     test = ws / "tb" / "test_ring_osc_div.py"
     text = test.read_text(encoding="utf-8")
     text = text.replace("v(x1.", "v(x1.x0.").replace(

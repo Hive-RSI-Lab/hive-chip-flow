@@ -2,5 +2,34 @@
   "top": "dac_tile_cosim_top",
   "bounds": "dac_tile.bounds.json",
   "analog_netlist": "dac_tile_ideal.sp",
-  "analog_kind": "ideal"
+  "analog_kind": "ideal",
+  "model_check": {
+    "bench": "dac_tile_model_check.cir",
+    "cell": "dac_tile_analog",
+    "pins": {
+      "bmsb": "code_1",
+      "blsb": "code_0"
+    },
+    "tolerance": {
+      "vout_00": {
+        "pct": 2,
+        "of": "vout_00"
+      },
+      "vout_01": {
+        "pct": 2,
+        "of": "vout_00"
+      },
+      "vout_10": {
+        "pct": 2,
+        "of": "vout_00"
+      },
+      "vout_11": {
+        "pct": 2,
+        "of": "vout_00"
+      },
+      "t_half": {
+        "pct": 5
+      }
+    }
+  }
 }

@@ -2,5 +2,48 @@
   "top": "r2r_dac_cosim_top",
   "bounds": "r2r_dac.bounds.json",
   "analog_netlist": "r2r_ideal.sp",
-  "analog_kind": "ideal"
+  "analog_kind": "ideal",
+  "model_check": {
+    "bench": "r2r_ideal_model_check.cir",
+    "cell": "r2r_dac_analog",
+    "pins": {
+      "dac_code[0]": "dac_code_0",
+      "dac_code[1]": "dac_code_1",
+      "dac_code[2]": "dac_code_2",
+      "dac_code[3]": "dac_code_3",
+      "dac_code[4]": "dac_code_4",
+      "dac_code[5]": "dac_code_5",
+      "dac_code[6]": "dac_code_6",
+      "dac_code[7]": "dac_code_7"
+    },
+    "tolerance": {
+      "w0": {
+        "pct": 2
+      },
+      "w1": {
+        "pct": 2
+      },
+      "w2": {
+        "pct": 2
+      },
+      "w3": {
+        "pct": 2
+      },
+      "w4": {
+        "pct": 2
+      },
+      "w5": {
+        "pct": 2
+      },
+      "w6": {
+        "pct": 2
+      },
+      "w7": {
+        "pct": 2
+      },
+      "t_rise": {
+        "pct": 5
+      }
+    }
+  }
 }

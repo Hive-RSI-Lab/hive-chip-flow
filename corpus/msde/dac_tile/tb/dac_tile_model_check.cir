@@ -1,0 +1,49 @@
+* dac_tile_model_check.cir - what check_cosim.py runs on dac_tile_ideal.sp and
+* on analog/netlist/dac_tile_analog.cir before the cosim bench trusts the
+* model (cosim_bench.json `model_check`). The gate puts one or the other
+* behind `model_check_dut`, pins in the model's order.
+*
+* Codes 00, 01, 10, 11 (bmsb blsb) are held 5 us each. The model carries its
+* own 1 pF pad load and the cell does not, so vout drives 100 pF here and that
+* 1 pF is 1 % of the time measured. t_half is the time the largest step, 01 to
+* 10 at 10 us, takes to get half way: the output resistance, as a time.
+*
+* Tolerances: 2 % of full scale (vout_00) for each level and 5 % for t_half.
+* At tt the levels sit up to 0.4 % of full scale apart and t_half 3.3 %, the
+* model's resistors being nominal and the cell's 5.15k.
+.include '{{PDK}}/libs.tech/ngspice/design.spice'
+.lib '{{PDK}}/libs.tech/ngspice/sm141064.spice' {{CORNER}}
+.lib '{{PDK}}/libs.tech/ngspice/sm141064.spice' {{RES_CORNER}}
+.temp {{TEMP_C}}
+.include '{{NETLIST}}'
+{{SIZING}}
+
+vsup vdd 0 {{VDD}}
+vbmsb bmsb 0 PWL(0 0 9.999u 0 10u {{VDD}} 20u {{VDD}})
+vblsb blsb 0 PWL(0 0 4.999u 0 5u {{VDD}} 9.999u {{VDD}} 10u 0 14.999u 0 15u {{VDD}} 20u {{VDD}})
+xdut blsb bmsb vout vdd 0 model_check_dut
+cload vout 0 100p
+
+.control
+set noaskquit
+save v(vout)
+tran 2n 20u
+meas tran vout_00 find v(vout) at=4.99u
+meas tran vout_01 find v(vout) at=9.99u
+meas tran vout_10 find v(vout) at=14.99u
+meas tran vout_11 find v(vout) at=19.99u
+let vo = v(vout)
+let tt = time
+let mid = (vout_01 + vout_10)/2
+let late = (tt gt 10u) * (tt lt 14.99u) * (vo gt mid)
+let t_half = vecmax(late * tt) - 10u
+echo
+echo "  Measurements for Transient Analysis (model check)"
+echo "vout_00 = $&vout_00"
+echo "vout_01 = $&vout_01"
+echo "vout_10 = $&vout_10"
+echo "vout_11 = $&vout_11"
+echo "t_half = $&t_half"
+quit 0
+.endc
+.end

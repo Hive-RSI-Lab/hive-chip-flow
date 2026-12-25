@@ -117,6 +117,27 @@ setup would score its typical run at every corner. Every finding carries its
 `<corner>/<view>` label, and a run that gave no result is
 `cosim_corner_no_result`; the other corners keep their data.
 
+Model comparison (#107): an `analog_kind: ideal` bench proves the top against
+a model, so when the workspace has the cell (analog/netlist/*.cir) the model
+is compared with it before anything else runs. cosim_bench.json declares it:
+
+    "model_check": {"bench": "<file in tb/>", "cell": "<cell .subckt>",
+                    "pins": {"<cell pin>": "<model port, or 0>"},
+                    "tolerance": {"<measure>": {"pct": 5, "of": "<measure>"}},
+                    "unchecked_ports": {"<port>": "<reason>"}}
+
+The bench is an ngspice deck with sim_run.py's placeholders that instantiates
+`model_check_dut`, pins in the model's order. It runs at tt on the model and
+on the cell, and each declared measure must agree within `pct` (at most 10)
+of the cell's own value of it, or of the cell's value of `of` - else
+`model_off_cell`. It then runs on the model with each port cut off in turn: a
+port whose loss moves nothing further than its tolerance is
+`model_port_unchecked`, unless `unchecked_ports` says why it is left. No
+declaration is `model_not_compared`; a run with no number for a declared
+measure is `model_check_no_result`. This is one corner and only what is
+declared: it does not say the model holds at another one. A bench with no
+cell in its workspace is not compared, and the facts say so.
+
 CLI/exit contract: checklib's (argparse, JSON to stdout or --out, exit 0
 pass, 1 violations, 2 error with a remediation string).
 """
@@ -177,6 +198,8 @@ corners_mod = _engine_import("corners")
 cocotblib = _engine_import("cocotblib")
 cosim_corners = _engine_import("cosim_corners")
 layoutlib = _engine_import("layoutlib")
+modelcheck = _engine_import("modelcheck")
+netlistlib = _engine_import("netlistlib")
 padlib = _engine_import("padlib")
 sim_run = _engine_import("sim_run")
 simlib = _engine_import("simlib")
@@ -228,6 +251,11 @@ NONCONVERGENCE_PATTERNS = [
 IC_IGNORED_PATTERNS = [
     re.compile(r"IC on non-existent node\s*-\s*([^,]+),\s*ignored", re.I),
 ]
+
+
+MODEL_CHECK_SUBDIR = "log/model_check"
+MODEL_CHECK_TIMEOUT_S = 300.0  # a bench's own `* sim_timeout_s:` wins
+MODEL_CHECK_JOBS = 4
 
 
 def toolchain_root(timeout: float = TOOLCHAIN_TIMEOUT_S) -> Path:
@@ -307,7 +335,9 @@ def load_bench_meta(tb_dir: Path) -> dict:
     return {"top": top, "bounds": bounds, "bounds_path": bounds_path,
            "analog_netlist": netlist_name, "analog_kind": analog_kind,
            "corners": cosim_corners.validate_config(data.get("corners"),
-                                                    str(path))}
+                                                    str(path)),
+           "model_check": modelcheck.validate_config(
+               data.get("model_check"), analog_kind, str(path))}
 
 
 def collect_sources(tb_dir: Path) -> list[Path]:
@@ -878,6 +908,142 @@ def plan_views(ws: Path, cfg: dict | None) -> tuple[list[str], str]:
     return ["rtl"], "the digital side has no hardened netlist yet"
 
 
+def nominal_supply(apath: Path) -> tuple[dict, float]:
+    """(analog spec, its supply.vdd)."""
+    aspec = speclib.load_spec(apath)
+    vdd = (aspec.get("supply") or {}).get("vdd") \
+        if isinstance(aspec.get("supply"), dict) else None
+    if isinstance(vdd, bool) or not isinstance(vdd, (int, float)):
+        raise CheckError(f"{apath} has no numeric 'supply.vdd' to scale "
+                         "each corner's supply from")
+    return aspec, float(vdd)
+
+
+def model_check(ws: Path, tb_dir: Path, meta: dict,
+                violations: list[dict]) -> dict:
+    """Compare the bench's ideal model with the cell it stands for (module
+    docstring, "Model comparison"). Appends findings, returns the facts."""
+    analog, model_rel = ws / "analog", f"tb/{meta['analog_netlist']}"
+    if meta["analog_kind"] != "ideal":
+        return not_owed("the bench simulates the cell itself, not a model")
+    cfg = meta["model_check"]
+    if not sorted((analog / "netlist").glob("*.cir")):
+        if cfg is not None:
+            raise CheckError(f"{BENCH_META_NAME} declares model_check and "
+                             f"{analog / 'netlist'} has no *.cir to compare "
+                             "the model with")
+        return not_owed("no analog/netlist/*.cir in this workspace, so the "
+                        "ideal model was not compared with any cell")
+    cell_path = sim_run.find_netlist(analog)
+    cell_rel = str(cell_path.relative_to(ws))
+    if cfg is None:
+        violations.append(checklib.violation(
+            "cosim", "error", model_rel, None, "model_not_compared",
+            [cell_rel],
+            f"this bench simulates an ideal model and {cell_rel} holds the "
+            "cell it stands for, but nothing compares the two - declare "
+            f"'model_check' in tb/{BENCH_META_NAME}", "check_cosim"))
+        return {"owed": True, "compared": False}
+
+    where = f"tb/{BENCH_META_NAME}"
+    bench_path, tolerance = tb_dir / cfg["bench"], cfg["tolerance"]
+    if not bench_path.is_file():
+        raise CheckError(f"{where}: model_check.bench {cfg['bench']!r} not "
+                         f"found under {tb_dir}")
+    bench = bench_path.read_text(encoding="utf-8")
+    if not modelcheck.dut_wired(bench):
+        raise CheckError(f"tb/{cfg['bench']} must .include '{{{{NETLIST}}}}' "
+                         f"and instantiate {modelcheck.DUT}, or it does not "
+                         "run what the gate puts behind it")
+    model_path = tb_dir / meta["analog_netlist"]
+    model, ports = modelcheck.model_subckt(
+        model_path.read_text(encoding="utf-8"), model_rel)
+    cells = netlistlib.subckt_pins(cell_path.read_text(encoding="utf-8"))
+    if cfg["cell"].lower() not in cells:
+        raise CheckError(f"{where}: {cell_rel} has no .subckt "
+                         f"{cfg['cell']!r}, it has {sorted(cells)}")
+    nodes = modelcheck.cell_nodes(
+        modelcheck.ports_only(cells[cfg["cell"].lower()]), ports, cfg, where)
+    stray = sorted(set(cfg["unchecked_ports"]) - set(ports))
+    if stray:
+        raise CheckError(f"{where}: model_check.unchecked_ports names "
+                         f"{stray}, not ports of the model ({ports})")
+
+    _, vdd = nominal_supply(analog / "spec" / "spec.yaml")
+    corner = corners_mod.corners_by_name(corners_mod.load(), ["tt"])[0]
+    sizing, t_root = sim_run.load_sizing(analog), sim_run.toolchain_root()
+    root = ws / MODEL_CHECK_SUBDIR
+    shutil.rmtree(root, ignore_errors=True)
+
+    def simulate(job):
+        label, text = job
+        out_dir = root / label
+        out_dir.mkdir(parents=True)
+        dut = out_dir / "dut.cir"
+        dut.write_text(text, encoding="utf-8")
+        return sim_run.run_bench_at_corner(
+            EDA_BIN, cfg["bench"], bench, [],
+            sim_run.build_subs(t_root, dut, corner, vdd, sizing), corner,
+            out_dir, MODEL_CHECK_TIMEOUT_S, check="cosim", threads=1)
+
+    def no_result(label, run, lost):
+        why = (f"ngspice reported {', '.join(run['engine_errors'])}"
+               if run["engine_errors"] else f"no number for {', '.join(lost)}")
+        violations.append(checklib.violation(
+            "cosim", "error", f"tb/{cfg['bench']}", None,
+            "model_check_no_result", [label, *lost],
+            f"the model comparison's run on {label} gave no result: {why} "
+            f"(deck: {Path(run['deck']).relative_to(ws)})", "check_cosim"))
+
+    facts = {"owed": True, "compared": False, "bench": f"tb/{cfg['bench']}",
+             "model": model_rel, "cell": cfg["cell"], "netlist": cell_rel,
+             "corner": corner["name"], "vdd": vdd}
+    watched = [p for p in ports if p not in cfg["unchecked_ports"]]
+    # cut_<index>: a port name such as d[7] is no directory name
+    jobs = [("model", modelcheck.wrapper(model_path, model, ports, ports)),
+            ("cell", modelcheck.wrapper(cell_path, cfg["cell"], nodes, ports))]
+    cuts = [(f"cut_{ports.index(p)}", modelcheck.wrapper(
+        model_path, model, ports, ports, cut=p)) for p in watched]
+    with ThreadPool(MODEL_CHECK_JOBS) as pool:
+        runs = dict(zip(("model", "cell"), pool.map(simulate, jobs, 1)))
+        for label, run in runs.items():
+            lost = modelcheck.missing(run["measures"], tolerance)
+            if run["engine_errors"] or lost:
+                no_result(label, run, lost)
+        if violations:
+            return facts
+        rows = modelcheck.compare(runs["model"]["measures"],
+                                  runs["cell"]["measures"], tolerance)
+        cut_runs = dict(zip(watched, pool.map(simulate, cuts, 1)))
+    for name, row in rows.items():
+        if not row["ok"]:
+            violations.append(checklib.violation(
+                "cosim", "error", model_rel, None, "model_off_cell",
+                [name, cfg["cell"]],
+                f"{name}: the ideal model gives {row['model']:.6g} and "
+                f"{cfg['cell']} gives {row['cell']:.6g}, "
+                f"{abs(row['diff']):.3g} apart where {row['allowed']:.3g} "
+                f"({row['pct']:g} % of the cell's {row['of']}) is allowed",
+                "check_cosim"))
+    seen = {}
+    for port, run in cut_runs.items():
+        if "sim_timeout" in run["engine_errors"]:
+            no_result(f"the model with port {port} cut off", run, [])
+            continue
+        seen[port] = modelcheck.moved(run["measures"],
+                                      runs["model"]["measures"], rows)
+        if not seen[port]:
+            violations.append(checklib.violation(
+                "cosim", "error", f"tb/{cfg['bench']}", None,
+                "model_port_unchecked", [port],
+                f"with the model's port {port} cut off every declared "
+                "measure stays within its tolerance, so this bench would "
+                "not see that port wrong - drive or load it, or give the "
+                "reason in 'model_check.unchecked_ports'", "check_cosim"))
+    return {**facts, "compared": True, "measures": rows, "ports_seen": seen,
+            "unchecked_ports": cfg["unchecked_ports"]}
+
+
 def plan_corners(ws: Path, meta: dict) -> dict:
     """What the corner runs owe for this bench: {owed: False, reason} or the
     corners, netlist and views. Refuses when the bench asks for a run its
@@ -899,12 +1065,7 @@ def plan_corners(ws: Path, meta: dict) -> dict:
                          "analog side's recorded pex sweep and it has "
                          "none - run pex_sim, or name them in "
                          "corners.list")
-    aspec = speclib.load_spec(apath)
-    vdd = (aspec.get("supply") or {}).get("vdd") \
-        if isinstance(aspec.get("supply"), dict) else None
-    if isinstance(vdd, bool) or not isinstance(vdd, (int, float)):
-        raise CheckError(f"{apath} has no numeric 'supply.vdd' to scale "
-                         "each corner's supply from")
+    aspec, vdd = nominal_supply(apath)
     if record is not None:
         netlist, kind = pex_netlist(analog, aspec["top"], record), "pex"
     else:
@@ -929,7 +1090,7 @@ def plan_corners(ws: Path, meta: dict) -> dict:
             "views": views, "view_reason": why,
             "netlist": str(netlist.relative_to(ws)), "netlist_kind": kind,
             "corners": {n: sweep[n] for n in bounding},
-            "nominal_vdd": float(vdd),
+            "nominal_vdd": vdd,
             "sizing": simlib.sizing_param_line(sim_run.load_sizing(analog)),
             **{k: (cfg or defaults)[k] for k in defaults}}
 
@@ -1222,6 +1383,15 @@ def run(argv=None):
         return payload, args.out
 
     plan = plan_corners(ws, meta)
+    off_model: list[dict] = []
+    compared = model_check(ws, tb_dir, meta, off_model)
+    if off_model:
+        payload = checklib.report(SCRIPT, interface_path, off_model,
+                                  top=meta["top"],
+                                  analog_netlist=meta["analog_netlist"],
+                                  analog_kind=meta["analog_kind"],
+                                  model_check=compared)
+        return payload, args.out
     ensure_ngspice_env(toolchain_root())
 
     build_dir = ws / BUILD_SUBDIR
@@ -1241,7 +1411,7 @@ def run(argv=None):
     bare = run_condition(ws, tb_dir, ws, build_dir, sources, modules,
                          meta, bare_condition,
                          ws / "log" / RESULTS_NAME, violations)
-    extra = {}
+    extra = {"model_check": compared}
     if pads is not None:
         root = ws / PAD_SUBDIR
         shutil.rmtree(root, ignore_errors=True)
@@ -1252,12 +1422,12 @@ def run(argv=None):
         padded = run_condition(ws, root / "tb", root, root / "build",
                                sources, modules, meta, "pad",
                                root / RESULTS_NAME, violations)
-        extra = {"pad": {"block": pads["block"], "pins": pads["inserted"],
-                         "netlist": f"{PAD_SUBDIR}/tb/"
-                                    f"{meta['analog_netlist']}",
-                         "source": padlib.SOURCE,
-                         "measures": padded["measures"],
-                         "tests_run": padded["tests_run"]}}
+        extra["pad"] = {"block": pads["block"], "pins": pads["inserted"],
+                        "netlist": f"{PAD_SUBDIR}/tb/"
+                                   f"{meta['analog_netlist']}",
+                        "source": padlib.SOURCE,
+                        "measures": padded["measures"],
+                        "tests_run": padded["tests_run"]}
     if not plan["owed"]:
         extra["corners"] = plan
     elif violations:

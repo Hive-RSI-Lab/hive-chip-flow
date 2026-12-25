@@ -141,7 +141,7 @@ async def test_dac_tile_cosim(dut):
             "digital_toggles": len(edges_ns),
             "edge_times_ns": list(edges_ns),
             "spice_time_reached_ns": bridge._last_sync_spice_time * 1e9,
-            "analog_model": "dac_tile_ideal.sp (ideal switches, nominal 5k/10k ladder, 1 pF pad)",
+            "analog_model": "dac_tile_ideal.sp (switches with the drivers' resistance, nominal 5k/10k ladder, 1 pF pad)",
         })
         reports_dir = HERE.parent / "reports"
         reports_dir.mkdir(parents=True, exist_ok=True)

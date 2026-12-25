@@ -1,0 +1,70 @@
+* r2r_ideal_model_check.cir - what check_cosim.py runs on r2r_ideal.sp and on
+* analog/netlist/r2r_dac_analog.cir before the cosim bench trusts the model
+* (cosim_bench.json `model_check`). The gate puts one or the other behind
+* `model_check_dut`, pins in the model's order.
+*
+* Each code bit is raised alone for 3 us, bit 0 first, with 1 us of code 0
+* ahead of them. w<k> is what bit k adds to vout: the DAC's transfer is their
+* sum, so eight weights that agree are 256 codes that agree. t_rise is the time
+* bit 7's step takes to reach half its size at the nominal 3.3 V, so it times
+* the ladder's output resistance into the 7 pF here (27k x 7p x ln 2 = 131 ns).
+*
+* Tolerances: 2 % of its own size for each weight and 5 % for t_rise. At tt
+* the weights sit 0.1 to 0.8 % apart, the model leaving out the drivers' few
+* ohms, and t_rise 1.3 %.
+.include '{{PDK}}/libs.tech/ngspice/design.ngspice'
+.lib '{{PDK}}/libs.tech/ngspice/sm141064.spice' {{CORNER}}
+.lib '{{PDK}}/libs.tech/ngspice/sm141064.spice' {{RES_CORNER}}
+.include '{{PDK}}/libs.ref/gf180mcu_fd_sc_mcu7t5v0/spice/gf180mcu_fd_sc_mcu7t5v0.spice'
+.include '{{NETLIST}}'
+{{SIZING}}
+.temp {{TEMP_C}}
+
+vsup vdd 0 {{VDD}}
+vb0 b0 0 PULSE(0 {{VDD}} 1u  1n 1n 2.999u 1)
+vb1 b1 0 PULSE(0 {{VDD}} 4u  1n 1n 2.999u 1)
+vb2 b2 0 PULSE(0 {{VDD}} 7u  1n 1n 2.999u 1)
+vb3 b3 0 PULSE(0 {{VDD}} 10u 1n 1n 2.999u 1)
+vb4 b4 0 PULSE(0 {{VDD}} 13u 1n 1n 2.999u 1)
+vb5 b5 0 PULSE(0 {{VDD}} 16u 1n 1n 2.999u 1)
+vb6 b6 0 PULSE(0 {{VDD}} 19u 1n 1n 2.999u 1)
+vb7 b7 0 PULSE(0 {{VDD}} 24u 1n 1n 2.999u 1)
+xdut b0 b1 b2 b3 b4 b5 b6 b7 vout vdd 0 model_check_dut
+cload vout 0 7p
+
+.control
+set noaskquit
+save v(vout) v(b7)
+tran 5n 27u
+meas tran v0 find v(vout) at=0.99u
+meas tran s0 find v(vout) at=3.99u
+meas tran s1 find v(vout) at=6.99u
+meas tran s2 find v(vout) at=9.99u
+meas tran s3 find v(vout) at=12.99u
+meas tran s4 find v(vout) at=15.99u
+meas tran s5 find v(vout) at=18.99u
+meas tran s6 find v(vout) at=21.99u
+meas tran s7 find v(vout) at=26.99u
+meas tran t_rise trig v(b7) val=1.65 rise=1 targ v(vout) val=0.825 rise=last
+let w0 = s0 - v0
+let w1 = s1 - v0
+let w2 = s2 - v0
+let w3 = s3 - v0
+let w4 = s4 - v0
+let w5 = s5 - v0
+let w6 = s6 - v0
+let w7 = s7 - v0
+echo
+echo "  Measurements for Transient Analysis (model check)"
+echo "w0 = $&w0"
+echo "w1 = $&w1"
+echo "w2 = $&w2"
+echo "w3 = $&w3"
+echo "w4 = $&w4"
+echo "w5 = $&w5"
+echo "w6 = $&w6"
+echo "w7 = $&w7"
+echo "t_rise = $&t_rise"
+quit 0
+.endc
+.end

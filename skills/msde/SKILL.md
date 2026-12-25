@@ -143,7 +143,7 @@ Gates (`engine/reference/gates.yaml`, msde rows), in pipeline order:
 | Gate | Phase | Passes when | Script |
 |---|---|---|---|
 | split | P1 | every crossing signal appears in both side specs with matching direction, level, domain, width and load; every `ua_pins` pin is in the nested analog spec's `ua_pins` too | `check_split.py` |
-| cosim | P3 | every top-level measure inside its bound, the digital side toggled, the analog side ran; a transistor-level top again at the corners that bound the analog side, on the extracted netlist and the RTL or gate-level digital with that corner's SDF | `check_cosim.py`, cocotbext-ams |
+| cosim | P3 | every top-level measure inside its bound, the digital side toggled, the analog side ran; an ideal analog model within its declared tolerances of the cell it stands for; a transistor-level top again at the corners that bound the analog side, on the extracted netlist and the RTL or gate-level digital with that corner's SDF | `check_cosim.py`, cocotbext-ams |
 | boundary | P3 | every crossing pin on the sized schematic at the three STA corners, against its level in `engine/reference/levels.yaml`: a2d swing and 10-90% edge into the declared load, d2a switching point; owed for every macro with a crossing pin | `check_boundary.py` |
 | macro_lib | P3 | one liberty per STA corner for the macro's crossing pins, from the analog spec's `macro_timing` arc list; owed for every macro with a crossing pin, not applicable only with none | `check_macro_lib.py` |
 | top_harden | P3 | the assembled top hardens with the analog GDS as a macro: no failing step, GDS, LEF, netlist, SDF, metrics; the digital side's total power is inside `harden_signoff.power_budget_mw` when the digital spec sets one (the analog macro's own power is not counted); in the final ODB no net lacks a driver, and none lacks a load unless it is a TT input or waived (a job); each macro's power feed within EM and IR at its em_ir bench's supply current | `check_top_harden.py` |
@@ -304,7 +304,10 @@ step up and record it; never silently drop a tier.
 - **What is proven is cosim with behavioral analog models.** `cosim` runs
   on cocotbext-ams, not ngspice's `d_cosim` (broken in this image -
   `docs/spikes/dcosim.md`), and the working bench (`corpus/msde/
-  ring_osc_div`) simulates an `ideal` analog model. A transistor-level
+  ring_osc_div`) simulates an `ideal` analog model. Where the cell exists
+  the gate compares the model with it first, at tt and on the measures the
+  bench declares, so what the bench does not measure is still the model's
+  word. A transistor-level
   block inside the bridge has not converged reliably yet.
 - **The macro sits in the middle of the tile**, placed by `top_harden`, at
   a size the analog layout decides. It moves off-centre in y, on the row
