@@ -544,9 +544,11 @@ def _dies(pid: int, within: float = 5.0) -> bool:
 
 @pytest.mark.parametrize("body,timeout,want,why", [
     ("sleep 300", 2.0, None, "killed after 2 s"),
+    # output cut in the middle of a character by the kill
+    ("printf '\\303'; sleep 300", 2.0, None, "killed after 2 s"),
     ("""echo '{"status": "pass"}' > "$7\"""", 20.0, {"status": "pass"}, ""),
     ("echo no such rung >&2; exit 2", 20.0, None, "no report (exit 2): no such rung"),
-], ids=["timeout", "report", "no-report"])
+], ids=["timeout", "cut-output", "report", "no-report"])
 def test_run_rung_leaves_no_tool_running(tmp_path, monkeypatch, body, timeout, want, why):
     """The time limit used to kill only chip-flow itself: a simulator it had
     started ran on, writing to a scratch folder already deleted."""

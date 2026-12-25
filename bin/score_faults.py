@@ -131,7 +131,8 @@ def run_rung(r: Rung, timeout: float) -> tuple[dict | None, float, str]:
             p = checklib.run_group([str(CHIP_FLOW), "faults", "--skill", r.skill,
                                     "--rung", r.name, "--out", str(out)],
                                    timeout=timeout, cwd=score.ROOT,
-                                   capture_output=True, text=True,
+                                   capture_output=True, encoding="utf-8",
+                                   errors="replace",  # a kill can cut a character
                                    stdin=subprocess.DEVNULL)
         except subprocess.TimeoutExpired:
             return None, time.monotonic() - t0, f"killed after {timeout:.0f} s"

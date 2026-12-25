@@ -1081,7 +1081,8 @@ def run_sby(sby_dir: Path, config: Path, workdir_name: str,
     config = Path(config).resolve()
     workdir = sby_dir / workdir_name
     try:
-        proc = subprocess.run(
+        # run_group: sby's solvers would outlive a timeout that killed sby
+        proc = checklib.run_group(
             [str(EDA_BIN), "sby", "-f", str(config), "-d", str(workdir)],
             cwd=str(sby_dir), capture_output=True, text=True,
             encoding="utf-8", errors="replace", timeout=timeout_s)

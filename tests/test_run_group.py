@@ -9,6 +9,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -92,6 +93,51 @@ def test_timeout_kills_every_sim():
     with pytest.raises(subprocess.TimeoutExpired):
         checklib.run_group(sim_tree(tag), timeout=1)
     assert alive(tag) == []
+
+
+def solver_tree(tag: str) -> list[str]:
+    """A tool that starts a worker in a process group of its own, as sby
+    does each solver (os.setpgrp in the child, the session unchanged)."""
+    solver = "import os, time; os.setpgrp(); time.sleep(600)"
+    code = ("import subprocess, sys; "
+            f"subprocess.run([sys.executable, '-c', {solver!r}, {tag!r}])")
+    return [sys.executable, "-c", code]
+
+
+def in_own_group(tag: str) -> bool:
+    return any(os.getpgid(p) == p for p in alive(tag))
+
+
+def test_timeout_kills_a_solver_in_its_own_group():
+    tag = f"simtag-{uuid.uuid4().hex}"
+    seen = []
+    watch = threading.Thread(
+        target=lambda: seen.append(wait_for(lambda: in_own_group(tag), 8)))
+    watch.start()
+    try:
+        with pytest.raises(subprocess.TimeoutExpired):
+            checklib.run_group(solver_tree(tag), timeout=4)
+        watch.join()
+        assert seen == [True], "the solver never left the tool's group"
+        assert wait_for(lambda: not alive(tag), 5)
+    finally:
+        for pid in alive(tag):
+            os.kill(pid, signal.SIGKILL)
+
+
+def test_killed_runner_takes_a_solver_in_its_own_group_down():
+    tag = f"simtag-{uuid.uuid4().hex}"
+    code = (f"import sys; sys.path.insert(0, {str(ENGINE / 'lib')!r});"
+            f" import checklib; checklib.run_group({solver_tree(tag)!r})")
+    run = subprocess.Popen([sys.executable, "-c", code])
+    try:
+        assert wait_for(lambda: in_own_group(tag), 60), "solver never started"
+        run.send_signal(signal.SIGKILL)
+        run.wait()
+        assert wait_for(lambda: not alive(tag), 10)
+    finally:
+        for pid in alive(tag):
+            os.kill(pid, signal.SIGKILL)
 
 
 def test_exit_kills_a_backgrounded_straggler():
