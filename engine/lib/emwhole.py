@@ -26,13 +26,14 @@ extresist's network, so a spot is charged with the side the label is not on:
 a contact on a dead end carries nothing. Where the current is not known it is
 taken high, never low: a spot on a loop is charged with the net's whole
 current; with no label, or one on each side, the larger side is taken; what
-has no place of its own (a gate, a bulk, a MIM plate, the wire capacitance)
-adds its size to every spot. A net over the plain bound that cannot be
+has no place of its own (a gate, a bulk, a diode, a MIM plate, the wire
+capacitance) adds its size to every spot. A net over the plain bound that cannot be
 traced, or a device on it that cannot be placed, is a finding, not a pass.
 
 Not judged: current crowding inside poly, diffusion and the MIM plate (they
-have no wire limit), the uneven share between the cuts of one array, and
-the IR drop of a whole supply net, which reads 0 V.
+have no wire limit), the uneven share between the cuts of one array and in
+the metal over it, and the IR drop of a whole supply net, which reads 0 V.
+A net with no device on it, only pins, is not named.
 """
 from __future__ import annotations
 
@@ -49,8 +50,11 @@ MIM_TOP = (75, 0)            # FuseTop: a via4 on it lands on the MIM plate
 _COMP, _RES = (22, 0), (110, 5)
 _METALS = ["metal1", "metal2", "metal3", "metal4", "metal5"]
 # magic's short layer names in a .nodes file, by what holds them here
-_NODE_LAYERS = {"pdif": "sd", "ndif": "sd", "pdc": "sd", "ndc": "sd",
-                "p": "poly", **{f"m{i}": f"metal{i}" for i in range(1, 6)}}
+_NODE_LAYERS = {**{f"{v}{t}": "sd" for v in ("", "mv")     # mv: 5 V and 6 V
+                   for t in ("pdif", "ndif", "pdc", "ndc")},
+                "p": "poly", "pc": "poly",
+                **{f"m{i}": f"metal{i}" for i in range(1, 6)}}
+_DEVICES = ("x", "m", "d", "q")     # cards whose last word is a model
 
 
 # --- the netlist -------------------------------------------------------------
@@ -115,11 +119,12 @@ def _netlist_key(nodes, model, params, limits):
 
 
 def tap(pex_text: str, cell: str, resistors: list, limits: dict) -> tuple:
-    """(netlist, Taps): `pex_text` with a 0 V source in front of every X or
-    M device terminal in `.subckt cell` that is on a net none of the wire
-    `resistors` is on. The source's + node is the net, so its branch
+    """(netlist, Taps): `pex_text` with a 0 V source in front of every device
+    terminal in `.subckt cell` that is on a net none of the wire `resistors`
+    is on. The source's + node is the net, so its branch
     current is what the terminal takes out of the net. The parasitic
-    capacitors on such a net sit behind one more source."""
+    capacitors on such a net sit behind one more source. A card of any
+    other kind is an error: its current would go uncounted."""
     split = {base_net(n) for a, b, ohm in resistors if ohm > 0 for n in (a, b)}
     out, taps, inside, caps = [], Taps(), False, {}
     for line in emirlib._logical_lines(pex_text):
@@ -142,8 +147,12 @@ def tap(pex_text: str, cell: str, resistors: list, limits: dict) -> tuple:
                 tok[j] = caps[net]
             out.append(" ".join(tok))
             continue
+        if inside and head[:1] not in (*_DEVICES, "c", "r", ".", "*", ""):
+            raise EmirError(f"the extracted netlist of {cell} has the card "
+                            f"{tok[0]}, whose current on an unsplit net "
+                            "nothing here counts")
         pos = [k for k, t in enumerate(tok) if k and "=" not in t]
-        if not inside or head[:1] not in ("x", "m") or len(pos) < 2:
+        if not inside or head[:1] not in _DEVICES or len(pos) < 2:
             out.append(line)
             continue
         nodes = [tok[k].lower() for k in pos[:-1]]
@@ -180,7 +189,7 @@ def stat(x, weights, limits) -> float:
 def whole_current(rows: list):
     """The current through the net: the larger of what its terminals put in
     and what they take out (its pin makes up the difference). A number, or a
-    series taken at each timepoint."""""
+    series taken at each timepoint."""
     import numpy as np
 
     a = np.array([np.asarray(i, dtype=float) for _t, i in rows])

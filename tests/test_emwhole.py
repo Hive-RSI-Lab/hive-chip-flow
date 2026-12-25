@@ -74,6 +74,25 @@ def test_every_terminal_on_a_whole_net_gets_its_own_source():
     assert [ln for ln in lines if ln[:1] in "R.*"] == kept
 
 
+def test_a_diode_on_a_whole_net_is_counted():
+    """magic writes a diode as a D card. Its current has no place of its
+    own, so it is added to every spot."""
+    text, taps = _taps(PEX.replace(
+        "C0 mid", "D0 vss.t0 mid diode_nd2ps_03v3 pj=4u area=1p\nC0 mid"))
+    dio = next(ln for ln in text.splitlines() if ln.startswith("D0 ")).split()
+    assert dio[1] == "vss.t0" and dio[3:] == [
+        "diode_nd2ps_03v3", "pj=4u", "area=1p"]
+    src = next(ln for ln in text.splitlines()
+               if ln.startswith("vemw") and ln.split()[2] == dio[2]).split()
+    assert [(t.net, t.key) for t in taps.taps if t.src == src[0]] == [
+        ("mid", None)]
+
+
+def test_a_card_of_an_unknown_kind_is_refused():
+    with pytest.raises(emirlib.EmirError, match="has the card B1"):
+        _taps(PEX.replace("C0 mid", "B1 mid vss i=1m\nC0 mid"))
+
+
 def test_a_netlist_with_no_whole_net_is_left_as_it_is():
     split = PEX.replace(".ends", "R5 mid x 1\nR6 in y 1\nR7 vdd z 1\n.ends")
     text, taps = _taps(split)
@@ -203,6 +222,31 @@ def test_a_single_via_in_series_is_found(tmp_path):
     rated = _judge(t, 0.3e-3)
     assert _over(rated) == [("via1", 1, None)]
     assert rated[0][0] == pytest.approx(0.3 / 0.18)
+
+
+def test_a_current_with_no_place_is_added_to_every_spot(tmp_path):
+    """0.1 mA between a and b fits the 0.4 um neck; a diode's 0.3 mA beside
+    it does not, whichever way it flows."""
+    t = _drawn(tmp_path, ("metal1", (1, .5, 5, 1.5)),
+               ("metal1", (5, .8, 6, 1.2)), ("metal1", (6, .5, 10.5, 1.5)),
+               label=(3, 1))
+    i, placed = 0.1e-3, {KEY_A: 1, KEY_B: 1}
+    rows = [(emwhole.Tap("mid", "vemw0", KEY_A), i),
+            (emwhole.Tap("mid", "vemw1", KEY_B), -i)]
+    for loose, over in ((0.0, False), (0.3e-3, True), (-0.3e-3, True)):
+        have = [*rows, (emwhole.Tap("mid", "vemw2", None), loose)]
+        amps = emwhole.stat(emwhole.whole_current(have), None, LIM)
+        rated = emwhole.judge(have, t.spots("mid", placed, amps), None, LIM)
+        assert (("metal1", None, 0.4) in _over(rated)) is over, loose
+        if over:
+            assert rated[0][1] == pytest.approx(0.4e-3)
+
+
+@pytest.mark.parametrize("name", ["ndif", "mvndif", "mvpdif", "mvndc"])
+def test_a_net_magic_places_on_diffusion_is_found(tmp_path, name):
+    t = _drawn(tmp_path, WIDE)
+    t.nodes["mid"] = (1.2, 0.2, name)            # a's drain
+    assert t.spots("mid", {KEY_A: 1, KEY_B: 1}, 1e-3)
 
 
 def test_a_loop_is_charged_with_the_whole_current(tmp_path):
@@ -383,3 +427,23 @@ def test_a_supply_net_merged_back_is_judged_on_its_drawing(
                       if v["kind"] == "em_net_unsplit"}) is over
     if not over:
         assert found == []
+
+
+@pytest.mark.slow
+def test_findings_of_both_benches_reach_the_gates_result(
+        tmp_path, monkeypatch):
+    """The ota has an operating-point and a transient bench: a finding of
+    either one fails the gate."""
+    ws = faults.make_scratch_workspace(
+        tmp_path, REPO / "corpus" / "ade" / "ota", "ade", "ota")
+    real = gate.check_unsplit
+
+    def planted(corner, currents, tracer, limits, gds, cell, weights=None):
+        _v, facts = real(corner, currents, tracer, limits, gds, cell, weights)
+        bench = "op" if weights is None else "tran"
+        return [{"kind": "em_net_unsplit", "bench": bench}], facts
+
+    monkeypatch.setattr(gate, "check_unsplit", planted)
+    payload, code = gate.run(["--workspace", str(ws), "--block", "ota"])
+    assert code == 1
+    assert {v.get("bench") for v in payload["violations"]} == {"op", "tran"}

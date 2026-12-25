@@ -28,7 +28,9 @@ The limits are never edited per block. Fix the layout generator.
   box in um; `spots` lists the others on the same net. Widen that wire or
   draw more cuts there, as above. The current is taken high where the
   layout does not settle it: a wire or via on a loop is charged with the
-  net's whole current. Put the net's label where the current enters, since
+  net's whole current, and the message says so. Two via arrays more than
+  0.5 um apart that join the same two shapes are such a loop: draw them as
+  one array. Put the net's label where the current enters, since
   a contact is charged with what lies on the side away from the label.
   When the message says the net cannot be followed on the GDS, it says why
   (a device it found no contact for, say): fix that first.
