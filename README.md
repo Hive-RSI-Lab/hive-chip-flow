@@ -33,6 +33,10 @@ person signs off between stages. Submitting a tile is always the person's.
   (`tests/test_corpus_faults.py`). On CI it runs as four parallel shards
   (`bin/chip-flow test SHARD`), and main's ruleset won't merge a PR until
   their `test` job is green.
+- **Before a push**, `bin/git-pre-push`: git's pre-push hook, to install in
+  a clone as its header says. It stops a push whose committed blocks don't
+  attest as released, in about a second; `test` finds the same half an hour
+  later.
 - **Blocks**, `bin/chip-flow check-all`: re-runs every gate each block under
   `blocks/` owes (gates.yaml's rows for its skill, less those its spec
   declares not applicable; one with no record shows as owed), from a scratch copy, through `bin/eda`, then the
