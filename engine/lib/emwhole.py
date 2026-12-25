@@ -41,7 +41,9 @@ what goes in at each extracted node (emirlib.injections), capacitance
 included, and the .res.ext where the node is, so these nets need no source:
 `node_rows` lists their nodes and a line across their metal is charged as in
 3. A node on more than one layer of its net that the line parts, or on none,
-adds its size. A device terminal off the drawing is a bulk, which magic
+adds its size. A cut array or node the line itself touches may be on either
+side of it: half its current goes to each and half its size is added. The
+pin's current is what all the others leave over. A device terminal off the drawing is a bulk, which magic
 places at the device: it is left out with its resistors (wells, not wire),
 so its current goes in where they meet the drawn net. The cut arrays of such
 a net are left to emirlib.assign_cuts, which counts the cuts on the GDS but
@@ -651,9 +653,9 @@ class _Graph:
         `node` into, [what may come from any of them]), or (None,) if current
         can go round the line. What hangs on the polygon by one cut array
         gives each part its share of the cuts; by several, they must all be
-        on one part. A cut that the line touches may feed any part, and so
-        may one of `pins`, [(Box, key)] of the net's labels and extracted
-        nodes on this polygon, that it touches."""
+        on one part and clear of the line. A cut that the line touches may
+        feed any part, and so may one of `pins`, [(Box, key)] of the net's
+        labels and extracted nodes on this polygon, that it touches."""
         def part(box):
             """The part `box` is on, -1 for one the line touches."""
             if line.touches(box):
@@ -682,8 +684,7 @@ class _Graph:
             done |= set(hang)
             total = [sum(c) for c in zip(*(where[e] for e in hang))]
             n, on_line = sum(total), total.pop()
-            fed = sum(map(bool, total))
-            if len(hang) > 1 and (fed > 1 or fed and on_line):
+            if len(hang) > 1 and (on_line or sum(map(bool, total)) > 1):
                 return (None,)
             got = self._sum(beyond)
             for side, t in zip(sides, total):
@@ -750,20 +751,16 @@ def judge(rows: list, spots: list, weights, limits: dict) -> list:
                 k = row[key]
                 if abs(share[:, k].sum() - 1.0) > 1e-6:
                     share[:, k], lost[k] = 0.0, 1.0
-            use, pick = range(len(s.sides)), max
-            if abs(share[:, -1].sum() - 1.0) <= 1e-6:
-                # all is placed but for the slack: what comes from one side
-                # of two is what goes to the other, so either will do
-                pick = min if len(s.sides) == 2 else max
-            else:
+            pick = max
+            if abs(share[:, -1].sum() - 1.0) > 1e-6:
                 # Labels in more than one place, or none: how the pin's
-                # current is parted is not known. What comes from the side
-                # without a label is all that crosses.
-                free = [j for j in use if PIN not in s.sides[j]]
-                if free and len(s.sides) == 2 and not any(
-                        PIN in e for e in s.either):
-                    use = free
+                # current is parted is not known. No more than the larger
+                # side's sum without it can cross.
                 share[:, -1] = 0.0
+            elif len(s.sides) == 2:
+                # all is placed but for the slack: what comes from one side
+                # is what goes to the other, so either will do
+                pick = min
             flow = np.tensordot(share, each, 1)
             slack = loose if not lost.any() else loose + np.tensordot(
                 lost, size, 1)
@@ -773,6 +770,6 @@ def judge(rows: list, spots: list, weights, limits: dict) -> list:
                 slack = slack + np.abs(half).sum(axis=0)
             i = min(whole, stat(slack, weights, limits) + pick(
                 stat(flow[j] + half.sum(axis=0), weights, limits)
-                for j in use))
+                for j in range(len(s.sides))))
         out.append((i / s.limit, i, s))
     return sorted(out, key=lambda r: -r[0])

@@ -558,6 +558,29 @@ def test_many_cut_arrays_on_one_line_are_followed_at_once(tmp_path):
     assert any(len(s.either) == 40 for s in net)
 
 
+def test_two_joined_cuts_on_one_line_are_a_loop(tmp_path):
+    """A line that touches two cuts, which metal2 joins past the strip. What
+    metal2 takes in at one and gives back at the other sums to nothing, yet
+    it can cross the line between them."""
+    strip = ("metal1", (0, 0, 1.4, 12))
+    cuts = [("via1", (.1, 5.87, .36, 6.13)), ("via1", (.96, 6.12, 1.22, 6.38))]
+    legs = [("metal2", (-3, -9, .45, 8)), ("metal2", (.87, -9, 4.3, 8))]
+    pin = [("metal1", (0, 0, 1.4, .1))]
+    at = {"n1": (-2, 7), "n2": (3, 7)}
+
+    def between(*more):
+        t = _drawn(tmp_path, strip, *cuts, *legs, *pin, *more)
+        places = t.node_places("mid", {f"mid.{n}": p for n, p in at.items()})
+        spots = t.spots("mid", {}, 2e-3, places)
+        return [s.sides is None for s in spots if s.layer == "metal1"
+                and s.box[1] <= 6.125 <= s.box[3] and not s.cuts]
+
+    joined = between(("metal2", (-3, -11, 4.3, -8.9)))
+    assert joined and any(joined)
+    apart = between()
+    assert not any(apart)
+
+
 def test_a_mim_terminal_stays_on_its_metal(tmp_path):
     """magic puts a device terminal on the edge of its poly or diffusion. A
     MIM capacitor's plates are metal, whatever poly of the net is below."""
