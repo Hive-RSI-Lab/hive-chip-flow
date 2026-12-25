@@ -592,7 +592,7 @@ gates:
       fail_severities: [error]
       max_count: 0
       fault: "control word polarity inverted"
-      description: "Every top-level measure inside its bound, at typical and on the post-layout views at the corners that bound the analog side."
+      description: "An ideal analog model agrees with the cell it stands for, when the workspace holds that cell. Every top-level measure inside its bound, at typical and on the post-layout views at the corners that bound the analog side."
     boundary:
       phase: P3
       tool: boundary

@@ -423,8 +423,9 @@ gate_inputs:
     split:    [interface, digital_side_spec, analog_side_spec, digital_spec,
                digital_cdc, analog_spec]
     # the bench simulates the released RTL and the sized analog netlist; its
-    # analog model (ideal or transistor .sp) lives in tb/. A calibrated
-    # model's source has no file of its own until model_check (#107) lands.
+    # analog model (ideal or transistor .sp) lives in tb/, with the bench
+    # that compares an ideal one with the cell (#107), so an edit to the
+    # model, the cell, its sizing or its models stales the comparison too.
     # #208: the bench runs through the tile's pad frame, built from the
     # digital spec.yaml (ports, tt_pins, pad reset latency) and the analog
     # spec.yaml's `top` (the macro model's name).

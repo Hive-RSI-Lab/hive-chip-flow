@@ -425,6 +425,12 @@ FIXER_HINTS: dict[str, str] = {
     # setup it was given. cosim_corner_no_result stays unmapped ("review"):
     # a build, a timeout or an extraction with no netlist are different fixes
     "cosim_corner_not_applied": "testbench",
+    # cosim's model comparison: the declaration or its bench is what is
+    # short. model_off_cell stays unmapped ("review"): the model or the cell
+    # may be the wrong one; so does model_check_no_result
+    "model_not_compared": "testbench",
+    "model_port_unchecked": "testbench",
+    "model_measure_loose": "testbench",
 }
 
 # Kinds built at run time from a prefix (simlib.engine_error_violations:

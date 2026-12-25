@@ -48,7 +48,7 @@ def make_ws(tmp_path: Path, name="ws", kind="transistor", corners=None,
         bench["corners"] = corners
     _w(ws / "tb" / "cosim_bench.json", json.dumps(bench))
     _w(ws / "tb" / "bounds.json", json.dumps({"m": {"min": 0, "max": 1}}))
-    _w(ws / "tb" / "a.sp", "* wrapper\n")
+    _w(ws / "tb" / "a.sp", ".subckt wrap\nxblk blk_a\n.ends\n")
     _w(ws / "tb" / "top.v", "module top; endmodule\n")
     _w(ws / "tb" / "test_top.py", "SPICE = 'a.sp'\n")
     if spec:
@@ -550,7 +550,7 @@ def ring_ws(tmp_path: Path, corners: dict) -> Path:
     (ws / "tb" / "ring5.sp").write_text(RING_WRAPPER, encoding="utf-8")
     bench = json.loads((ws / "tb/cosim_bench.json").read_text())
     (ws / "tb/cosim_bench.json").write_text(json.dumps(
-        {**bench, "corners": corners}))
+        {**bench, "analog_kind": "transistor", "corners": corners}))
     test = ws / "tb" / "test_ring_osc_div.py"
     text = test.read_text(encoding="utf-8")
     text = text.replace("v(x1.", "v(x1.x0.").replace(

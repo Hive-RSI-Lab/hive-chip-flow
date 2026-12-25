@@ -54,6 +54,161 @@
   ],
   "ngspice_signatures": [],
   "ic_ignored_nodes": [],
+  "model_check": {
+   "owed": true,
+   "compared": true,
+   "bench": "tb/r2r_ideal_model_check.cir",
+   "model": "tb/r2r_ideal.sp",
+   "cell": "r2r_dac_analog",
+   "netlist": "analog/netlist/r2r_dac_analog.cir",
+   "corner": "tt",
+   "vdd": 3.3,
+   "tied_pins": {},
+   "measures": {
+    "w0": {
+     "model": 0.0128906,
+     "cell": 0.0127883,
+     "diff": 0.00010229999999999961,
+     "allowed": 0.000255766,
+     "pct": 2.0,
+     "of": "w0",
+     "ok": true
+    },
+    "w1": {
+     "model": 0.0257813,
+     "cell": 0.0255938,
+     "diff": 0.00018750000000000017,
+     "allowed": 0.000511876,
+     "pct": 2.0,
+     "of": "w1",
+     "ok": true
+    },
+    "w2": {
+     "model": 0.0515625,
+     "cell": 0.0512306,
+     "diff": 0.0003318999999999961,
+     "allowed": 0.001024612,
+     "pct": 2.0,
+     "of": "w2",
+     "ok": true
+    },
+    "w3": {
+     "model": 0.103125,
+     "cell": 0.102552,
+     "diff": 0.0005729999999999902,
+     "allowed": 0.00205104,
+     "pct": 2.0,
+     "of": "w3",
+     "ok": true
+    },
+    "w4": {
+     "model": 0.20625,
+     "cell": 0.205288,
+     "diff": 0.0009619999999999906,
+     "allowed": 0.00410576,
+     "pct": 2.0,
+     "of": "w4",
+     "ok": true
+    },
+    "w5": {
+     "model": 0.4125,
+     "cell": 0.410958,
+     "diff": 0.0015419999999999878,
+     "allowed": 0.00821916,
+     "pct": 2.0,
+     "of": "w5",
+     "ok": true
+    },
+    "w6": {
+     "model": 0.825,
+     "cell": 0.822765,
+     "diff": 0.002234999999999987,
+     "allowed": 0.0164553,
+     "pct": 2.0,
+     "of": "w6",
+     "ok": true
+    },
+    "w7": {
+     "model": 1.65,
+     "cell": 1.6479,
+     "diff": 0.0020999999999999908,
+     "allowed": 0.032958,
+     "pct": 2.0,
+     "of": "w7",
+     "ok": true
+    },
+    "t_rise": {
+     "model": 1.30907e-07,
+     "cell": 1.32683e-07,
+     "diff": -1.7760000000000021e-09,
+     "allowed": 6.63415e-09,
+     "pct": 5.0,
+     "of": "t_rise",
+     "ok": true
+    }
+   },
+   "ports_seen": {
+    "dac_code_0": [
+     "w0"
+    ],
+    "dac_code_1": [
+     "w1"
+    ],
+    "dac_code_2": [
+     "w2"
+    ],
+    "dac_code_3": [
+     "w3"
+    ],
+    "dac_code_4": [
+     "w4"
+    ],
+    "dac_code_5": [
+     "w5"
+    ],
+    "dac_code_6": [
+     "w6"
+    ],
+    "dac_code_7": [
+     "t_rise",
+     "w7"
+    ],
+    "vout": [
+     "t_rise",
+     "w0",
+     "w1",
+     "w2",
+     "w3",
+     "w4",
+     "w5",
+     "w6",
+     "w7"
+    ],
+    "vdd": [
+     "t_rise",
+     "w0",
+     "w1",
+     "w2",
+     "w3",
+     "w4",
+     "w5",
+     "w6",
+     "w7"
+    ],
+    "vss": [
+     "t_rise",
+     "w0",
+     "w1",
+     "w2",
+     "w3",
+     "w4",
+     "w5",
+     "w6",
+     "w7"
+    ]
+   },
+   "unchecked_ports": {}
+  },
   "pad": {
    "block": "r2r_dac_ideal",
    "pins": [
@@ -101,7 +256,7 @@
  },
  "inputs_at_start": {
   "interface": "json_canonical:02469e30056c34cd354de06bbb7104b375d3d33b0c7a4c543cc917934852383d",
-  "tb": "dir_text:161fa878cdbb82747f9fe8a8058e1a2756dde08873f6dc83567fb601d6c6194f",
+  "tb": "dir_text:afe92c741d27fb33afbf9601612433bcef555af6c223771574fa32c02029ecb7",
   "digital_rtl": "dir_text:860c50b565f75723f1b0e83db10b1d3a1344384904f2517c97529b5b50baee13",
   "digital_spec": "json_canonical:735b21a65d8c17b04ed8d5ffdcdff6568e85a93e4897d269f32f745cff7a2090",
   "analog_spec": "json_canonical:81a27be9e42c68d2de12f78e6c5f926b7b0d1d418a6b0265881a970b88fcef47",
@@ -111,6 +266,6 @@
   "pdk_models": "dir_text:84e0f27991c27acae27ec5243fd0d1587f7bfb2655e802ed0eb92a811cf5f7f8"
  },
  "strength_at_start": 0,
- "recorded_ts": "2026-12-21T20:26:50",
- "attempts": 29
+ "recorded_ts": "2026-12-25T15:38:12",
+ "attempts": 30
 }

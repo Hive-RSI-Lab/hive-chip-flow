@@ -16,11 +16,55 @@ this image. `docs/spikes/dcosim.md` says why and records the choice
 - A bench that writes `reports/cosim_measures.json` BEFORE any assertion
   can raise: every bounded measure, `digital_toggles` backed by that many
   `edge_times_ns`, and `spice_time_reached_ns`.
+- For an `ideal` model of a cell the analog side has: a `model_check`, below.
 - For a transistor-level top, a bench that runs at a corner:
   `tb/`'s `analog_netlist` is a thin wrapper that instantiates the cell,
   the bench applies `cosimlib.corner_setup()` when it is not None (its
   `lines` go into the deck, the cell's `.include` among them), and it adds
   `cosimlib.corner_evidence(setup)` to its measures.
+
+## The model comparison
+
+An `ideal` bench proves the top against a model, so the gate first compares
+that model with the cell in `analog/netlist/`. Declare it in
+`tb/cosim_bench.json`:
+
+```json
+"model_check": {
+  "bench": "my_model_check.cir",
+  "cell": "my_dac",
+  "pins": {"code[0]": "code_0", "code[1]": "code_1"},
+  "tolerance": {"vout_01": {"pct": 2, "of": "vout_00"}, "t_half": {"pct": 5}},
+  "unchecked_ports": {"en": "tied high in this top"}
+}
+```
+
+- `bench` is an ngspice deck in `tb/` with `sim_run.py`'s placeholders. It
+  instantiates `model_check_dut`, its pins in the model's order, and the gate
+  puts the model and then the cell behind that name. It must take the supply
+  from `{{VDD}}`, and `{{SIZING}}` when the cell has a sizing file.
+  `corpus/msde/dac_tile/tb/dac_tile_model_check.cir` is one to copy.
+- `cell` is a `.subckt` in one file of `analog/netlist/`. Add `model` when the
+  model's own file holds several and it is not clear which is the top.
+- `pins` maps each cell pin to a model port. A pin the model does not have goes
+  to `"0"` for ground, `"supply"` for the nominal supply or `"open"`. A pin
+  with the same name on both sides needs no line.
+- `tolerance` names every measure to compare. `pct` is at most 10, of the
+  cell's own value or of the cell's value of the measure `of` names.
+- Each model port is then cut off in turn, and a port whose loss moves nothing
+  further than its tolerance is a finding, unless `unchecked_ports` gives the
+  reason. So load the outputs and time an edge: a bench that reads levels only
+  does not see an output resistance.
+- Those same runs show how far each measure can move. An allowance over a fifth
+  of that is a finding too, so `of` has to name a measure of the same unit and
+  size. The gate does not read units.
+- Time an edge from the input that starts it: `meas tran t trig v(in) ... targ
+  v(out) ...`. A crossing counted from t = 0 (`when`, `trig at=0`) is a finding,
+  unless a `let` takes the edge's own time off it.
+
+The comparison runs at tt, 27 C and the nominal supply, on what you declare. It
+does not say the model holds at another corner. Without a cell in
+`analog/netlist/` nothing is compared, and the facts say so.
 
 ## The corner runs
 

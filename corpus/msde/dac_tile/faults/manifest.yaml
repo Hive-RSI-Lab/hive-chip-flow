@@ -35,6 +35,11 @@ faults:
     gate: cosim
     plant: plant_cosim_unframed.py
     expect: {status: refused, error: "cosim_top_unframed"}
+  # #107: the model's levels stay inside the bench's bounds, its speed is off
+  - name: cosim_model_off_cell
+    gate: cosim
+    plant: plant_cosim_model_off_cell.py
+    expect: {status: fail, kind: model_off_cell}
   - name: boundary_switch_ratioed_past_vil
     gate: boundary
     plant: plant_boundary_threshold.py
