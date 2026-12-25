@@ -1,4 +1,4 @@
-# em_wire_over / em_cut_over / em_res_body_over / em_res_contact_over (em_ir)
+# em_wire_over / em_cut_over / em_net_unsplit / em_res_body_over / em_res_contact_over (em_ir)
 
 Also their transient forms, `em_<x>_rms_over` and `em_<x>_peak_over`.
 
@@ -22,6 +22,18 @@ The limits are never edited per block. Fix the layout generator.
   a poly contact). Draw more cuts there, or move part of the current to a
   second array. The count is the GDS's own: one drawn cut is one cut.
 
+- **em_net_unsplit**: magic drew this net in one piece, with no wire
+  resistor, so the gate followed its current over the GDS instead. The
+  message names the net and the wire or cut array over its limit, with its
+  box in um; `spots` lists the others on the same net. Widen that wire or
+  draw more cuts there, as above. The current is taken high where the
+  layout does not settle it: a wire or via on a loop is charged with the
+  net's whole current, and the message says so. Two via arrays more than
+  0.5 um apart that join the same two shapes are such a loop: draw them as
+  one array. Put the net's label where the current enters, since
+  a contact is charged with what lies on the side away from the label.
+  When the message says the net cannot be followed on the GDS, it says why
+  (a device it found no contact for, say): fix that first.
 - **em_res_body_over**: a PDK poly resistor's body carries more than its
   DRM limit per um of drawn width (PRES.8, LRES.8, HRES.11, PL.10: 1 mA/um).
   Widen the resistor and lengthen it in step so its value holds, or split

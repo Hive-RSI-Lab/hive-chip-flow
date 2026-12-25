@@ -1,0 +1,452 @@
+"""engine/lib/emwhole.py and the em_ir gate's `em_net_unsplit` (issue #710):
+the taps put into the netlist, the drawn net's cut arrays and narrow lines,
+and what each is charged. klayout's Python module draws and traces the
+layouts, no magic or ngspice runs, but for the slow tests at the end: the
+whole gate on the DAC tile's analog block."""
+from __future__ import annotations
+
+import re
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+REPO = Path(__file__).resolve().parents[1]
+ENGINE = REPO / "engine"
+sys.path.insert(0, str(ENGINE / "scripts"))
+sys.path.insert(0, str(ENGINE / "lib"))
+
+import check_analog_em_ir as gate  # noqa: E402
+import checklib  # noqa: E402
+import emirlib  # noqa: E402
+import emwhole  # noqa: E402
+import faults  # noqa: E402
+import layoutlib  # noqa: E402
+
+LIM = emirlib.load_limits()
+
+PEX = """\
+* extracted
+.subckt top in out vdd vss
+X0 mid in vss.t0 vss.t1 nfet_03v3 ad=1p pd=2u as=1p
++ ps=2u w=2u l=0.5u
+X1 vdd in mid vdd pfet_03v3 w=4u l=0.5u
+X2 mid out.t0 vss.t2 ppolyf_u_1k r_width=2u r_length=10u
+R0 vss.t0 vss.n0 0.5
+R1 vss.t1 vss.n0 0.5
+R2 vss.t2 vss.n0 0.5
+R3 vss.n0 vss 0.5
+R4 out.t0 out 0.5
+C0 mid vss 1f
+.ends
+"""
+
+
+def _taps(text=PEX):
+    return emwhole.tap(text, "top", emirlib.subckt_resistors(text, "top"), LIM)
+
+
+# --- the netlist -------------------------------------------------------------
+
+def test_every_terminal_on_a_whole_net_gets_its_own_source():
+    text, taps = _taps()
+    assert taps.nets() == ["in", "mid", "vdd"]          # vss, out are split
+    mid = [t for t in taps.taps if t.net == "mid"]
+    assert [t.key[0] for t in mid if t.key] == [
+        "nfet_03v3", "pfet_03v3", "ppolyf_u_1k"]
+    # gates and bulks carry current with no place of their own
+    assert all(t.key is None for t in taps.taps if t.net == "in")
+    assert [t.key is None for t in taps.taps
+            if t.net == "vdd"] == [False, True]
+    lines = text.splitlines()
+    dev = next(ln for ln in lines if ln.startswith("X0 ")).split()
+    src = next(ln for ln in lines if ln.startswith(f"{mid[0].src} ")).split()
+    assert src[1] == "mid" and src[2] == dev[1] and src[3] == "0"
+    assert dev[3:5] == ["vss.t0", "vss.t1"] and "ps=2u" in dev
+    # the wire capacitance of mid sits behind a source of its own
+    cap = next(ln for ln in lines if ln.startswith("C0 ")).split()
+    assert cap[2:] == ["vss", "1f"]
+    src = next(ln for ln in lines if ln.split()[2:3] == [cap[1]]).split()
+    assert src[1] == "mid"
+    assert [t.key for t in mid if t.src == src[0]] == [None]
+    # nothing else of the netlist moves
+    kept = [ln for ln in PEX.splitlines() if ln[:1] in "R.*"]
+    assert [ln for ln in lines if ln[:1] in "R.*"] == kept
+
+
+def test_a_diode_on_a_whole_net_is_counted():
+    """magic writes a diode as a D card. Its current has no place of its
+    own, so it is added to every spot."""
+    text, taps = _taps(PEX.replace(
+        "C0 mid", "D0 vss.t0 mid diode_nd2ps_03v3 pj=4u area=1p\nC0 mid"))
+    dio = next(ln for ln in text.splitlines() if ln.startswith("D0 ")).split()
+    assert dio[1] == "vss.t0" and dio[3:] == [
+        "diode_nd2ps_03v3", "pj=4u", "area=1p"]
+    src = next(ln for ln in text.splitlines()
+               if ln.startswith("vemw") and ln.split()[2] == dio[2]).split()
+    assert [(t.net, t.key) for t in taps.taps if t.src == src[0]] == [
+        ("mid", None)]
+
+
+def test_a_card_of_an_unknown_kind_is_refused():
+    with pytest.raises(emirlib.EmirError, match="has the card B1"):
+        _taps(PEX.replace("C0 mid", "B1 mid vss i=1m\nC0 mid"))
+
+
+def test_a_netlist_with_no_whole_net_is_left_as_it_is():
+    split = PEX.replace(".ends", "R5 mid x 1\nR6 in y 1\nR7 vdd z 1\n.ends")
+    text, taps = _taps(split)
+    assert not taps.taps
+    assert text.split() == split.replace("\n+", "").split()
+
+
+def test_a_terminal_with_no_current_is_refused():
+    _text, taps = _taps()
+    with pytest.raises(emirlib.EmirError, match="no current for vemw0"):
+        taps.currents("xdut", {}.get)
+
+
+def test_whole_current_is_the_larger_of_in_and_out_at_each_timepoint():
+    rows = [(None, np.array([1.0, -1.0])), (None, np.array([2.0, 0.5])),
+            (None, np.array([-1.0, 0.0]))]
+    assert list(emwhole.whole_current(rows)) == [3.0, 1.0]
+    assert float(emwhole.whole_current([(None, 2.0), (None, -3.0)])) == 3.0
+
+
+def test_plain_bound_is_one_poly_contact():
+    assert emwhole.plain_ratio(0.14e-3, LIM) == pytest.approx(1.0)
+
+
+# --- the drawn net -----------------------------------------------------------
+
+GDS = {"comp": (22, 0), "poly2": (30, 0), "res": (110, 5), "contact": (33, 0),
+       "metal1": (34, 0), "via1": (35, 0), "metal2": (36, 0)}
+KEY_A = ("nfet_03v3", "ga", frozenset(("mid", "s")), 500, 2000)
+KEY_B = ("nfet_03v3", "gb", frozenset(("mid", "t")), 500, 2000)
+
+
+def _drawn(tmp_path, *shapes, cuts=3, label=None):
+    """Two fets, drains on net `mid`: a's at x 0.5-1.5, b's at 10-11, each
+    with a column of `cuts` contacts under its own metal1 pad. `shapes`
+    (layer, box um) are the wiring between the pads; `label` (x, y um) is
+    where the net's name is on metal1."""
+    import klayout.db as kdb
+
+    ly = kdb.Layout()
+    ly.dbu = 0.001
+    top = ly.create_cell("top")
+
+    def box(layer, *um):
+        top.shapes(ly.layer(*GDS[layer])).insert(kdb.DBox(*um))
+
+    for x, side in ((0.0, 1), (11.5, -1)):          # gate edge, drain side
+        def span(a, b):
+            return sorted((x + side * a, x + side * b))
+        for layer, a, b, y0, y1 in (("comp", -1.5, 1.5, 0, 2),
+                                    ("poly2", -.5, 0, -.3, 2.3),
+                                    ("metal1", .4, 1.4, 0, 2)):
+            lo, hi = span(a, b)
+            box(layer, lo, y0, hi, y1)
+        for k in range(cuts):
+            cx, cy = x + side * 0.9, 0.4 + 0.5 * k
+            box("contact", cx - .11, cy - .11, cx + .11, cy + .11)
+    for layer, um in shapes:
+        box(layer, *um)
+    if label:
+        top.shapes(ly.layer(34, 10)).insert(kdb.DText("MID", *label))
+    path = tmp_path / "top.gds"
+    ly.write(str(path))
+    ext = ("scale 1000 1 0.5\n"
+           'device msubckt nfet_03v3 -100 0 -99 1 l=100 w=400 "vss" "ga" 200 0'
+           ' "s" 400 0 "mid" 400 0\n'
+           'device msubckt nfet_03v3 2300 0 2301 1 l=100 w=400 "vss" "gb"'
+           ' 200 0 "mid" 400 0 "t" 400 0\n')
+    return emwhole.Tracer(path, "top", ext, "mid 100 100 m1\n", LIM)
+
+
+def _judge(tracer, i, weights=None, back=None):
+    """`i` in at a's drain and out at b's (or `back`)."""
+    rows = [(emwhole.Tap("mid", "vemw0", KEY_A), i),
+            (emwhole.Tap("mid", "vemw1", KEY_B), -i if back is None else back)]
+    amps = emwhole.stat(emwhole.whole_current(rows), weights, LIM)
+    spots = tracer.spots("mid", {KEY_A: 1, KEY_B: 1}, amps)
+    return emwhole.judge(rows, spots, weights, LIM)
+
+
+def _over(rated):
+    return [(s.layer, s.cuts, s.width_um) for r, _i, s in rated if r > 1]
+
+
+WIDE = ("metal1", (1.0, 0.5, 10.5, 1.5))
+
+
+def test_a_wide_wire_and_enough_cuts_pass(tmp_path):
+    rated = _judge(_drawn(tmp_path, WIDE), 0.5e-3)
+    assert not _over(rated)
+    ratio, amps, spot = rated[0]
+    assert spot.layer == "contact_comp" and spot.cuts == 3
+    assert ratio == pytest.approx(0.5 / (3 * 0.18)) and amps == 0.5e-3
+
+
+def test_a_neck_in_the_wire_is_found_at_its_width(tmp_path):
+    t = _drawn(tmp_path, ("metal1", (1, .5, 5, 1.5)),
+               ("metal1", (5, .8, 6, 1.2)), ("metal1", (6, .5, 10.5, 1.5)))
+    assert not _over(_judge(t, 0.26e-3))              # 0.4 um takes 0.268 mA
+    rated = _judge(t, 0.3e-3)
+    assert _over(rated) == [("metal1", None, 0.4)]
+    assert rated[0][0] == pytest.approx(0.3 / (0.4 * 0.67))
+    assert rated[0][2].box[1] == 0.8 and rated[0][2].box[3] == 1.2
+
+
+def test_a_neck_at_a_shared_corner_is_found(tmp_path):
+    """Two 1 um wires that overlap in a 0.2 um square at their corners: no
+    upright or level line there is that short."""
+    t = _drawn(tmp_path, ("metal1", (1, .5, 5.2, 1.5)),
+               ("metal1", (5, 1.3, 9, 2.3)), ("metal1", (8, .5, 10.5, 2.3)))
+    over = _over(_judge(t, 0.25e-3))
+    assert over and min(w for _l, _c, w in over) <= 0.2 * 2 ** .5 + 1e-3
+
+
+def test_a_thin_stub_off_the_current_path_is_not_charged(tmp_path):
+    t = _drawn(tmp_path, WIDE, ("metal1", (5, 1.4, 5.3, 6)))
+    assert not _over(_judge(t, 0.5e-3))
+
+
+def test_a_single_via_in_series_is_found(tmp_path):
+    left, right = ("metal1", (1, .5, 4, 1.5)), ("metal1", (7, .5, 10.5, 1.5))
+    m2 = ("metal2", (3, .5, 8, 1.5))
+    one = [("via1", (3.4, .87, 3.66, 1.13))]
+    two = [("via1", (7.3, y, 7.56, y + .26)) for y in (.6, 1.12)]
+    t = _drawn(tmp_path, left, right, m2, *one, *two)
+    assert not _over(_judge(t, 0.17e-3))
+    rated = _judge(t, 0.3e-3)
+    assert _over(rated) == [("via1", 1, None)]
+    assert rated[0][0] == pytest.approx(0.3 / 0.18)
+
+
+def test_a_current_with_no_place_is_added_to_every_spot(tmp_path):
+    """0.1 mA between a and b fits the 0.4 um neck; a diode's 0.3 mA beside
+    it does not, whichever way it flows."""
+    t = _drawn(tmp_path, ("metal1", (1, .5, 5, 1.5)),
+               ("metal1", (5, .8, 6, 1.2)), ("metal1", (6, .5, 10.5, 1.5)),
+               label=(3, 1))
+    i, placed = 0.1e-3, {KEY_A: 1, KEY_B: 1}
+    rows = [(emwhole.Tap("mid", "vemw0", KEY_A), i),
+            (emwhole.Tap("mid", "vemw1", KEY_B), -i)]
+    for loose, over in ((0.0, False), (0.3e-3, True), (-0.3e-3, True)):
+        have = [*rows, (emwhole.Tap("mid", "vemw2", None), loose)]
+        amps = emwhole.stat(emwhole.whole_current(have), None, LIM)
+        rated = emwhole.judge(have, t.spots("mid", placed, amps), None, LIM)
+        assert (("metal1", None, 0.4) in _over(rated)) is over, loose
+        if over:
+            assert rated[0][1] == pytest.approx(0.4e-3)
+
+
+@pytest.mark.parametrize("name", ["ndif", "mvndif", "mvpdif", "mvndc"])
+def test_a_net_magic_places_on_diffusion_is_found(tmp_path, name):
+    t = _drawn(tmp_path, WIDE)
+    t.nodes["mid"] = (1.2, 0.2, name)            # a's drain
+    assert t.spots("mid", {KEY_A: 1, KEY_B: 1}, 1e-3)
+
+
+def test_a_loop_is_charged_with_the_whole_current(tmp_path):
+    """Two single vias far apart each side: how the two paths share is not
+    worked out, so each is taken to carry it all."""
+    left, right = ("metal1", (1, -3, 4, 5)), ("metal1", (7, -3, 10.5, 5))
+    arms = [s for y in (-2, 4) for s in (
+        ("metal2", (3, y - .5, 8, y + .5)),
+        ("via1", (3.4, y - .13, 3.66, y + .13)),
+        ("via1", (7.4, y - .13, 7.66, y + .13)))]
+    rated = _judge(_drawn(tmp_path, left, right, *arms), 0.3e-3)
+    assert _over(rated) == [("via1", 1, None)] * 4
+    assert all(s.sides is None for r, _i, s in rated if r > 1)
+
+
+def test_the_net_pin_takes_what_the_terminals_leave(tmp_path):
+    """b takes a third of what a puts in, the rest leaves by the pin: a's
+    contacts and the neck between are held to a's current."""
+    t = _drawn(tmp_path, ("metal1", (1, .5, 5, 1.5)),
+               ("metal1", (5, .8, 6, 1.2)), ("metal1", (6, .5, 10.5, 1.5)))
+    rated = _judge(t, 0.3e-3, back=-0.1e-3)
+    assert _over(rated) == [("metal1", None, 0.4)]
+    assert rated[0][1] == pytest.approx(0.3e-3)
+
+
+def test_a_spot_is_charged_with_the_side_the_label_is_not_on(tmp_path):
+    """a puts in 0.5 mA and b takes 0.02 mA: the rest leaves by the pin.
+    Past the pin, b's single contact and the 0.4 um neck before it carry
+    b's current only; with the pin at b's end the neck carries a's."""
+    neck = (("metal1", (1, .5, 5, 1.5)), ("metal1", (5, .8, 6, 1.2)),
+            ("metal1", (6, .5, 10.5, 1.5)))
+    at_a = _drawn(tmp_path, *neck, label=(3, 1))
+    assert not _over(_judge(at_a, 0.5e-3, back=-0.02e-3))
+    for label in ((8, 1), (5.5, 1), None):    # past it, in it, no label
+        t = _drawn(tmp_path, *neck, label=label)
+        assert ("metal1", None, 0.4) in _over(
+            _judge(t, 0.5e-3, back=-0.02e-3)), label
+    # current past the pin is still charged
+    assert ("metal1", None, 0.4) in _over(_judge(at_a, 0.0, back=-0.5e-3))
+
+
+def test_a_transient_is_held_to_the_pulsed_rules(tmp_path):
+    t = _drawn(tmp_path, ("metal1", (1, .5, 5, 1.5)),
+               ("metal1", (5, .8, 6, 1.2)), ("metal1", (6, .5, 10.5, 1.5)))
+    time = np.linspace(0, 1e-6, 2001)
+    w = emirlib.trapezoid_weights(time)
+    pulse = np.where(time < 0.05e-6, 1.0, 0.0)
+    assert not _over(_judge(t, 0.1e-3 * pulse, w))
+    assert _over(_judge(t, 5e-3 * pulse, w))
+
+
+def test_what_cannot_be_followed_is_refused(tmp_path):
+    t = _drawn(tmp_path, WIDE)
+    with pytest.raises(emirlib.EmirError, match="has 2 nfet_03v3"):
+        t.spots("mid", {KEY_A: 2, KEY_B: 1}, 1e-3)
+    with pytest.raises(emirlib.EmirError, match="no place on a wire"):
+        t.spots("nowhere", {}, 1e-3)
+    cut = _drawn(tmp_path, ("metal1", (1, .5, 4, 1.5)))     # b is not joined
+    with pytest.raises(emirlib.EmirError, match="touches 0 pieces"):
+        cut.spots("mid", {KEY_A: 1, KEY_B: 1}, 1e-3)
+
+
+# --- the gate ----------------------------------------------------------------
+
+def _gate(tracer, i, weights=None):
+    rows = {"mid": [(emwhole.Tap("mid", "vemw0", KEY_A), i),
+                    (emwhole.Tap("mid", "vemw1", KEY_B), -i)],
+            "in": [(emwhole.Tap("in", "vemw2", None), 1e-12 * i)]}
+    return gate.check_unsplit("ff", rows, lambda: tracer, LIM, "x.gds", "top",
+                              weights)
+
+
+def test_the_finding_names_the_net_its_current_and_the_spot(tmp_path):
+    t = _drawn(tmp_path, ("metal1", (1, .5, 5, 1.5)),
+               ("metal1", (5, .8, 6, 1.2)), ("metal1", (6, .5, 10.5, 1.5)))
+    v, facts = _gate(t, 0.3e-3)
+    assert len(v) == 1
+    text = str(v[0])
+    assert "em_net_unsplit" in text and "net mid @ ff" in text
+    assert "0.3 mA" in text and "0.4 um wide metal1" in text
+    assert [(f["net"], f["traced"]) for f in facts] == [("mid", True)]
+
+
+def test_a_net_inside_the_plain_bound_passes_without_the_layout():
+    v, facts = _gate(None, 0.1e-3)
+    assert not v and facts == [{"net": "mid", "mA": 0.1, "traced": False,
+                                "ratio": pytest.approx(0.1 / 0.14, abs=1e-4)}]
+
+
+def test_a_net_that_cannot_be_followed_is_a_finding(tmp_path):
+    t = _drawn(tmp_path, ("metal1", (1, .5, 4, 1.5)))
+    v, facts = _gate(t, 0.3e-3)
+    assert len(v) == 1 and "cannot be followed on the GDS" in str(v[0])
+    assert "touches 0 pieces" in facts[0]["untraced"]
+
+
+# --- the gate on a real block ------------------------------------------------
+
+LINK = ("LINK = 0.5\n", "LINK = 0.38\n")
+N0_ONE_CUT = (
+    'rail_via(top, *centre(rows[k]["b"]), "via1", ("metal1", "metal2"),\n'
+    '                 along="y")\n', 'via12(top, *centre(rows[k]["b"]))\n')
+ONE_CUT = ("RAIL_CUTS = 3\n", "RAIL_CUTS = 1\n")
+
+
+def _merge(monkeypatch, net):
+    """Every extraction from here on has `net` back in one node: its wire
+    resistors dropped, its pieces renamed to it."""
+    real = layoutlib.run_magic_extract
+    piece = re.compile(rf"(?<!\S){re.escape(net)}\.[tn]\d+(?!\S)")
+    dropped = []
+
+    def merged(*args, **kwargs):
+        spice, log = real(*args, **kwargs)
+        lines = []
+        for line in Path(spice).read_text(encoding="utf-8").splitlines():
+            line = piece.sub(net, line)
+            tok = line.split()
+            if tok and tok[0][0] in "Rr" and tok[1] == tok[2] == net:
+                dropped.append(line)
+            else:
+                lines.append(line)
+        Path(spice).write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return spice, log
+
+    monkeypatch.setattr(layoutlib, "run_magic_extract", merged)
+    return dropped
+
+
+def _dac_tile(tmp_path, *edits):
+    """(findings, {net: its worst unsplit_nets row}) of the em_ir gate on the
+    DAC tile's analog block, its generator edited."""
+    ws = faults.make_scratch_workspace(
+        tmp_path, REPO / "corpus" / "msde" / "dac_tile", "msde", "dac_tile")
+    gen = ws / "analog" / "layout" / "gen_dac_tile_analog.py"
+    text = gen.read_text(encoding="utf-8")
+    for old, new in edits:
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+    gen.write_text(text, encoding="utf-8")
+    payload, _code = gate.run(["--workspace", str(ws / "analog"),
+                               "--block", "dac_tile_analog"])
+    nets: dict = {}
+    for corner in payload["by_corner"].values():
+        for row in corner["unsplit_nets"]:
+            if row["ratio"] >= nets.get(row["net"], row)["ratio"]:
+                nets[row["net"]] = row
+    return payload["violations"], nets
+
+
+@pytest.mark.slow
+def test_the_dac_tile_passes_and_names_the_nets_magic_left_whole(tmp_path):
+    found, nets = _dac_tile(tmp_path)
+    assert found == []
+    assert nets["a_5218_2838"]["traced"] and nets["a_1674_3230"]["traced"]
+
+
+@pytest.mark.slow
+def test_a_thin_link_and_a_single_via_on_whole_nets_fail_by_name(tmp_path):
+    """The tile as first drawn. Every other rule passed it: magic gives
+    neither net a wire resistor."""
+    found, _nets = _dac_tile(tmp_path, LINK, N0_ONE_CUT)
+    assert {v["kind"] for v in found} == {"em_net_unsplit"}
+    assert {v["net"]: v["layer"] for v in found} == {
+        "a_5218_2838": "via1", "a_1674_3230": "metal1"}
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("edits, over", [((), False), ((ONE_CUT,), True)])
+def test_a_supply_net_merged_back_is_judged_on_its_drawing(
+        tmp_path, monkeypatch, edits, over):
+    """vss carries more than one cut takes. As one node it is named either
+    way, and fails only where the drawing has the one cut."""
+    dropped = _merge(monkeypatch, "vss")
+    found, nets = _dac_tile(tmp_path, *edits)
+    assert dropped and nets["vss"]["traced"]
+    assert ("vss" in {v.get("net") for v in found
+                      if v["kind"] == "em_net_unsplit"}) is over
+    if not over:
+        assert found == []
+
+
+@pytest.mark.slow
+def test_findings_of_both_benches_reach_the_gates_result(
+        tmp_path, monkeypatch):
+    """The ota has an operating-point and a transient bench: a finding of
+    either one fails the gate."""
+    ws = faults.make_scratch_workspace(
+        tmp_path, REPO / "corpus" / "ade" / "ota", "ade", "ota")
+    real = gate.check_unsplit
+
+    def planted(corner, currents, tracer, limits, gds, cell, weights=None):
+        _v, facts = real(corner, currents, tracer, limits, gds, cell, weights)
+        bench = "op" if weights is None else "tran"
+        return [checklib.violation(
+            "em_ir", "error", str(gds), cell, "em_net_unsplit",
+            ["n", corner], "planted", "emirlib", bench=bench)], facts
+
+    monkeypatch.setattr(gate, "check_unsplit", planted)
+    payload, out = gate.run(["--workspace", str(ws), "--block", "ota"])
+    assert {v.get("bench") for v in payload["violations"]} == {"op", "tran"}
+    assert checklib.emit(payload, out) == 1
