@@ -18,6 +18,20 @@ sys.path.insert(0, str(REPO / "engine" / "lib"))
 import layoutlib  # noqa: E402
 
 
+# extresist's .res.ext of layoutlib.SPLIT_PROBE when it split the wire
+PROBE_SPLIT = """scale 1000 1 0.5
+rnode "wire.t0" 0 2.03909 6370 100 0
+rnode "wire.t1" 0 0.997 230 100 0
+rnode "wire" 0 7.67498 2000 60 0
+resist "wire" "wire.t1" 11.355
+resist "wire" "wire.t0" 15.855
+"""
+
+
+def write_split_probe(work):
+    (work / "cf_split_probe.res.ext").write_text(PROBE_SPLIT)
+
+
 def test_drc_layer_of_known_prefixes():
     assert layoutlib.drc_layer_of("DF.14_LV") == "comp"
     assert layoutlib.drc_layer_of("CO.10") == "contact"
@@ -228,6 +242,7 @@ def test_parasitic_extraction_sets_thresholds_after_ext2spice_lvs(tmp_path, monk
         seen["tcl"] = stdin_text.splitlines()
         (tmp_path / "top.ext").write_text("tech gf180mcuD\n")
         (tmp_path / "top.res.ext").write_text("scale 1000 1 0.5\n")
+        write_split_probe(tmp_path)
         (tmp_path / "top.pex.spice").write_text(".subckt top\n.ends\n")
         return FakeProc()
 
@@ -251,6 +266,7 @@ def test_parasitic_extraction_sets_extresist_mindelay_0(tmp_path, monkeypatch):
         seen["tcl"] = stdin_text.splitlines()
         (tmp_path / "top.ext").write_text("tech gf180mcuD\n")
         (tmp_path / "top.res.ext").write_text("scale 1000 1 0.5\n")
+        write_split_probe(tmp_path)
         (tmp_path / "top.pex.spice").write_text(".subckt top\n.ends\n")
         return FakeProc()
 
@@ -274,6 +290,7 @@ def test_parasitic_extraction_hands_the_mim_passes_absolute_paths(tmp_path, monk
     def fake(args, cwd=None, timeout=None, stdin_text=None, **kw):
         (work / "top.ext").write_text("tech gf180mcuD\nstyle ngspice()\n")
         (work / "top.res.ext").write_text("scale 1000 1 0.5\n")
+        write_split_probe(work)
         (work / "top.pex.spice").write_text(".subckt top\n.ends\n")
         return FakeProc()
 
@@ -505,6 +522,7 @@ def test_parasitic_extraction_labels_unlabelled_nets_before_extresist(
                 fixture_text("named.res.ext"))
             (tmp_path / "top.pex.spice").write_text(
                 fixture_text("named.pex.spice"))
+            write_split_probe(tmp_path)
         return FakeProc()
 
     monkeypatch.setattr(layoutlib, "run_eda", fake)
@@ -530,6 +548,7 @@ def test_parasitic_extraction_refuses_a_netlist_that_lost_couplings(
             fixture_text("unlabelled.res.ext"))
         (tmp_path / "top.pex.spice").write_text(
             fixture_text("unlabelled.pex.spice"))
+        write_split_probe(tmp_path)
         return FakeProc()
 
     monkeypatch.setattr(layoutlib, "run_eda", fake)
@@ -539,77 +558,94 @@ def test_parasitic_extraction_refuses_a_netlist_that_lost_couplings(
                                     parasitics=True)
 
 
-def _collapsed(res_ext_text):
-    """The .res.ext of a magic that split nothing: every file written, no
-    rnode or resist line in it."""
-    return "".join(ln for ln in res_ext_text.splitlines(keepends=True)
-                   if not ln.startswith(("rnode", "resist")))
-
-
-def test_parasitic_extraction_refuses_when_extresist_split_nothing(
-        tmp_path, monkeypatch):
+@pytest.mark.parametrize("probe", ["whole", "one end", None])
+def test_parasitic_extraction_refuses_a_magic_that_leaves_wires_whole(
+        tmp_path, monkeypatch, probe):
     # magic 8.3.692 left 1 net split of 52 and exited 0 (#646, #697)
     fake_pdk(tmp_path, monkeypatch)
+    text = {"whole": "scale 1000 1 0.5\n",
+            "one end": PROBE_SPLIT.replace("wire.t1", "wire.n1")}
 
     def fake(args, cwd=None, timeout=None, stdin_text=None, **kw):
-        (tmp_path / "top.ext").write_text(fixture_text("named.ext"))
-        (tmp_path / "top.res.ext").write_text(
-            _collapsed(fixture_text("named.res.ext")))
-        (tmp_path / "top.pex.spice").write_text(
-            fixture_text("named.pex.spice"))
+        for ext in ("ext", "res.ext", "pex.spice"):
+            (tmp_path / f"top.{ext}").write_text(fixture_text(f"named.{ext}"))
+        if probe:
+            (tmp_path / "cf_split_probe.res.ext").write_text(text[probe])
         return FakeProc("\nMagic 8.3 revision 692 - Compiled on\n")
 
     monkeypatch.setattr(layoutlib, "run_eda", fake)
-    with pytest.raises(
-            layoutlib.LayoutError,
-            match=r"^pex_split_collapsed: magic 8\.3\.692 split 0 of the 2 "
-                  r"nets .*: a_38_n132, iout - "):
+    with pytest.raises(layoutlib.LayoutError,
+                       match=r"^pex_split_collapsed: magic 8\.3\.692 did not"):
+        layoutlib.run_magic_extract(tmp_path, tmp_path / "x.gds", "top",
+                                    parasitics=True)
+    assert not (tmp_path / "top.pex.spice").exists()
+
+
+def test_a_split_probe_left_by_an_earlier_run_is_not_read(
+        tmp_path, monkeypatch):
+    fake_pdk(tmp_path, monkeypatch)
+    write_split_probe(tmp_path)
+
+    def fake(args, cwd=None, timeout=None, stdin_text=None, **kw):
+        for ext in ("ext", "res.ext", "pex.spice"):
+            (tmp_path / f"top.{ext}").write_text(fixture_text(f"named.{ext}"))
+        return FakeProc()
+
+    monkeypatch.setattr(layoutlib, "run_eda", fake)
+    with pytest.raises(layoutlib.LayoutError, match="^pex_split_collapsed"):
         layoutlib.run_magic_extract(tmp_path, tmp_path / "x.gds", "top",
                                     parasitics=True)
 
 
-def _ext_of(nets, scale="scale 1000 1 0.5"):
-    """A .ext with one transistor per (net, R): the net on its gate."""
-    return "\n".join(
-        [scale] + [f'node "{n}" {r} 10 0 0 m1 0 0' for n, r in nets]
-        + [f'device msubckt nfet_03v3 0 0 1 1 l=100 w=800 "vss" "{n}" 200 0 '
-           '"vss" 800 0 "vss" 800 0' for n, _ in nets]) + "\n"
+def test_the_split_probe_runs_after_the_netlist_with_the_same_settings(
+        tmp_path, monkeypatch):
+    fake_pdk(tmp_path, monkeypatch)
+    sent = []
+
+    def fake(args, cwd=None, timeout=None, stdin_text=None, **kw):
+        sent.append(stdin_text.splitlines())
+        for ext in ("ext", "res.ext", "pex.spice"):
+            (tmp_path / f"top.{ext}").write_text(fixture_text(f"named.{ext}"))
+        write_split_probe(tmp_path)
+        return FakeProc()
+
+    monkeypatch.setattr(layoutlib, "run_eda", fake)
+    layoutlib.run_magic_extract(tmp_path, tmp_path / "x.gds", "top",
+                                parasitics=True)
+    lines = sent[-1]
+    cut = lines.index("load cf_split_probe")
+    assert lines.index("ext2spice -o top.pex.spice") < cut
+    for part in (lines[:cut], lines[cut:]):
+        assert [ln for ln in part if ln.startswith("extresist")] == [
+            "extresist tolerance 0.01", "extresist simplify off",
+            "extresist mindelay 0", "extresist all"]
+    assert not list(tmp_path.glob("cf_split_probe*"))
 
 
-def _res_of(nets):
-    return "".join(f'rnode "{n}.t0" 0 1 0 0 0\n' for n in nets)
+@pytest.mark.slow
+@pytest.mark.parametrize("off", [False, True])
+def test_live_magic_splits_the_probe_unless_it_is_stopped(
+        tmp_path, monkeypatch, off):
+    """extresist threshold 1e9 leaves every wire whole on the pinned magic,
+    as 8.3.692's own default did to small nets."""
+    if off:
+        staged = layoutlib.run_magic_staged
 
+        def stopped(work, gds, tech, top, body, *a, **kw):
+            body = [x for ln in body for x in (
+                ["extresist threshold 1000000000", ln]
+                if ln == "extresist all" else [ln])]
+            return staged(work, gds, tech, top, body, *a, **kw)
 
-def test_split_collapse_starts_under_half_of_the_nets():
-    ext = _ext_of([(f"n{i}", 50) for i in range(4)])
-    assert layoutlib.split_collapse(ext, _res_of(["n0", "n1"])) is None
-    got = layoutlib.split_collapse(ext, _res_of(["n0"]))
-    assert got == {"expected": ["n0", "n1", "n2", "n3"],
-                   "unsplit": ["n1", "n2", "n3"]}
-
-
-def test_split_collapse_reads_magics_own_names_as_one_net():
-    ext = _ext_of([("a_1_2#", 50)])
-    assert layoutlib.split_collapse(ext, _res_of(["a_1_2"])) is None
-    assert layoutlib.split_collapse(ext, "")["unsplit"] == ["a_1_2"]
-
-
-def test_split_collapse_counts_only_nets_extresist_should_split():
-    # a net with no transistor on it, and one with 1 ohm or less of wire
-    no_fet = ('scale 1000 1 0.5\nnode "r" 900 10 0 0 m1 0 0\n'
-              'device rsubckt ppolyf_u 0 0 1 1 l=100 w=800 "vss" "b" 0 0 '
-              '"r" 800 0 "vss" 800 0\n')
-    assert layoutlib.split_collapse(no_fet, "") is None
-    assert layoutlib.split_collapse(_ext_of([("short", 1)]), "") is None
-
-
-def test_split_collapse_reads_the_resistance_in_the_exts_own_unit():
-    # 500 units: 500 ohm at 1000 milliohm a unit, 0.5 ohm at 1
-    assert layoutlib.split_collapse(_ext_of([("n", 500)]), "")
-    assert layoutlib.split_collapse(
-        _ext_of([("n", 500)], scale="scale 1 1 0.5"), "") is None
-    with pytest.raises(layoutlib.LayoutError, match="no scale line"):
-        layoutlib.split_collapse(_ext_of([("n", 500)], scale=""), "")
+        monkeypatch.setattr(layoutlib, "run_magic_staged", stopped)
+    gds = REPO / "blocks/r2r_dac/analog/layout/r2r_dac_analog.gds"
+    if off:
+        with pytest.raises(layoutlib.LayoutError, match="^pex_split_collapsed"):
+            layoutlib.run_magic_extract(tmp_path, gds, "r2r_dac_analog",
+                                        parasitics=True)
+    else:
+        layoutlib.run_magic_extract(tmp_path, gds, "r2r_dac_analog",
+                                    parasitics=True)
 
 
 def test_parasitic_extraction_refuses_when_the_naming_pass_wrote_no_ext(
