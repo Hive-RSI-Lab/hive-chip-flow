@@ -122,7 +122,8 @@ def test_plain_bound_is_one_poly_contact():
 # --- the drawn net -----------------------------------------------------------
 
 GDS = {"comp": (22, 0), "poly2": (30, 0), "res": (110, 5), "contact": (33, 0),
-       "metal1": (34, 0), "via1": (35, 0), "metal2": (36, 0)}
+       "metal1": (34, 0), "via1": (35, 0), "metal2": (36, 0),
+       "mim": (75, 0)}
 KEY_A = ("nfet_03v3", "ga", frozenset(("mid", "s")), 500, 2000)
 KEY_B = ("nfet_03v3", "gb", frozenset(("mid", "t")), 500, 2000)
 
@@ -495,6 +496,84 @@ def test_a_via_on_a_slanted_line_is_charged_to_either_side(tmp_path):
         v, _facts = _wires(t, 0.5e-3, extra=[("n1", -0.45e-3)], n1=(x, 6))
         slant = [s for s in v[0]["spots"] if s["width_um"] > 0.5]
         assert slant and all(s["mA"] == 0.45 for s in slant)
+
+
+# two metal1 wires that meet along 0.3 um at x 5: a neck of 0.201 mA
+BUTT = (("metal1", (1, .5, 5, 8)), ("metal1", (5, -6, 10.5, .8)))
+
+
+@pytest.mark.parametrize("dx", [-.01, 0, .005, .01, .02])
+def test_a_via_over_a_neck_may_land_on_either_side(tmp_path, dx):
+    """0.13 mA from a's end and 0.18 mA by a via on the neck line, whose cut
+    may hand on its current before the line or after it."""
+    x = 5 + dx
+    t = _drawn(tmp_path, *BUTT, ("via1", (x - .13, .52, x + .13, .78)),
+               ("metal2", (4.5, .3, 9, 1)))
+    v, _facts = _wires(t, .13e-3, extra=[("n1", .18e-3)], n1=(5.6, .9))
+    assert [(x["width_um"], x["ratio"]) for x in v] == [
+        (0.3, pytest.approx(0.31 / 0.201, abs=1e-3))]
+
+
+@pytest.mark.parametrize("x", [4.98, 4.99, 5, 5.01])
+@pytest.mark.parametrize("i, at_node", [(.15e-3, .1e-3), (.25e-3, -.1e-3)])
+def test_a_node_on_a_neck_line_may_be_on_either_side(
+        tmp_path, x, i, at_node):
+    t = _drawn(tmp_path, *BUTT)
+    v, _facts = _wires(t, i, extra=[("n1", at_node)], n1=(x, .65))
+    assert [x["ratio"] for x in v] == [pytest.approx(0.25 / 0.201, abs=1e-3)]
+
+
+def test_a_track_that_ends_on_a_via_pair_takes_its_own_current(tmp_path):
+    """A 0.4 um metal1 track with 0.05 mA of its own ends on two vias to a
+    wide metal2 that carries 1 mA from a's drain to the label. A line
+    between the vias has half of metal2's nodes on its one side; the pin's
+    current is on that side too, and only the track's crosses."""
+    t = _drawn(tmp_path,
+               ("metal1", (.4, 0, 3, 2)), ("metal1", (9, 0, 11.1, 2)),
+               *(("via1", (x + .5 * k, .4 + .5 * j,
+                           x + .26 + .5 * k, .66 + .5 * j))
+                 for x in (1.6, 9.2) for k in range(3) for j in range(3)),
+               ("metal2", (1.4, 0, 10.6, 2)),
+               ("metal2", (5.8, .4, 6.2, 5)), ("metal1", (5.8, 3, 6.2, 9)),
+               ("via1", (5.87, 3.87, 6.13, 4.13)),
+               ("via1", (5.87, 4.39, 6.13, 4.65)), label=(10.6, 1))
+    rnodes = {"mid.t0": (.9, 1.0), "mid.n1": (6, 8.5), "mid.n99": (.9, 1)}
+    volts = {"mid.t0": 1e-3, "mid.n1": 5e-5, "mid.n99": 0.0,
+             "mid": -1.05e-3}
+    res = [("mid.t0", "mid.n99", 1.0), ("mid.n1", "mid.n99", 1.0),
+           ("mid", "mid.n99", 1.0)]
+    v, facts = gate.check_drawn_wires("ff", res, volts, rnodes, lambda: t,
+                                      LIM, "x.gds", "top")
+    assert not v and facts[0]["traced"]
+
+
+def test_many_cut_arrays_on_one_line_are_followed_at_once(tmp_path):
+    """A line that touches 40 cuts, each to a wire of its own."""
+    comb = [s for k in range(40) for s in (
+        ("via1", (4.87, 2 + k, 5.13, 2.26 + k)),
+        ("metal2", (4.8, 1.9 + k, 9, 2.36 + k)))]
+    t = _drawn(tmp_path, ("metal1", (1, .5, 5, 43)),
+               ("metal1", (5, 1.5, 11, 44)), *comb)
+    net = t.spots("mid", {KEY_A: 1, KEY_B: 1}, 60e-3)
+    assert any(len(s.either) == 40 for s in net)
+
+
+def test_a_mim_terminal_stays_on_its_metal(tmp_path):
+    """magic puts a device terminal on the edge of its poly or diffusion. A
+    MIM capacitor's plates are metal, whatever poly of the net is below."""
+    shapes = (*NECK, ("metal2", (7, .4, 9, 1.6)),
+              ("via1", (7.87, .87, 8.13, 1.13)),
+              ("contact", (7.39, .89, 7.61, 1.11)),
+              ("poly2", (7.2, .6, 8.6, 1.4)))
+    at = {"mid.t5": (8.6, 1.4), "mid.n5": (8.6, 1.4)}
+
+    def layers(*more):
+        places = _drawn(tmp_path, *shapes, *more).node_places("mid", at)
+        return {n: sorted(p[0][0] for p in v) for n, v in places.items()}
+
+    every = ["metal1", "metal2", "poly"]
+    assert layers() == {"mid.t5": ["poly"], "mid.n5": every}
+    assert layers(("mim", (8, 0, 9, 2))) == {"mid.t5": every, "mid.n5": every}
 
 
 def test_a_mos_bulk_hands_its_current_on_through_its_resistors(tmp_path):

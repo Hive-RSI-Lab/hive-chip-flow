@@ -267,13 +267,15 @@ class Spot:
     polygon. `sides`: per side of it, how many of each device key's
     terminals the current of that side comes from, each extracted node
     that may lie there, and PIN where the net's label is; None on a loop or
-    on slanted metal."""
+    on slanted metal. `either`: what may come from any of the sides, one dict
+    of that kind for each cut array or node the line touches."""
     layer: str
     box: tuple               # um
     limit: float             # A, for the whole spot
     sides: list | None
     cuts: int | None = None
     width_um: float | None = None
+    either: list = field(default_factory=list)
 
 
 def _ext_devices(ext_text: str) -> dict:
@@ -321,6 +323,7 @@ class Tracer:
         mim = layer("mim", MIM_TOP)
         self.gates = (raw["poly2"] & comp).merged()
         self.bodies = ((raw["poly2"] + comp) & res).merged()
+        self.mims = mim.merged()
         self.regions = {"sd": comp - raw["poly2"] - res,
                         "poly": raw["poly2"] - res, "mim": mim,
                         **{m: raw[m] for m in _METALS}}
@@ -411,7 +414,8 @@ class Tracer:
         a node's position and not its layer, so it may be on any polygon
         drawn there or that it is on the edge of (a drain is put on the edge
         of its gate); a device terminal (`.t`) is on the diffusion or poly
-        if there is one."""
+        if there is one, unless a MIM capacitor is drawn there: its plates
+        are metal."""
         polys = self._polys(self._net(name))
         out = {}
         for n, (x, y) in rnodes.items():
@@ -427,7 +431,13 @@ class Tracer:
                         if p.bbox().contains(pt) and p.inside(pt):
                             hit.setdefault((la, k), pt)
             low = [h for h in hit.items() if h[0][0] in ("sd", "poly")]
-            out[n] = low if low and _is_terminal(n) else list(hit.items())
+            if low and _is_terminal(n):
+                at = self.kdb.Region(self.kdb.Box(
+                    *(round((v + d) / self.dbu) for d in (-.01, .01)
+                      for v in (x, y))))
+                if self.mims.interacting(at).is_empty():
+                    hit = dict(low)
+            out[n] = list(hit.items())
         return out
 
     def spots(self, name: str, keys, i_total: float,
@@ -518,10 +528,10 @@ class Tracer:
         if bad.count() == 0:
             return []
 
-        def spot(box, width, sides):
+        def spot(box, width, sides, either=()):
             um = width * self.dbu
             return Spot(layer, self._um([box]), limit * um * 1e-6, sides,
-                        width_um=round(um, 4))
+                        width_um=round(um, 4), either=list(either))
 
         if not region.is_box() and not poly.is_rectilinear():
             # no straight line across a slanted wire is square to it
@@ -529,15 +539,19 @@ class Tracer:
             return [spot(worst.bbox(), worst.distance(), None)]
         mine = [(k, e[3]) for k, e in enumerate(edges) if node in e[1:3]]
         centres = [b.center() for _k, bs in mine for b in bs]
+        # a node's place is known to 0.02 um (node_places moves it 0.01)
+        tol = round(.02 / self.dbu)
+        near = [(kdb.Box(p.x - tol, p.y - tol, p.x + tol, p.y + tol), key)
+                for p, key in pins]
         out = []
         for line, box, width in _narrow_lines(
                 kdb, poly, centres + [p for p, _key in pins], need):
             parts = kdb.Region(poly) - kdb.Region(line)
             parts.min_coherence = True
             parts = list(parts.merged().each())
-            out += [spot(box, width, sides) for sides in (
-                graph.across_line(node, parts, mine, pins)
-                if len(parts) > 1 else [None])]
+            out.append(spot(box, width, *(
+                graph.across_line(node, parts, line, mine, near)
+                if len(parts) > 1 else (None,))))
         return out
 
 
@@ -617,10 +631,12 @@ class _Graph:
         return seen
 
     def _sum(self, nodes):
+        """{key: how many of its terminals are on `nodes`}. The pin and an
+        extracted node are one thing each, on however many of them."""
         out = {}
         for n in nodes:
             for key, c in self.on.get(n, {}).items():
-                out[key] = out.get(key, 0) + c
+                out[key] = 1 if _is_one(key) else out.get(key, 0) + c
         return out
 
     def across_edge(self, k):
@@ -630,28 +646,33 @@ class _Graph:
             return None
         return [self._sum(a), self._sum(self._reach(v, no_edge=k))]
 
-    def across_line(self, node, parts, mine, pins=()):
-        """[what comes from each of the `parts` a line cuts polygon `node`
-        into]. What hangs on the polygon by one cut array gives each part
-        its share of the cuts; by several, they must all be on one part,
-        or it carries current round the line ([None]). A cut the line runs
-        through may feed any part, so there is an answer for each. `pins`:
-        [(Point, key)] of the net's labels and extracted nodes on this
-        polygon; one the line runs through is on every part."""
-        n_parts = range(len(parts))
+    def across_line(self, node, parts, line, mine, pins=()):
+        """(what comes from each of the `parts` that `line` cuts polygon
+        `node` into, [what may come from any of them]), or (None,) if current
+        can go round the line. What hangs on the polygon by one cut array
+        gives each part its share of the cuts; by several, they must all be
+        on one part. A cut that the line touches may feed any part, and so
+        may one of `pins`, [(Box, key)] of the net's labels and extracted
+        nodes on this polygon, that it touches."""
+        def part(box):
+            """The part `box` is on, -1 for one the line touches."""
+            if line.touches(box):
+                return -1
+            return next((j for j, p in enumerate(parts)
+                         if p.inside(box.center())), -1)
+
         where = {}                    # edge -> [cuts on each part, on line]
         for k, boxes in mine:
-            row = [0] * (len(parts) + 1)
+            row = where[k] = [0] * (len(parts) + 1)
             for b in boxes:
-                row[next((j for j, p in enumerate(parts)
-                          if p.inside(b.center())), -1)] += 1
-            where[k] = row
-        first, done = [{} for _ in parts], set()
-        for pt, key in pins:
-            hit = [j for j, p in enumerate(parts) if p.inside(pt)]
-            for j in hit if len(hit) == 1 else n_parts:
-                first[j][key] = 1
-        answers = [first]
+                row[part(b)] += 1
+        sides, either, done = [{} for _ in parts], [], set()
+        for box, key in pins:
+            j = part(box)
+            if j < 0:
+                either.append({key: 1})
+            else:
+                sides[j][key] = 1
         for k, _boxes in mine:
             if k in done:
                 continue
@@ -661,16 +682,24 @@ class _Graph:
             done |= set(hang)
             total = [sum(c) for c in zip(*(where[e] for e in hang))]
             n, on_line = sum(total), total.pop()
-            totals = [[t + on_line * (j == i) for j, t in enumerate(total)]
-                      for i in (n_parts if on_line else (0,))]
-            if len(hang) > 1 and any(sum(map(bool, t)) > 1 for t in totals):
-                return [None]
+            fed = sum(map(bool, total))
+            if len(hang) > 1 and (fed > 1 or fed and on_line):
+                return (None,)
             got = self._sum(beyond)
-            answers = [[{key: side.get(key, 0) + got.get(key, 0) * t / n
-                         for key in {**side, **(got if t else {})}}
-                        for side, t in zip(sides, tot)]
-                       for sides in answers for tot in totals]
-        return answers
+            for side, t in zip(sides, total):
+                if t:
+                    for key, c in got.items():
+                        side[key] = side.get(key, 0) + c * t / n
+            if on_line:
+                either.append({key: c * on_line / n
+                               for key, c in got.items()})
+        return sides, either
+
+
+def _is_one(key) -> bool:
+    """Whether `key` is one thing (the pin, an extracted node), not a kind of
+    device of which a net can have several."""
+    return key == PIN or key[0] == AT
 
 
 # --- judging -----------------------------------------------------------------
@@ -700,29 +729,50 @@ def judge(rows: list, spots: list, weights, limits: dict) -> list:
         loose = loose + (a.max(axis=0) - a.min(axis=0)) * len(xs)
     nodes = [key for key in row if key[0] == AT]
     size = np.abs(each) if nodes else None
+    # the pin takes what all the others leave over
+    row[PIN] = len(row)
+    each = np.concatenate([each, -sum(
+        np.asarray(i, dtype=float) for _t, i in rows)[None, ...]])
     out = []
     for s in spots:
         i = whole
         if s.sides is not None:
-            share = np.zeros((len(s.sides), len(row)))
-            for j, side in enumerate(s.sides):
+            # the last rows of `share` are what may be on any side
+            share = np.zeros((len(s.sides) + len(s.either), len(row)))
+            for j, side in enumerate([*s.sides, *s.either]):
                 for key, c in side.items():
                     if key in row:
-                        share[j, row[key]] = min(c, 1.0) if key[0] == AT else c
+                        share[j, row[key]] = min(c, 1.0) if _is_one(key) else c
             # an extracted node is on one side of the spot; one that may be
             # on more than one, or is on none, adds its size
-            lost = np.zeros(len(row))
+            lost = np.zeros(len(row) - 1)
             for key in nodes:
                 k = row[key]
                 if abs(share[:, k].sum() - 1.0) > 1e-6:
                     share[:, k], lost[k] = 0.0, 1.0
+            use, pick = range(len(s.sides)), max
+            if abs(share[:, -1].sum() - 1.0) <= 1e-6:
+                # all is placed but for the slack: what comes from one side
+                # of two is what goes to the other, so either will do
+                pick = min if len(s.sides) == 2 else max
+            else:
+                # Labels in more than one place, or none: how the pin's
+                # current is parted is not known. What comes from the side
+                # without a label is all that crosses.
+                free = [j for j in use if PIN not in s.sides[j]]
+                if free and len(s.sides) == 2 and not any(
+                        PIN in e for e in s.either):
+                    use = free
+                share[:, -1] = 0.0
+            flow = np.tensordot(share, each, 1)
             slack = loose if not lost.any() else loose + np.tensordot(
                 lost, size, 1)
-            # what comes from the side without the pin is all that crosses
-            free = [j for j, side in enumerate(s.sides) if PIN not in side]
-            use = free if free and len(s.sides) == 2 else range(len(s.sides))
-            i = min(whole, stat(slack, weights, limits) + max(
-                stat(np.tensordot(share[j], each, 1), weights, limits)
+            # from nothing to all of it: half, give or take half
+            half = flow[len(s.sides):] / 2
+            if len(half):
+                slack = slack + np.abs(half).sum(axis=0)
+            i = min(whole, stat(slack, weights, limits) + pick(
+                stat(flow[j] + half.sum(axis=0), weights, limits)
                 for j in use))
         out.append((i / s.limit, i, s))
     return sorted(out, key=lambda r: -r[0])
