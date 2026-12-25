@@ -47,11 +47,11 @@ From each operating point (emirlib.py has the detail):
     current is the terminal's. A net whose current fits the narrowest wire
     and one cut passes on that; any other is followed on the GDS, each cut
     array and each narrow line across its metal charged with the terminals
-    on the side of it away from the net's label (emwhole.py). Over a limit, or not to be followed, it is an
-    `em_net_unsplit` finding that names the net. Every whole net that
-    carries current is listed in the corner's `unsplit_nets` ({net, mA,
-    ratio to its limit, traced}). Its IR drop is not seen: a supply rail
-    left whole reads 0 V.
+    on the side of it away from the net's label (emwhole.py). Over a limit,
+    or not to be followed, it is an `em_net_unsplit` finding that names the
+    net. Every whole net that carries current is listed in the corner's
+    `unsplit_nets` ({net, mA, ratio to its limit, traced}). Its IR drop is
+    not seen: a supply rail left whole reads 0 V.
 
 Each corner also records `supply_ma`, the current (mA) the bench's
 top-level voltage sources deliver into each pin they drive, and the report
@@ -88,7 +88,8 @@ em_res_contact_over (average) with their _rms and _peak forms
 bench that is missing, has a .control block, or has no `xdut`, a rail the
 block does not have, a current magic's geometry cannot place, a resistor
 ngspice gives no body current for, a terminal on a whole net it gives no
-current for, or a cut magic puts where the GDS draws none: each is a refusal (exit 2), never a pass.
+current for, or a cut magic puts where the GDS draws none: each is a
+refusal (exit 2), never a pass.
 """
 from __future__ import annotations
 
