@@ -1,4 +1,5 @@
-"""emwhole.py - the EM of a net magic's extresist leaves whole.
+"""emwhole.py - the EM of a net judged on its drawing: every net magic's
+extresist leaves whole, and the wires of those it splits.
 
 emirlib reads a net's currents off the wire resistors extresist splits it
 into. extresist leaves a net it finds short enough in one piece, with no
@@ -29,6 +30,14 @@ current; with no label, or one on each side, the larger side is taken; what
 has no place of its own (a gate, bulk, diode, MIM plate or wire capacitance)
 adds its size to every spot. A net over the plain bound that cannot be
 traced, or a device on it that cannot be placed, is a finding, not a pass.
+
+A net extresist does split has its wires held to their drawn width the same
+way (rule `em_wire_over`, issue #780): the width magic writes on a segment of
+its FastHenry file can be up to 5.8 times the metal drawn there, since it
+joins pieces of different width into one segment. So `tap` puts a source on
+every device terminal of these nets too, and a line across their metal is
+judged as in 3. Their cut arrays are left to emirlib.assign_cuts, which
+counts cuts on the GDS and uses no width.
 
 Not judged: current crowding inside poly, diffusion and the MIM plate (they
 have no wire limit), the uneven share between the cuts of one array and in
@@ -61,28 +70,32 @@ _DEVICES = ("x", "m", "d", "q")     # cards whose last word is a model
 
 @dataclass
 class Tap:
-    net: str                 # base name of the whole net
+    net: str                 # base name of the net
     src: str                 # its 0 V source
     key: tuple | None        # the device, as the .ext writes it; None: loose
+    split: bool = False      # extresist split the net into resistors
 
 
 @dataclass
 class Taps:
     taps: list = field(default_factory=list)
 
-    def nets(self) -> list:
-        return sorted({t.net for t in self.taps})
+    def nets(self, split: bool = False) -> list:
+        return sorted({t.net for t in self.taps if t.split == split})
 
-    def currents(self, inst: str, branch_of) -> dict:
-        """{net: [(Tap, A)]}: what each terminal takes out of its net.
+    def currents(self, inst: str, branch_of, split: bool = False) -> dict:
+        """{net: [(Tap, A)]}: what each terminal takes out of its net, of
+        the nets extresist left whole or (`split`) of those it split.
         `branch_of(name)` is a source's branch current (a number or a
         series), or None: a terminal with no current is an error."""
         out = {}
         for t in self.taps:
+            if t.split != split:
+                continue
             i = branch_of(f"v.{inst}.{t.src}".lower())
             if i is None:
                 raise EmirError(f"ngspice gave no current for {t.src}, a "
-                                f"device terminal on unsplit net {t.net}")
+                                f"device terminal on net {t.net}")
             out.setdefault(t.net, []).append((t, i))
         return out
 
@@ -120,11 +133,11 @@ def _netlist_key(nodes, model, params, limits):
 
 def tap(pex_text: str, cell: str, resistors: list, limits: dict) -> tuple:
     """(netlist, Taps): `pex_text` with a 0 V source in front of every device
-    terminal in `.subckt cell` that is on a net none of the wire `resistors`
-    is on. The source's + node is the net, so its branch
-    current is what the terminal takes out of the net. The parasitic
-    capacitors on such a net sit behind one more source. A card of any
-    other kind is an error: its current would go uncounted."""
+    terminal in `.subckt cell`. The source's + node is the net (or the
+    piece of it a wire resistor of `resistors` splits off: `Tap.split`), so
+    its branch current is what the terminal takes out of the net. The
+    parasitic capacitors on one node sit behind one more source. A card of
+    any other kind is an error: its current would go uncounted."""
     split = {base_net(n) for a, b, ohm in resistors if ohm > 0 for n in (a, b)}
     out, taps, inside, caps = [], Taps(), False, {}
     for line in emirlib._logical_lines(pex_text):
@@ -136,21 +149,22 @@ def tap(pex_text: str, cell: str, resistors: list, limits: dict) -> tuple:
             inside = False
         if inside and head[:1] == "c" and len(tok) >= 4:
             for j in (1, 2):
-                net = base_net(tok[j].lower())
-                if net in split or net == "0":
+                node = tok[j].lower()
+                net = base_net(node)
+                if net == "0":
                     continue
-                if net not in caps:
+                if node not in caps:
                     src = f"{SRC}{len(taps.taps)}"
-                    caps[net] = f"{net}.w{len(taps.taps)}"
-                    taps.taps.append(Tap(net, src, None))
-                    out.append(f"{src} {tok[j]} {caps[net]} 0")
-                tok[j] = caps[net]
+                    caps[node] = f"{net}.w{len(taps.taps)}"
+                    taps.taps.append(Tap(net, src, None, net in split))
+                    out.append(f"{src} {tok[j]} {caps[node]} 0")
+                tok[j] = caps[node]
             out.append(" ".join(tok))
             continue
         if inside and head[:1] not in (*_DEVICES, "c", "r", ".", "*", ""):
             raise EmirError(f"the extracted netlist of {cell} has the card "
-                            f"{tok[0]}, whose current on an unsplit net "
-                            "nothing here counts")
+                            f"{tok[0]}, whose current nothing here "
+                            "counts")
         pos = [k for k, t in enumerate(tok) if k and "=" not in t]
         if not inside or head[:1] not in _DEVICES or len(pos) < 2:
             out.append(line)
@@ -164,13 +178,12 @@ def tap(pex_text: str, cell: str, resistors: list, limits: dict) -> tuple:
         extra = []
         for j, node in enumerate(nodes):
             net = base_net(node)
-            if net in split:
-                continue
             src = f"{SRC}{len(taps.taps)}"
             mine = f"{net}.w{len(taps.taps)}"
             extra.append(f"{src} {node} {mine} 0")
             tok[pos[j]] = mine
-            taps.taps.append(Tap(net, src, key if j in ends else None))
+            taps.taps.append(Tap(net, src, key if j in ends else None,
+                                 net in split))
         out += [" ".join(tok), *extra]
     return "\n".join(out) + "\n", taps
 
@@ -197,13 +210,27 @@ def whole_current(rows: list):
                       np.maximum(-a, 0).sum(axis=0))
 
 
+def plain_wire_ratio(i: float, limits: dict) -> float:
+    """Use of the narrowest wire the DRC lets any metal layer have."""
+    metals = [r for r in limits["layers"].values() if r["metal"]]
+    return i / (min(r["min_width"] for r in metals) * 1e-6 * min(
+        r["limit"] for r in metals))
+
+
 def plain_ratio(i: float, limits: dict) -> float:
     """Use of the tightest limit there is: the narrowest wire the DRC lets
     any metal layer have, or one cut."""
-    metals = [r for r in limits["layers"].values() if r["metal"]]
-    wire = min(r["min_width"] for r in metals) * 1e-6 * min(
-        r["limit"] for r in metals)
-    return i / min(wire, min(c["limit"] for c in limits["cuts"].values()))
+    return max(plain_wire_ratio(i, limits),
+               i / min(c["limit"] for c in limits["cuts"].values()))
+
+
+def device_keys(rows: list) -> dict:
+    """{device key: its terminals on the net}, what Tracer.spots takes."""
+    keys: dict = {}
+    for t, _i in rows:
+        if t.key is not None:
+            keys[t.key] = keys.get(t.key, 0) + 1
+    return keys
 
 
 # --- the drawn net -----------------------------------------------------------
