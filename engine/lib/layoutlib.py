@@ -1399,36 +1399,38 @@ def split_nets(res_ext_text: str) -> set[str]:
         _RNODE_RE.match, res_ext_text.splitlines()) if m}
 
 
-SPLIT_PROBE = "cf_split_probe"
+SPLIT_PROBE = "_split_probe"  # added to the top cell's name
 
 
-def split_probe_lines() -> list[str]:
-    """magic commands that draw SPLIT_PROBE, a cell with a known answer: two
-    transistors joined by one net, `wire`, 30 um of 0.3 um wide metal1 (about
-    100 squares) with a contact at each end.
+def split_probe_lines(cell: str) -> list[str]:
+    """magic commands that draw `cell`, one with a known answer: a net,
+    `wire`, that runs from one transistor's drain along 10 um of 0.3 um wide
+    metal1 and then 10 um of 0.3 um wide polysilicon to another's gate.
 
-    Its R times C is well under 1 ps, like the small nets of a real block, so
-    an extresist that drops small nets drops it too."""
+    extresist splits it at every RC variant of the tech, on magic 8.3.684
+    and 8.3.692. Metal alone will not do: 8.3.684 leaves 300 um of it whole
+    at lrhc. Its R times C is under 1 ps, like the small nets of a real
+    block, so an extresist that drops small nets drops it too."""
     def paint(x0, y0, x1, y1, layer):
         return [f"box {x0}um {y0}um {x1}um {y1}um", f"paint {layer}"]
 
-    lines = [f"load {SPLIT_PROBE}"]
-    for x in (0, 31):
-        lines += paint(x, 0, x + 2, 1, "ndiffusion")
-        lines += paint(x + 0.85, -0.5, x + 1.15, 1.5, "polysilicon")
-    lines += paint(1.5, 0.3, 31.5, 0.6, "metal1")
-    for x in (1.4, 31.2):
-        lines += paint(x, 0.3, round(x + 0.3, 2), 0.6, "ndcontact")
-    return lines + ["box 10um 0.3um 10um 0.6um", "label wire center metal1",
-                    "select top cell"]
+    return [f"load {cell}",
+            *paint(0, 0, 2, 1, "ndiffusion"),
+            *paint(0.85, -0.5, 1.15, 1.5, "polysilicon"),
+            *paint(1.4, 0.3, 11.5, 0.6, "metal1"),
+            *paint(1.4, 0.3, 1.7, 0.6, "ndcontact"),
+            *paint(21.5, -0.5, 22.5, 1.4, "ndiffusion"),
+            *paint(11.2, 0.3, 23, 0.6, "polysilicon"),
+            *paint(11.2, 0.3, 11.5, 0.6, "polycontact"),
+            "box 5um 0.3um 5um 0.6um", "label wire center metal1",
+            "select top cell"]
 
 
-def split_probe_ok(res_ext_text: str) -> bool:
-    """Whether extresist split SPLIT_PROBE's wire: each transistor's end is a
-    sub-node of its own with a resistor on it."""
-    ends = {end for m in re.finditer(r'^resist\s+"([^"]+)"\s+"([^"]+)"',
-                                     res_ext_text, re.M)
-            for end in m.groups()}
+def split_probe_ok(spice_text: str) -> bool:
+    """Whether the probe cell's netlist has its wire in resistors: each
+    transistor's end is a sub-node of its own with a resistor on it."""
+    ends = {end for m in re.finditer(r"^R\S+\s+(\S+)\s+(\S+)\s", spice_text,
+                                     re.M) for end in m.groups()}
     return {"wire.t0", "wire.t1"} <= ends
 
 
@@ -2396,9 +2398,10 @@ def run_magic_extract(work_dir, gds_path, topcell: str, *, parasitics: bool,
     nearly every small net (on one PLL block, 52 split nets became 1); with
     the minimum at 0 it splits what 8.3.684 did, and on 8.3.684 the line
     changes nothing. So that another such change cannot pass in silence, the
-    same magic session then extracts SPLIT_PROBE with the same settings, and
-    a run that leaves its wire whole is refused. That tests the tool and its
-    settings, not each net of this layout.
+    same magic session then writes a netlist of split_probe_lines' cell with
+    the same settings and variant, and a run whose netlist of it has no
+    resistors on the wire is refused. That tests the tool and its settings,
+    not each net of this layout.
 
     work_dir and gds_path are made absolute first: the MIM passes run magic
     with cwd=work_dir on the same tech and GDS paths, and a path relative
@@ -2446,9 +2449,11 @@ def run_magic_extract(work_dir, gds_path, topcell: str, *, parasitics: bool,
                   "ext2spice lvs", "ext2spice cthresh 0",
                   "ext2spice extresist on"]
         # after the netlist is written, so it cannot change it
-        probe = [*split_probe_lines(), *split, "extresist all"]
-        probe_files = [work_dir / f"{SPLIT_PROBE}{s}" for s in
-                       (".res.ext", ".ext", ".sim", ".nodes", ".fh")]
+        known = topcell + SPLIT_PROBE
+        probe = [*split_probe_lines(known), *split, "extresist all",
+                 f"ext2spice -o {known}.spice"]
+        probe_files = [work_dir / f"{known}{s}" for s in
+                       (".spice", ".ext", ".res.ext", ".sim", ".nodes", ".fh")]
         fresh(*probe_files)
     else:
         lines += ["extract all", "ext2spice lvs"]
@@ -2485,13 +2490,14 @@ def run_magic_extract(work_dir, gds_path, topcell: str, *, parasitics: bool,
             raise LayoutError(
                 "pex_split_collapsed: magic "
                 f"{f'{rev.group(1)}.{rev.group(2)}' if rev else '(unknown version)'} "
-                "did not split the wire of a known two-transistor cell into "
-                f"resistors, so {out_path.name}, extracted in the same run "
-                "with the same settings, may have ideal wires and a bench on "
-                "it would read an optimistic layout. This is the extractor, "
-                "not the layout: run the magic of the pinned toolchain, or "
-                "find which extresist setting this version reads differently "
-                f"(8.3.692 did so with mindelay): {out[-1000:]}")
+                "wrote no resistors for the wire of a known two-transistor "
+                f"cell, so {out_path.name}, extracted in the same run with "
+                "the same settings, may have ideal wires and a bench on it "
+                "would read an optimistic layout. This is the extractor, not "
+                "the layout: check that this is the toolchain bin/eda pins, "
+                "and if it is, find which extresist or ext2spice setting "
+                "this version reads differently (8.3.692 did so with "
+                f"mindelay): {out[-1000:]}")
         pex_text, uncounted = uncount_rnode_caps(
             ext_text, res_text,
             out_path.read_text(encoding="utf-8", errors="replace"))

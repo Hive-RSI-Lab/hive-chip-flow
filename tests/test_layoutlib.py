@@ -6,6 +6,7 @@ run_netgen_lvs, run_ngspice actually launching bin/eda) lives in
 tests/test_check_analog_drc.py etc., marked `slow`."""
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -18,18 +19,19 @@ sys.path.insert(0, str(REPO / "engine" / "lib"))
 import layoutlib  # noqa: E402
 
 
-# extresist's .res.ext of layoutlib.SPLIT_PROBE when it split the wire
-PROBE_SPLIT = """scale 1000 1 0.5
-rnode "wire.t0" 0 2.03909 6370 100 0
-rnode "wire.t1" 0 0.997 230 100 0
-rnode "wire" 0 7.67498 2000 60 0
-resist "wire" "wire.t1" 11.355
-resist "wire" "wire.t0" 15.855
+# magic's netlist of the split probe cell when its wire is in resistors
+PROBE_SPLIT = """.subckt top_split_probe
+X0 a_4300_120# wire.t1 a_4300_n100# w_0_n100# nfet_03v3 w=1u l=0.3u
+X1 wire.t0 a_170_n100# a_0_0# w_0_n100# nfet_03v3 w=1u l=0.3u
+R0 wire.t0 wire 9.8555
+R1 wire wire.t1 269.055
+C0 wire w_0_n100# 1.81195f
+.ends
 """
 
 
 def write_split_probe(work):
-    (work / "cf_split_probe.res.ext").write_text(PROBE_SPLIT)
+    (work / "top_split_probe.spice").write_text(PROBE_SPLIT)
 
 
 def test_drc_layer_of_known_prefixes():
@@ -558,24 +560,26 @@ def test_parasitic_extraction_refuses_a_netlist_that_lost_couplings(
                                     parasitics=True)
 
 
-@pytest.mark.parametrize("probe", ["whole", "one end", None])
+@pytest.mark.parametrize("probe", ["whole", "one end", "ends joined", None])
 def test_parasitic_extraction_refuses_a_magic_that_leaves_wires_whole(
         tmp_path, monkeypatch, probe):
     # magic 8.3.692 left 1 net split of 52 and exited 0 (#646, #697)
     fake_pdk(tmp_path, monkeypatch)
-    text = {"whole": "scale 1000 1 0.5\n",
-            "one end": PROBE_SPLIT.replace("wire.t1", "wire.n1")}
+    text = {"whole": re.sub(r"(?m)^R.*\n", "", PROBE_SPLIT).replace(
+                "wire.t0", "wire").replace("wire.t1", "wire"),
+            "one end": PROBE_SPLIT.replace("wire.t1", "wire.n1"),
+            "ends joined": re.sub(r"(?m)^R.*\n", "", PROBE_SPLIT)}
 
     def fake(args, cwd=None, timeout=None, stdin_text=None, **kw):
         for ext in ("ext", "res.ext", "pex.spice"):
             (tmp_path / f"top.{ext}").write_text(fixture_text(f"named.{ext}"))
         if probe:
-            (tmp_path / "cf_split_probe.res.ext").write_text(text[probe])
+            (tmp_path / "top_split_probe.spice").write_text(text[probe])
         return FakeProc("\nMagic 8.3 revision 692 - Compiled on\n")
 
     monkeypatch.setattr(layoutlib, "run_eda", fake)
     with pytest.raises(layoutlib.LayoutError,
-                       match=r"^pex_split_collapsed: magic 8\.3\.692 did not"):
+                       match=r"^pex_split_collapsed: magic 8\.3\.692 wrote no resistors"):
         layoutlib.run_magic_extract(tmp_path, tmp_path / "x.gds", "top",
                                     parasitics=True)
     assert not (tmp_path / "top.pex.spice").exists()
@@ -613,39 +617,48 @@ def test_the_split_probe_runs_after_the_netlist_with_the_same_settings(
     layoutlib.run_magic_extract(tmp_path, tmp_path / "x.gds", "top",
                                 parasitics=True)
     lines = sent[-1]
-    cut = lines.index("load cf_split_probe")
+    cut = lines.index("load top_split_probe")
     assert lines.index("ext2spice -o top.pex.spice") < cut
     for part in (lines[:cut], lines[cut:]):
         assert [ln for ln in part if ln.startswith("extresist")] == [
             "extresist tolerance 0.01", "extresist simplify off",
             "extresist mindelay 0", "extresist all"]
-    assert not list(tmp_path.glob("cf_split_probe*"))
+    # the netlist settings stay as the layout's own ext2spice left them
+    assert [ln for ln in lines[cut:] if ln.startswith("ext2spice")] == [
+        "ext2spice -o top_split_probe.spice"]
+    assert not list(tmp_path.glob("top_split_probe*"))
+
+
+DAC_GDS = REPO / "blocks/r2r_dac/analog/layout/r2r_dac_analog.gds"
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("off", [False, True])
-def test_live_magic_splits_the_probe_unless_it_is_stopped(
-        tmp_path, monkeypatch, off):
-    """extresist threshold 1e9 leaves every wire whole on the pinned magic,
-    as 8.3.692's own default did to small nets."""
-    if off:
-        staged = layoutlib.run_magic_staged
+@pytest.mark.parametrize("variant", [None, "hrhc", "lrhc", "hrlc", "lrlc"])
+def test_live_magic_splits_the_probe_at_every_variant(tmp_path, variant):
+    layoutlib.run_magic_extract(tmp_path, DAC_GDS, "r2r_dac_analog",
+                                parasitics=True, variant=variant)
 
-        def stopped(work, gds, tech, top, body, *a, **kw):
-            body = [x for ln in body for x in (
-                ["extresist threshold 1000000000", ln]
-                if ln == "extresist all" else [ln])]
-            return staged(work, gds, tech, top, body, *a, **kw)
 
-        monkeypatch.setattr(layoutlib, "run_magic_staged", stopped)
-    gds = REPO / "blocks/r2r_dac/analog/layout/r2r_dac_analog.gds"
-    if off:
-        with pytest.raises(layoutlib.LayoutError, match="^pex_split_collapsed"):
-            layoutlib.run_magic_extract(tmp_path, gds, "r2r_dac_analog",
-                                        parasitics=True)
-    else:
-        layoutlib.run_magic_extract(tmp_path, gds, "r2r_dac_analog",
-                                    parasitics=True)
+@pytest.mark.slow
+@pytest.mark.parametrize("variant", [None, "lrhc"])
+@pytest.mark.parametrize("before, off", [
+    # leaves every wire whole, as 8.3.692's own default did to small nets
+    ("extresist all", "extresist threshold 1000000000"),
+    # splits the wires but leaves the resistors out of the netlist
+    ("ext2spice -o", "ext2spice extresist off")])
+def test_live_magic_without_wire_resistors_is_refused(
+        tmp_path, monkeypatch, variant, before, off):
+    staged = layoutlib.run_magic_staged
+
+    def stopped(work, gds, tech, top, body, *a, **kw):
+        body = [x for ln in body for x in (
+            [off, ln] if ln.startswith(before) else [ln])]
+        return staged(work, gds, tech, top, body, *a, **kw)
+
+    monkeypatch.setattr(layoutlib, "run_magic_staged", stopped)
+    with pytest.raises(layoutlib.LayoutError, match="^pex_split_collapsed"):
+        layoutlib.run_magic_extract(tmp_path, DAC_GDS, "r2r_dac_analog",
+                                    parasitics=True, variant=variant)
 
 
 def test_parasitic_extraction_refuses_when_the_naming_pass_wrote_no_ext(
