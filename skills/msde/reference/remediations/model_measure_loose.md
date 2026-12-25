@@ -4,7 +4,7 @@ A declared measure is allowed to differ by more than a fifth of the furthest it
 moves when any port of the model is cut off. It agrees whatever the model does,
 so it proves nothing. The finding gives the allowance and that move. Or the
 measure is a time counted from t = 0: it holds the delay before the edge, and a
-share of that is longer than the edge itself.
+share of that can be longer than the edge itself.
 
 **Cheapest fix first:** look at `of`. It must name a measure of the same unit
 and about the same size: a settle time held to a share of a voltage allows

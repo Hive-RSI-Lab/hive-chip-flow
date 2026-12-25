@@ -2,8 +2,9 @@
 
 The cosim bench simulates an ideal model of the analog block, the workspace
 holds the cell it stands for, and nothing compares the two. Or the bench is
-called `transistor` and its netlist instantiates no top `.subckt` of
-`analog/netlist/`, only a helper or a `.subckt` of its own. A top that passes either way says nothing about the cell.
+called `transistor` and its netlist does not instantiate the spec's `top` from
+`analog/netlist/` or a wrapper around it, only a helper or a `.subckt` of its
+own. A top that passes either way says nothing about the cell.
 
 **Cheapest fix first:** write a small ngspice bench in `tb/` that instantiates
 `model_check_dut` and measures what the top relies on (levels, a gain, a

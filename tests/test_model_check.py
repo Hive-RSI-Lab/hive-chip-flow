@@ -187,6 +187,17 @@ def test_a_measure_no_cut_leaves_a_value_says_so(tmp_path, fake_sim):
     (".MEASURE tran T50 when v(out) = 1.2 rise=1", True),
     ("meas tran t50 trig at = 0.0n targ v(out) val=1.2 rise=1", True),
     ("meas tran t50 trig at=1u targ v(out) val=1.2 rise=1", False),
+    ("meas tran t50 trig at={0} targ v(out) val=1.2 rise=1", True),
+    ("meas tran t50 trig at=0e0 targ v(out) val=1.2 rise=1", True),
+    ("meas tran t50 trig at={td} targ v(out) val=1.2 rise=1", False),
+    ("meas tran t50 targ v(out) val=1.2 rise=1 trig at=0", True),
+    ("meas tran t50 find time when v(out)=1.2", True),
+    # the same time under another name, and one with the edge taken off
+    ("meas tran tx when v(out)=1.2\nlet t50 = tx", True),
+    ("meas tran tx when v(out)=1.2\necho \"t50 = $&tx\"", True),
+    ("meas tran t50 when v(out)=1.2\nlet t50 = t50 - 10u", False),
+    ("meas tran t50 when v(out)=1.2\nlet d = t50 - 10u\n"
+     "echo \"t50 = $&d\"", False),
     ("meas tran t50 trig v(in) val=1 rise=1 targ v(out) val=1.2 rise=1",
      False),
     ("meas tran t50 find v(out) when v(in)=1", False),
@@ -236,6 +247,28 @@ def test_a_transistor_label_does_not_hide_a_model(tmp_path, fake_sim, bench):
     _, found = compare(*make_ws(tmp_path, cfg=None, model=bench, cell=cell,
                                 kind="transistor"))
     assert [v["kind"] for v in found] == ["model_not_compared"]
+
+
+def test_the_cell_is_the_top_the_spec_names(tmp_path, fake_sim):
+    """A pad wrapper in the cell's own file does not stop the cell being the
+    cell, and a helper in a file of its own is not the cell."""
+    padded = CELL + ".subckt padded a b\nx1 b a 0 rc_cell\n.ends\n"
+    bench = ".subckt top a b\nxc b a 0 {}\n.ends\n"
+    for n, (name, kinds) in enumerate([
+            ("rc_cell", []), ("padded", []),
+            ("helper", ["model_not_compared"])]):
+        ws, meta = make_ws(tmp_path / str(n), cfg=None, cell=padded,
+                           model=bench.format(name), kind="transistor")
+        (ws / "analog" / "netlist" / "helper.cir").write_text(
+            ".subckt helper a b c\nr1 a b 1k\n.ends\n", encoding="utf-8")
+        spec = ws / "analog" / "spec" / "spec.yaml"
+        spec.parent.mkdir(parents=True, exist_ok=True)
+        old = spec.read_text(encoding="utf-8") if spec.is_file() else ""
+        assert "top:" not in old or "top: rc_cell" in old
+        if "top:" not in old:
+            spec.write_text("top: rc_cell\n" + old, encoding="utf-8")
+        _, found = compare(ws, meta)
+        assert [v["kind"] for v in found] == kinds, name
 
 
 @pytest.mark.parametrize("note", ["; the pins", "$ the pins"])

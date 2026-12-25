@@ -137,15 +137,48 @@ def tops(text: str) -> set[str]:
     return set(subckts(text)) - instantiated(text)
 
 
+# a crossing timed with no edge to start it, or from `trig at=` zero
+TIMED = re.compile(r"\.?meas(?:ure)?\s+tran\s+(\S+)\s+(?:(?:find\s+time\s+)?"
+                   r"when\s|(?:.*\s)?trig\s+at=\{?(?:0+\.?0*|\.0+)"
+                   r"(?:e[+-]?\d+)?[a-z]*\}?(?:\s|$))", re.I)
+# a value handed on unchanged: `let a = b`, `echo "a = $&b"`
+COPIED = (re.compile(r"let\s+(\w+)=\{?(\w+)\}?$", re.I),
+          re.compile(r"echo\s+\"?\s*(\w+)=\$&(\w+)", re.I))
+LET = re.compile(r"let\s+(\w+)=", re.I)
+
+
+def cell_tops(texts: list[str], top: str | None) -> set[str]:
+    """The subcircuits that are the cell in the netlists `texts`: the spec's
+    `top` and any wrapper around it, else every one its own file leaves
+    unused."""
+    top = (top or "").lower()
+    if not any(top in subckts(t) for t in texts):
+        return set().union(*(tops(t) for t in texts))
+    return {top}.union(*(tops(t) for t in texts if top in instantiated(t)))
+
+
 def from_time_zero(bench_text: str, tolerance: dict) -> list[str]:
-    """Declared measures that time a crossing from t = 0. That number holds
-    the delay before the edge, so a share of it hides a slow model."""
-    found = re.compile(r"\.?meas(?:ure)?\s+tran\s+(\S+)\s+"
-                       r"(?:when\s|trig\s+at=(?:0+\.?0*|\.0+)[a-z]*(?:\s|$))",
-                       re.I)
-    timed = {m.group(1).lower() for ln in _statements(bench_text)
-             if (m := found.match(ln))}
-    return sorted(n for n in tolerance if n.lower() in timed)
+    """Declared measures that time a crossing from t = 0, whatever name the
+    bench prints them under. That number holds the delay before the edge, so
+    a share of it hides a slow model. A `let` that computes (takes the edge's
+    own time off) is taken at its word."""
+    timed, printed = set(), {}
+    for ln in _statements(bench_text):
+        if m := TIMED.match(ln):
+            timed.add(m.group(1).lower())
+            continue
+        copy = next((m for pat in COPIED if (m := pat.match(ln))), None)
+        name = copy or LET.match(ln)
+        if name is None:
+            continue
+        name, late = name.group(1).lower(), bool(
+            copy and copy.group(2).lower() in timed)
+        if ln[:4].lower() == "echo":
+            printed[name] = late
+        else:
+            (timed.add if late else timed.discard)(name)
+    return sorted(n for n in tolerance
+                  if printed.get(n.lower(), n.lower() in timed))
 
 
 def bench_gaps(bench_text: str, sized: bool) -> list[str]:

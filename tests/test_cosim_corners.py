@@ -48,7 +48,7 @@ def make_ws(tmp_path: Path, name="ws", kind="transistor", corners=None,
         bench["corners"] = corners
     _w(ws / "tb" / "cosim_bench.json", json.dumps(bench))
     _w(ws / "tb" / "bounds.json", json.dumps({"m": {"min": 0, "max": 1}}))
-    _w(ws / "tb" / "a.sp", "* wrapper\n")
+    _w(ws / "tb" / "a.sp", ".subckt wrap\nxblk blk_a\n.ends\n")
     _w(ws / "tb" / "top.v", "module top; endmodule\n")
     _w(ws / "tb" / "test_top.py", "SPICE = 'a.sp'\n")
     if spec:

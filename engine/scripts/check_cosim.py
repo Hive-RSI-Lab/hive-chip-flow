@@ -136,9 +136,11 @@ of the cell's own value of it, or of the cell's value of `of` - else
 port whose loss moves nothing further than its tolerance is
 `model_port_unchecked`, unless `unchecked_ports` says why it is left. A
 measure whose allowance is over a fifth of the furthest any cut moves it is
-`model_measure_loose`. No declaration is `model_not_compared`, and so is a
-`transistor` bench whose netlist instantiates no cell of analog/netlist/. A
-run that gave no result is `model_check_no_result`. This is one corner and
+`model_measure_loose`, and so is a time counted from t = 0, which holds the
+delay before the edge. No declaration is `model_not_compared`, and so is a
+`transistor` bench whose netlist instantiates neither the analog spec's `top`
+nor a wrapper around it (without that name, no top .subckt of analog/netlist/).
+A run that gave no result is `model_check_no_result`. This is one corner and
 only what is declared: it does not say the model holds at another one. A bench
 with no cell in its workspace is not compared, and the facts say so.
 
@@ -924,6 +926,14 @@ def nominal_supply(apath: Path) -> tuple[dict, float]:
     return aspec, float(vdd)
 
 
+def spec_top(apath: Path) -> str | None:
+    """The cell the analog spec names, None without a spec."""
+    if not apath.is_file():
+        return None
+    top = speclib.load_spec(apath).get("top")
+    return top if isinstance(top, str) else None
+
+
 def model_check(ws: Path, tb_dir: Path, meta: dict,
                 violations: list[dict]) -> dict:
     """Compare the bench's ideal model with the cell it stands for (module
@@ -947,8 +957,9 @@ def model_check(ws: Path, tb_dir: Path, meta: dict,
         # a .subckt of its own with the cell's name is not the cell
         used = modelcheck.instantiated(text) - set(modelcheck.subckts(text))
         real = model_path.resolve() in {p.resolve() for p in cells}
-        if real or any(used & modelcheck.tops(p.read_text(encoding="utf-8"))
-                       for p in cells):
+        if real or used & modelcheck.cell_tops(
+                [p.read_text(encoding="utf-8") for p in cells],
+                spec_top(analog / "spec" / "spec.yaml")):
             return not_owed(f"{model_rel} is the cell from {cell_rel}, or "
                             "instantiates it")
         violations.append(checklib.violation(
