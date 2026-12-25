@@ -36,11 +36,16 @@ of the two, and what each piece carries is not known.
 A net extresist does split has its wires held to their drawn width the same
 way (rule `em_wire_over`, issue #780): the width magic writes on a segment of
 its FastHenry file can be up to 5.8 times the metal drawn there, since it
-joins pieces of different width into one segment. So `tap` puts a source on
-every device terminal of these nets too, and a line across their metal is
-judged as in 3. Their cut arrays are left to emirlib.assign_cuts, which
-counts the cuts on the GDS but finds the arrays a net reaches by the
-rectangles magic writes.
+joins pieces of different width into one segment. The wire resistors give
+what goes in at each extracted node (emirlib.injections), capacitance
+included, and the .res.ext where the node is, so these nets need no source:
+`node_rows` lists their nodes and a line across their metal is charged as in
+3. A node on more than one layer of its net that the line parts, or on none,
+adds its size. A device terminal off the drawing is a MOS's bulk, which magic
+places at the gate: it is left out with its resistors (wells, not wire), so
+its current goes in where they meet the drawn net. Their cut arrays are left to emirlib.assign_cuts, which counts
+the cuts on the GDS but finds the arrays a net reaches by the rectangles
+magic writes.
 
 Not judged: current crowding inside poly, diffusion and the MIM plate (they
 have no wire limit), the uneven share between the cuts of one array and in
@@ -58,6 +63,7 @@ from emirlib import EmirError, base_net
 
 SRC = "vemw"                 # the 0 V sources: vemw0, vemw1, ...
 PIN = ("pin",)               # stands for the net's pin among device keys
+AT = "at"                    # (AT, node): the key of an extracted node
 MIM_TOP = (75, 0)            # FuseTop: a via4 on it lands on the MIM plate
 _COMP, _RES = (22, 0), (110, 5)
 _METALS = ["metal1", "metal2", "metal3", "metal4", "metal5"]
@@ -73,32 +79,28 @@ _DEVICES = ("x", "m", "d", "q")     # cards whose last word is a model
 
 @dataclass
 class Tap:
-    net: str                 # base name of the net
+    net: str                 # base name of the whole net
     src: str                 # its 0 V source
     key: tuple | None        # the device, as the .ext writes it; None: loose
-    split: bool = False      # extresist split the net into resistors
 
 
 @dataclass
 class Taps:
     taps: list = field(default_factory=list)
 
-    def nets(self, split: bool = False) -> list:
-        return sorted({t.net for t in self.taps if t.split == split})
+    def nets(self) -> list:
+        return sorted({t.net for t in self.taps})
 
-    def currents(self, inst: str, branch_of, split: bool = False) -> dict:
-        """{net: [(Tap, A)]}: what each terminal takes out of its net, of
-        the nets extresist left whole or (`split`) of those it split.
+    def currents(self, inst: str, branch_of) -> dict:
+        """{net: [(Tap, A)]}: what each terminal takes out of its net.
         `branch_of(name)` is a source's branch current (a number or a
         series), or None: a terminal with no current is an error."""
         out = {}
         for t in self.taps:
-            if t.split != split:
-                continue
             i = branch_of(f"v.{inst}.{t.src}".lower())
             if i is None:
                 raise EmirError(f"ngspice gave no current for {t.src}, a "
-                                f"device terminal on net {t.net}")
+                                f"device terminal on unsplit net {t.net}")
             out.setdefault(t.net, []).append((t, i))
         return out
 
@@ -136,11 +138,11 @@ def _netlist_key(nodes, model, params, limits):
 
 def tap(pex_text: str, cell: str, resistors: list, limits: dict) -> tuple:
     """(netlist, Taps): `pex_text` with a 0 V source in front of every device
-    terminal in `.subckt cell`. The source's + node is the net (or the
-    piece of it a wire resistor of `resistors` splits off: `Tap.split`), so
-    its branch current is what the terminal takes out of the net. The
-    parasitic capacitors on one node sit behind one more source. A card of
-    any other kind is an error: its current would go uncounted."""
+    terminal in `.subckt cell` that is on a net none of the wire `resistors`
+    is on. The source's + node is the net, so its branch
+    current is what the terminal takes out of the net. The parasitic
+    capacitors on such a net sit behind one more source. A card of any
+    other kind is an error: its current would go uncounted."""
     split = {base_net(n) for a, b, ohm in resistors if ohm > 0 for n in (a, b)}
     out, taps, inside, caps = [], Taps(), False, {}
     for line in emirlib._logical_lines(pex_text):
@@ -152,22 +154,21 @@ def tap(pex_text: str, cell: str, resistors: list, limits: dict) -> tuple:
             inside = False
         if inside and head[:1] == "c" and len(tok) >= 4:
             for j in (1, 2):
-                node = tok[j].lower()
-                net = base_net(node)
-                if net == "0":
+                net = base_net(tok[j].lower())
+                if net in split or net == "0":
                     continue
-                if node not in caps:
+                if net not in caps:
                     src = f"{SRC}{len(taps.taps)}"
-                    caps[node] = f"{net}.w{len(taps.taps)}"
-                    taps.taps.append(Tap(net, src, None, net in split))
-                    out.append(f"{src} {tok[j]} {caps[node]} 0")
-                tok[j] = caps[node]
+                    caps[net] = f"{net}.w{len(taps.taps)}"
+                    taps.taps.append(Tap(net, src, None))
+                    out.append(f"{src} {tok[j]} {caps[net]} 0")
+                tok[j] = caps[net]
             out.append(" ".join(tok))
             continue
         if inside and head[:1] not in (*_DEVICES, "c", "r", ".", "*", ""):
             raise EmirError(f"the extracted netlist of {cell} has the card "
-                            f"{tok[0]}, whose current nothing here "
-                            "counts")
+                            f"{tok[0]}, whose current on an unsplit net "
+                            "nothing here counts")
         pos = [k for k, t in enumerate(tok) if k and "=" not in t]
         if not inside or head[:1] not in _DEVICES or len(pos) < 2:
             out.append(line)
@@ -181,12 +182,13 @@ def tap(pex_text: str, cell: str, resistors: list, limits: dict) -> tuple:
         extra = []
         for j, node in enumerate(nodes):
             net = base_net(node)
+            if net in split:
+                continue
             src = f"{SRC}{len(taps.taps)}"
             mine = f"{net}.w{len(taps.taps)}"
             extra.append(f"{src} {node} {mine} 0")
             tok[pos[j]] = mine
-            taps.taps.append(Tap(net, src, key if j in ends else None,
-                                 net in split))
+            taps.taps.append(Tap(net, src, key if j in ends else None))
         out += [" ".join(tok), *extra]
     return "\n".join(out) + "\n", taps
 
@@ -236,14 +238,35 @@ def device_keys(rows: list) -> dict:
     return keys
 
 
+def _is_terminal(node: str) -> bool:
+    """`vss.t21` is a device's terminal, `vss.n3` a point of the wire."""
+    return node[len(base_net(node)):].startswith(".t")
+
+
+def node_rows(name: str, resistors: list, volts: dict, places=None) -> list:
+    """[(Tap, A)] of a net extresist split: what each extracted node takes
+    out of the wires (emirlib.injections). The net's own node is its pin and
+    is left out as a pin is. With `places` (Tracer.node_places) a terminal
+    off the net's drawing, as a MOS's bulk is, is left out with its
+    resistors: they are wells and no wire, so what they carry goes in where
+    they meet the drawn net."""
+    def off(n):
+        return places is not None and _is_terminal(n) and not places.get(n)
+
+    inj = emirlib.injections(
+        [r for r in resistors if base_net(r[0]) == name
+         and not off(r[0]) and not off(r[1])], volts)
+    return [(Tap(name, "", (AT, n)), -a) for n, a in inj.items() if n != name]
+
+
 # --- the drawn net -----------------------------------------------------------
 
 @dataclass
 class Spot:
     """One place current must pass: a cut array or a line across a metal
     polygon. `sides`: per side of it, how many of each device key's
-    terminals the current of that side comes from, and PIN where the net's
-    label is; None on a loop."""
+    terminals the current of that side comes from, each extracted node
+    that may lie there, and PIN where the net's label is; None on a loop."""
     layer: str
     box: tuple               # um
     limit: float             # A, for the whole spot
@@ -372,10 +395,46 @@ class Tracer:
                             f"{len(hit)} pieces of net {name}, not one")
         return hit[0]
 
-    def spots(self, name: str, keys, i_total: float) -> list:
+    def _polys(self, net):
+        """{layer: [merged polygon]} of a net."""
+        polys = {}
+        for la, r in self.regions.items():
+            got = self.l2n.shapes_of_net(net, r, True).merged()
+            if not got.is_empty():
+                polys[la] = list(got.each())
+        return polys
+
+    def node_places(self, name: str, rnodes: dict) -> dict:
+        """{extracted node of net `name`: [(polygon, Point)]}, empty for one
+        that is off the net's drawing. `rnodes` (emirlib.parse_rnodes) gives
+        a node's position and not its layer, so it may be on any polygon
+        drawn there; a device terminal (`.t`) is on the diffusion or poly if
+        there is one."""
+        polys = self._polys(self._net(name))
+        out = {}
+        for n, (x, y) in rnodes.items():
+            if base_net(n) != name:
+                continue
+            out[n] = []
+            for dx, dy in ((.01, .01), (-.01, -.01), (.01, -.01),
+                           (-.01, .01)):
+                pt = self.kdb.Point(round((x + dx) / self.dbu),
+                                    round((y + dy) / self.dbu))
+                hit = [((la, k), pt) for la, ps in polys.items()
+                       for k, p in enumerate(ps)
+                       if p.bbox().contains(pt) and p.inside(pt)]
+                if hit:
+                    low = [h for h in hit if h[0][0] in ("sd", "poly")]
+                    out[n] = low if low and _is_terminal(n) else hit
+                    break
+        return out
+
+    def spots(self, name: str, keys, i_total: float,
+              places=None) -> list:
         """[Spot] of net `name`: every cut array, and every line across its
         metal narrower than `i_total` (A) needs. `keys`: {device key: how
-        many devices of the netlist have it on this net}."""
+        many devices of the netlist have it on this net}. For a net that
+        extresist split `keys` is empty and `places` is node_places()."""
         kdb = self.kdb
         net = self._net(name)
         for m, pt in self.labels.get(name, ()):
@@ -385,27 +444,28 @@ class Tracer:
                 raise EmirError(
                     f"the name {name} is also on {m} at ({at.x:g}, {at.y:g}) "
                     f"um that is not joined to the rest of the net")
-        polys = {}
-        for la, r in self.regions.items():
-            got = self.l2n.shapes_of_net(net, r, True).merged()
-            if not got.is_empty():
-                polys[la] = list(got.each())
+        polys = self._polys(net)
         on = {}                       # node -> {key: terminals on it}
         for key, n in keys.items():
-            places = self.ext.get(key, [])
-            if len(places) != n:
+            found = self.ext.get(key, [])
+            if len(found) != n:
                 raise EmirError(f"the netlist has {n} {key[0]} of one size "
-                                f"on net {name} and its .ext {len(places)}")
-            for xy in places:
+                                f"on net {name} and its .ext {len(found)}")
+            for xy in found:
                 node = self._place(key, xy, polys, name)
                 row = on.setdefault(node, {})
                 row[key] = row.get(key, 0) + 1
-        pins = {}                     # node -> [Point] of the net's labels
+        pins = {}                     # node -> [(Point, key)] placed on it
         for m, pt in self.labels.get(name, ()):
             for k, p in enumerate(polys.get(m, [])):
                 if p.inside(pt):
-                    pins.setdefault((m, k), []).append(pt)
+                    pins.setdefault((m, k), []).append((pt, PIN))
                     on.setdefault((m, k), {})[PIN] = 1
+        for n, at in (places or {}).items():
+            key = PIN if n == name else (AT, n)
+            for node, pt in at:
+                pins.setdefault(node, []).append((pt, key))
+                on.setdefault(node, {})[key] = 1
         edges = []                    # (cut layer, node, node, [Box])
         for cname, (cut, lo, hi, _lim) in self.cuts.items():
             mine = self.l2n.shapes_of_net(net, cut, True).merged()
@@ -469,8 +529,8 @@ class Tracer:
         mine = [(k, e[3]) for k, e in enumerate(edges) if node in e[1:3]]
         centres = [b.center() for _k, bs in mine for b in bs]
         out = []
-        for line, box, width in _narrow_lines(kdb, poly, centres + pins,
-                                              need):
+        for line, box, width in _narrow_lines(
+                kdb, poly, centres + [p for p, _key in pins], need):
             parts = kdb.Region(poly) - kdb.Region(line)
             parts.min_coherence = True
             parts = list(parts.merged().each())
@@ -561,8 +621,9 @@ class _Graph:
         """What comes from each of the `parts` a line cuts polygon `node`
         into. What hangs on the polygon by one cut array gives each part
         its share of the cuts; by several, they must all be on one part,
-        or it carries current round the line (None). `pins`: the net's
-        labels on this polygon; one the line runs through is on every part."""
+        or it carries current round the line (None). `pins`: [(Point,
+        key)] of the net's labels and extracted nodes on this polygon; one
+        the line runs through is on every part."""
         where = {}                    # edge -> [cuts on each part]
         for k, boxes in mine:
             row = [0] * len(parts)
@@ -573,10 +634,10 @@ class _Graph:
                 row[hit[0]] += 1
             where[k] = row
         out, done = [{} for _ in parts], set()
-        for pt in pins:
+        for pt, key in pins:
             hit = [j for j, p in enumerate(parts) if p.inside(pt)]
             for j in hit if len(hit) == 1 else range(len(parts)):
-                out[j][PIN] = 1
+                out[j][key] = 1
         for k, _boxes in mine:
             if k in done:
                 continue
@@ -604,7 +665,8 @@ def judge(rows: list, spots: list, weights, limits: dict) -> list:
     import numpy as np
 
     whole = stat(whole_current(rows), weights, limits)
-    by_key, loose = {}, 0.0
+    shape = np.shape(np.asarray(rows[0][1], dtype=float))
+    by_key, loose = {}, np.zeros(shape)
     for t, i in rows:
         if t.key is None:
             loose = loose + np.abs(np.asarray(i, dtype=float))
@@ -613,22 +675,38 @@ def judge(rows: list, spots: list, weights, limits: dict) -> list:
     # Devices of one key (same nets, same size) cannot be told apart: each
     # place gets the largest current of them, and what that can be wrong by
     # is added to every spot.
-    each = {}
+    row = {key: j for j, key in enumerate(by_key)}
+    each = np.zeros((len(row), *shape))
     for key, xs in by_key.items():
         a = np.array(xs)
-        each[key] = np.take_along_axis(
+        each[row[key]] = np.take_along_axis(
             a, np.abs(a).argmax(axis=0)[None, ...], axis=0)[0]
         loose = loose + (a.max(axis=0) - a.min(axis=0)) * len(xs)
-    slack = stat(loose, weights, limits)
+    nodes = [key for key in row if key[0] == AT]
+    size = np.abs(each) if nodes else None
     out = []
     for s in spots:
         i = whole
         if s.sides is not None:
+            share = np.zeros((len(s.sides), len(row)))
+            for j, side in enumerate(s.sides):
+                for key, c in side.items():
+                    if key in row:
+                        share[j, row[key]] = min(c, 1.0) if key[0] == AT else c
+            # an extracted node is on one side of the spot; one that may be
+            # on more than one, or is on none, adds its size
+            lost = np.zeros(len(row))
+            for key in nodes:
+                k = row[key]
+                if abs(share[:, k].sum() - 1.0) > 1e-6:
+                    share[:, k], lost[k] = 0.0, 1.0
+            slack = loose if not lost.any() else loose + np.tensordot(
+                lost, size, 1)
             # what comes from the side without the pin is all that crosses
-            free = [side for side in s.sides if PIN not in side]
-            sides = free if free and len(s.sides) == 2 else s.sides
-            i = min(whole, slack + max(
-                stat(sum((each[k] * c for k, c in side.items() if k != PIN),
-                         0.0 * loose), weights, limits) for side in sides))
+            free = [j for j, side in enumerate(s.sides) if PIN not in side]
+            use = free if free and len(s.sides) == 2 else range(len(s.sides))
+            i = min(whole, stat(slack, weights, limits) + max(
+                stat(np.tensordot(share[j], each, 1), weights, limits)
+                for j in use))
         out.append((i / s.limit, i, s))
     return sorted(out, key=lambda r: -r[0])

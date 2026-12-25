@@ -63,17 +63,10 @@ def test_every_terminal_on_a_whole_net_gets_its_own_source():
     dev = next(ln for ln in lines if ln.startswith("X0 ")).split()
     src = next(ln for ln in lines if ln.startswith(f"{mid[0].src} ")).split()
     assert src[1] == "mid" and src[2] == dev[1] and src[3] == "0"
-    assert "ps=2u" in dev
-    # so do the terminals of a split net, on the node magic gave each: its
-    # current is asked for apart, for the wires drawn on it (issue #780)
-    assert taps.nets(split=True) == ["out", "vss"]
-    src = next(ln for ln in lines if ln.split()[2:3] == [dev[3]]).split()
-    assert src[1] == "vss.t0"
-    assert [(t.net, t.key[0], t.split) for t in taps.taps
-            if t.src == src[0]] == [("vss", "nfet_03v3", True)]
+    assert dev[3:5] == ["vss.t0", "vss.t1"] and "ps=2u" in dev
     # the wire capacitance of mid sits behind a source of its own
     cap = next(ln for ln in lines if ln.startswith("C0 ")).split()
-    assert cap[3:] == ["1f"]
+    assert cap[2:] == ["vss", "1f"]
     src = next(ln for ln in lines if ln.split()[2:3] == [cap[1]]).split()
     assert src[1] == "mid"
     assert [t.key for t in mid if t.src == src[0]] == [None]
@@ -88,14 +81,12 @@ def test_a_diode_on_a_whole_net_is_counted():
     text, taps = _taps(PEX.replace(
         "C0 mid", "D0 vss.t0 mid diode_nd2ps_03v3 pj=4u area=1p\nC0 mid"))
     dio = next(ln for ln in text.splitlines() if ln.startswith("D0 ")).split()
-    assert dio[3:] == ["diode_nd2ps_03v3", "pj=4u", "area=1p"]
-    for node, came_from, net in ((dio[1], "vss.t0", "vss"),
-                                 (dio[2], "mid", "mid")):
-        src = next(ln for ln in text.splitlines() if ln.startswith("vemw")
-                   and ln.split()[2] == node).split()
-        assert src[1] == came_from
-        assert [(t.net, t.key) for t in taps.taps if t.src == src[0]] == [
-            (net, None)]
+    assert dio[1] == "vss.t0" and dio[3:] == [
+        "diode_nd2ps_03v3", "pj=4u", "area=1p"]
+    src = next(ln for ln in text.splitlines()
+               if ln.startswith("vemw") and ln.split()[2] == dio[2]).split()
+    assert [(t.net, t.key) for t in taps.taps if t.src == src[0]] == [
+        ("mid", None)]
 
 
 def test_a_card_of_an_unknown_kind_is_refused():
@@ -103,20 +94,11 @@ def test_a_card_of_an_unknown_kind_is_refused():
         _taps(PEX.replace("C0 mid", "B1 mid vss i=1m\nC0 mid"))
 
 
-def test_whole_and_split_nets_are_never_given_together():
-    """Every net is judged once: a whole one on all its spots, a split one
-    on its wires alone."""
-    _text, taps = _taps(PEX.replace(
-        ".ends", "R5 mid x 1\nR6 in y 1\nR7 vdd z 1\n.ends"))
-    assert not taps.nets()
-    assert taps.nets(split=True) == ["in", "mid", "out", "vdd", "vss"]
-    _text, taps = _taps()
-    whole = taps.currents("xdut", lambda s: 1e-3)
-    split = taps.currents("xdut", lambda s: 1e-3, split=True)
-    assert sorted(whole) == ["in", "mid", "vdd"]
-    assert sorted(split) == ["out", "vss"]
-    assert sum(map(len, (*whole.values(), *split.values()))) == len(
-        taps.taps)
+def test_a_netlist_with_no_whole_net_is_left_as_it_is():
+    split = PEX.replace(".ends", "R5 mid x 1\nR6 in y 1\nR7 vdd z 1\n.ends")
+    text, taps = _taps(split)
+    assert not taps.taps
+    assert text.split() == split.replace("\n+", "").split()
 
 
 def test_a_terminal_with_no_current_is_refused():
@@ -364,13 +346,23 @@ def test_a_net_that_cannot_be_followed_is_a_finding(tmp_path):
 
 # --- the wires of a split net, at their drawn width (issue #780) -------------
 
-def _wires(tracer, i, weights=None):
-    rows = {"mid": [(emwhole.Tap("mid", "vemw0", KEY_A, split=True), i),
-                    (emwhole.Tap("mid", "vemw1", KEY_B, split=True), -i)],
-            "in": [(emwhole.Tap("in", "vemw2", None, split=True),
-                    1e-12 * i)]}
-    return gate.check_drawn_wires("ff", rows, lambda: tracer, LIM, "x.gds",
-                                  "top", weights)
+PADS = {"mid.t0": (.9, 1.0), "mid.t1": (10.6, 1.0)}
+
+
+def _wires(tracer, i, weights=None, extra=(), **at):
+    """`i` goes in at a's drain, and out at b's with what the `extra` nodes
+    [(node, A in)], placed at `at[name]` (um), bring."""
+    amps = {"mid.t0": i, "mid.t1": -i - sum(a for _n, a in extra),
+            **{f"mid.{n}": a for n, a in extra}}
+    # one ohm from each node to a point that carries nothing of its own
+    res = [(n, "mid.n99", 1.0) for n in amps]
+    volts = {**amps, "mid.n99": 0.0 * i}
+    rnodes = {**PADS, "mid.n99": (.9, 1.0),
+              **{f"mid.{n}": xy for n, xy in at.items()}}
+    res.append(("in.t0", "in", 1.0))
+    volts.update({"in.t0": 1e-12 * i, "in": 0.0 * i})
+    return gate.check_drawn_wires("ff", res, volts, rnodes, lambda: tracer,
+                                  LIM, "x.gds", "top", weights)
 
 
 NECK = (("metal1", (1, .5, 5, 1.5)), ("metal1", (5, .8, 6, 1.2)),
@@ -430,6 +422,60 @@ def test_a_split_nets_cuts_are_left_to_em_cut_over(tmp_path):
     assert _over(_judge(t, 0.3e-3)) and not _wires(t, 0.3e-3)[0]
 
 
+def _charged(t, **at):
+    """Ratios over 1 with 0.1 mA in at n1, 0.1 out at n2 and 0.2 across."""
+    v, _facts = _wires(t, 0.2e-3, extra=[("n1", 1e-4), ("n2", -1e-4)], **at)
+    return [x["ratio"] for x in v]
+
+
+def test_a_node_is_charged_on_its_own_side_of_a_line(tmp_path):
+    """The current of a wire's capacitance goes in where magic puts it: what
+    comes and goes at b's end never crosses the neck (0.268 mA)."""
+    t = _drawn(tmp_path, *NECK)
+    over = [pytest.approx(0.3 / 0.268, abs=1e-3)]
+    assert _charged(t, n1=(7, 1), n2=(8, 1)) == []
+    assert _charged(t, n1=(8, 1), n2=(2, 1)) == []
+    assert _charged(t, n1=(2, 1), n2=(8, 1)) == over
+    # a wire point off the drawing may be on either side
+    assert _charged(t, n1=(5.5, 9), n2=(8, 1)) == over
+
+
+def test_a_node_on_two_layers_the_line_parts_adds_its_size(tmp_path):
+    """metal2 of the net runs back over the neck from b's end. A node at x 2
+    is on it or on the metal1 under it, and magic does not say which."""
+    back = [("metal2", (1.8, .4, 8, 1.6)), ("via1", (7, .87, 7.26, 1.13))]
+    t = _drawn(tmp_path, *NECK, *back)
+    assert _charged(t, n1=(8.5, 1), n2=(9, 1)) == []
+    assert _charged(t, n1=(2, 1), n2=(8.5, 1)) == [
+        pytest.approx(0.3 / 0.268, abs=1e-3)]
+
+
+def test_a_mos_bulk_hands_its_current_on_through_its_resistors(tmp_path):
+    """magic puts a bulk terminal at the gate, where the net has no metal.
+    What it takes goes in where its resistors meet the drawn net."""
+    t = _drawn(tmp_path, *NECK)
+    rnodes = {**PADS, "mid.t2": (5.5, 9), "mid.t3": (5.5, 9.5)}
+
+    def wires(end, ma):
+        # 0.1 mA goes in at t2, on through t3 to `end`
+        res = [("mid.t0", "mid.t1", 1.0), ("mid.t2", "mid.t3", 1e3),
+               ("mid.t3", end, 1e3)]
+        volts = {"mid.t0": ma * 1e-3, "mid.t1": 0.0}
+        volts["mid.t3"] = volts[end] + 0.1
+        volts["mid.t2"] = volts[end] + 0.2
+        return gate.check_drawn_wires("ff", res, volts, rnodes, lambda: t,
+                                      LIM, "x.gds", "top")
+
+    # at t1's end what the bulk brings never crosses the neck
+    v, facts = wires("mid.t1", 0.2)
+    assert not v and facts[0]["mA"] == pytest.approx(0.3)
+    assert facts[0]["ratio"] == pytest.approx(0.2 / 0.268, abs=1e-3)
+    # at t0's end it does, with 0.2 mA of t0's own
+    v, facts = wires("mid.t0", 0.3)
+    assert facts[0]["mA"] == pytest.approx(0.3)
+    assert [x["ratio"] for x in v] == [pytest.approx(0.3 / 0.268, abs=1e-3)]
+
+
 def test_a_split_net_in_the_plain_bound_passes_without_the_layout():
     v, facts = _wires(None, 0.1e-3)
     assert not v and [(f["net"], f["traced"]) for f in facts] == [
@@ -439,10 +485,11 @@ def test_a_split_net_in_the_plain_bound_passes_without_the_layout():
 
 def test_a_split_net_that_cannot_be_measured_is_a_finding(tmp_path):
     t = _drawn(tmp_path, ("metal1", (1, .5, 4, 1.5)))
+    t.nodes["mid"] = (50, 50, t.nodes["mid"][2])
     v, facts = _wires(t, 0.3e-3)
     assert [x["kind"] for x in v] == ["em_wire_over"]
     assert "cannot be measured on the GDS" in str(v[0])
-    assert "touches 0 pieces" in facts[0]["untraced"]
+    assert "nothing is drawn at (50, 50)" in facts[0]["untraced"]
 
 
 # --- the gate on a real block ------------------------------------------------

@@ -1344,32 +1344,40 @@ def body_density(r: ResInst, amps) -> float:
 
 # --- transient benches (pulsed nets, issue #268) ------------------------------
 
-def parse_ascii_raw(text: str) -> tuple:
-    """(names, values [point, variable]) of an ngspice ascii raw file (`set
-    filetype=ascii`, `write`), names lowercased as ngspice writes them
-    (`time`, `v(<node>)`, `i(<vector>)`). One plot only."""
+def parse_raw(path) -> tuple:
+    """(names, values [point, variable]) of an ngspice binary raw file (`set
+    filetype=binary`, `write`), names lowercased as ngspice writes them
+    (`time`, `v(<node>)`, `i(<vector>)`). One plot of real values only."""
     import numpy as np
 
+    data = np.memmap(path, dtype=np.uint8, mode="r")
+    size = 1 << 16
+    while (end := bytes(data[:size]).find(b"\nBinary:\n")) < 0:
+        if size >= len(data):
+            raise EmirError("the transient raw file is not an ngspice binary "
+                            "raw (no Binary: line)")
+        size *= 2
+    text = bytes(data[:end + 1]).decode("utf-8", errors="replace")
     nv = re.search(r"^No\. Variables:\s*(\d+)", text, re.M)
     npt = re.search(r"^No\. Points:\s*(\d+)", text, re.M)
     vs = re.search(r"^Variables:\s*$", text, re.M)
-    val = re.search(r"^Values:\s*$", text, re.M)
-    if not (nv and npt and vs and val):
-        raise EmirError("the transient raw file is not an ngspice ascii raw "
-                        "(no Variables/Points/Values header)")
+    real = re.search(r"^Flags:\s*real\b", text, re.M)
+    if not (nv and npt and vs and real):
+        raise EmirError("the transient raw file has no Variables/Points "
+                        "header of real values")
     n, p = int(nv.group(1)), int(npt.group(1))
     names = []
-    for line in text[vs.end():val.start()].strip().splitlines()[:n]:
+    for line in text[vs.end():].strip().splitlines()[:n]:
         parts = line.split()
         if len(parts) < 2:
             raise EmirError(f"raw file variable line {line!r}")
         names.append(parts[1].lower())
-    tok = text[val.end():].split()
-    if len(tok) < p * (n + 1):
-        raise EmirError(f"the raw file holds {len(tok)} values, not the "
-                        f"{p} x {n + 1} its header states")
-    arr = np.array(tok[:p * (n + 1)], dtype=float).reshape(p, n + 1)
-    return names, arr[:, 1:]
+    start = end + len(b"\nBinary:\n")
+    if len(names) != n or len(data) - start != 8 * n * p:
+        raise EmirError(f"the raw file holds {(len(data) - start) // 8} "
+                        f"values of {len(names)} names, not the {p} x {n} "
+                        "its header states")
+    return names, np.array(data[start:]).view("<f8").reshape(p, n)
 
 
 def trapezoid_weights(t):
