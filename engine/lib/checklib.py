@@ -311,8 +311,8 @@ def cli_wrap(script: str, fn) -> int:
 # run_group() started it: then its own watchdog ends it.
 # In dash: `kill -KILL -N` takes no --; /proc/N/stat after the name's last
 # ")" is state, parent, group, session. The group goes first, then the rest
-# of the session, looked for again until a pass finds nothing to kill (a
-# process can fork between being listed and being killed).
+# of the session, looked for again until a pass finds nothing to kill, five
+# times at most here (a process can fork between being listed and killed).
 _GUARD = """read _
 kill -KILL -"$0"
 for pass in 1 2 3 4 5; do

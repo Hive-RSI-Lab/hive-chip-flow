@@ -233,7 +233,8 @@ prep -top {WRAP}
 
 def run_sby(work: Path, timeout_s: float) -> str:
     try:
-        proc = subprocess.run(
+        # run_group: sby's solvers would outlive a timeout that killed sby
+        proc = checklib.run_group(
             [str(EDA_BIN), "sby", "-f", "xprop.sby", "-d", "run"],
             cwd=str(work), capture_output=True, text=True, encoding="utf-8",
             errors="replace", timeout=timeout_s + 120)
