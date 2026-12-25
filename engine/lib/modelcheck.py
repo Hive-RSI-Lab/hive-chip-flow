@@ -10,7 +10,8 @@ One bench in tb/ drives a subcircuit called `model_check_dut`, whose pins are
 the model's ports in the model's order. It is run on the model and on the
 cell, and each declared measure must agree within its tolerance. It is then
 run on the model with one port at a time cut off: a port whose loss moves no
-declared measure is one the bench cannot see a difference on.
+declared measure is one the bench cannot see a difference on, and a measure no
+cut moves far beyond its allowance is one the comparison cannot fail on.
 """
 from __future__ import annotations
 
@@ -22,14 +23,25 @@ import netlistlib
 from checklib import CheckError
 
 DUT = "model_check_dut"
-CONFIG_KEYS = {"bench", "cell", "pins", "tolerance", "unchecked_ports"}
+CONFIG_KEYS = {"bench", "cell", "model", "pins", "tolerance",
+               "unchecked_ports"}
 TOLERANCE_KEYS = {"pct", "of"}
 # A model further than this from its cell is not a model of it, whatever the
 # bench declares.
 MAX_PCT = 10.0
-GROUND = "0"
+# percent: how much of the furthest move any cut makes an allowance may be. A
+# measure a cut sends to zero moves by its own value, so MAX_PCT of itself fits.
+LOOSE_PCT = 20.0
+# where `pins` may tie a cell pin the model has no port for
+GROUND, OPEN, SUPPLY = "0", "open", "supply"
 # ohm to ground on both sides of a cut port, so neither node floats
 CUT_OHM = "1e12"
+# engine errors that say the circuit itself could not be solved: a cut that
+# ends in one did change the circuit. Any other error is a run that did not
+# happen.
+NOT_SOLVED = {"singular_matrix", "source_stepping_failed",
+              "timestep_too_small", "convergence_trouble",
+              "too_many_iterations", "gmin_stepping_failed"}
 
 
 def _names(raw, where: str, what: str) -> dict:
@@ -84,35 +96,56 @@ def validate_config(raw, analog_kind: str, where: str) -> dict | None:
         if not isinstance(raw.get(key), str) or not raw[key].strip():
             raise CheckError(f"{where}: 'model_check' has no non-empty "
                              f"{key!r}")
+    model = raw.get("model")
+    if model is not None and (not isinstance(model, str)
+                              or not model.strip()):
+        raise CheckError(f"{where}: 'model_check.model' must name a .subckt")
     if Path(raw["bench"]).name != raw["bench"]:
         raise CheckError(f"{where}: 'model_check.bench' must be a file in "
                          f"tb/, got {raw['bench']!r}")
-    return {"bench": raw["bench"], "cell": raw["cell"],
+    return {"bench": raw["bench"], "cell": raw["cell"], "model": model,
             "pins": _names(raw.get("pins", {}), where, "pins"),
             "tolerance": _tolerance(raw.get("tolerance"), where),
             "unchecked_ports": _names(raw.get("unchecked_ports", {}), where,
                                       "unchecked_ports")}
 
 
-def dut_wired(bench_text: str) -> bool:
-    """Whether the bench includes {{NETLIST}} and instantiates the DUT."""
-    lines = [ln.strip() for ln in netlistlib.join_continuations(bench_text)]
-    lines = [ln for ln in lines if ln and not ln.startswith("*")]
-    return (any("{{NETLIST}}" in ln for ln in lines)
-            and any(re.match(rf"x\S*\s.*\s{DUT}\s*$", ln, re.I)
-                    for ln in lines))
+def _statements(text: str) -> list[str]:
+    """Joined lines without comments: `*` lines, and what follows `;` or a
+    `$` that stands alone (`$&name` is a control-block variable)."""
+    lines = (re.split(r";|\s\$\s", ln)[0].strip()
+             for ln in netlistlib.join_continuations(text))
+    return [ln for ln in lines if ln and not ln.startswith("*")]
 
 
-def model_subckt(model_text: str, where: str) -> tuple[str, list[str]]:
-    """(name, ports) of the one subcircuit the model file is read as: the
-    only one, or the one no other in the file instantiates."""
+def instantiated(text: str) -> set[str]:
+    """Every token of the text's X lines, lower case, parameters left out:
+    the subcircuits it instantiates are among them."""
+    return {tok for ln in _statements(text) if ln[:1] in "xX"
+            for tok in ports_only(ln.lower().split()[1:])}
+
+
+def bench_gaps(bench_text: str, sized: bool) -> list[str]:
+    """What the bench must use and does not. A bench that leaves the gate's
+    supply or sizing out compares some other cell than the one that ships."""
+    lines = _statements(bench_text)
+    need = ["{{NETLIST}}", "{{VDD}}"] + (["{{SIZING}}"] if sized else [])
+    gaps = [n for n in need if not any(n in ln for ln in lines)]
+    return gaps + ([] if DUT in instantiated(bench_text) else [DUT])
+
+
+def model_subckt(model_text: str, name: str | None,
+                 where: str) -> tuple[str, list[str]]:
+    """(name, ports) of the subcircuit that is the model: the one declared,
+    else the only one no other in the file instantiates."""
     pins = netlistlib.subckt_pins(model_text)
-    used = {tok.lower() for ln in netlistlib.join_continuations(model_text)
-            if ln.strip()[:1] in ("x", "X") for tok in ln.split()[1:]}
-    tops = [n for n in pins if n not in used]
+    used = instantiated(model_text)
+    tops = ([n for n in pins if n not in used] if name is None
+            else [n for n in pins if n == name.lower()])
     if len(tops) != 1:
-        raise CheckError(f"{where} must hold one top .subckt to compare "
-                         f"with the cell, found {sorted(tops)}")
+        raise CheckError(f"{where}: cannot tell which .subckt is the model, "
+                         f"it has {sorted(pins)} - name one in "
+                         "'model_check.model'")
     return tops[0], ports_only(pins[tops[0]])
 
 
@@ -128,8 +161,9 @@ def ports_only(tokens: list[str]) -> list[str]:
 
 def cell_nodes(cell_pins: list[str], ports: list[str], cfg: dict,
                where: str) -> list[str]:
-    """The model port each cell pin is wired to, in the cell's pin order.
-    Refuses a pin with nothing to drive it and a port that reaches none."""
+    """What each cell pin is wired to, in the cell's pin order: a model port,
+    GROUND, OPEN or SUPPLY. Refuses a pin with nothing to drive it, one sent
+    past the port of its own name, and a port that reaches no pin."""
     lower = {p.lower(): p for p in ports}
     pins = {k.lower(): v for k, v in cfg["pins"].items()}
     stray = sorted(set(pins) - {p.lower() for p in cell_pins})
@@ -139,12 +173,18 @@ def cell_nodes(cell_pins: list[str], ports: list[str], cfg: dict,
     nodes = []
     for pin in cell_pins:
         port = pins.get(pin.lower(), pin)
-        if port != GROUND and port.lower() not in lower:
+        if pin.lower() in lower and port.lower() != pin.lower():
+            raise CheckError(f"{where}: 'model_check.pins' sends cell pin "
+                             f"{pin!r} to {port!r}, and the model has a port "
+                             f"{pin!r} of its own")
+        tied = pin.lower() in pins and port.lower() in (GROUND, OPEN, SUPPLY)
+        if port.lower() not in lower and not tied:
             raise CheckError(
                 f"{where}: cell pin {pin!r} goes to {port!r}, which is not "
                 f"a port of the model ({ports}) - map it in "
-                "'model_check.pins' as cell pin: model port")
-        nodes.append(lower.get(port.lower(), GROUND))
+                "'model_check.pins' to a port, or to \"0\", \"supply\" or "
+                "\"open\"")
+        nodes.append(lower.get(port.lower(), port.lower()))
     unwired = [p for p in ports if p not in nodes]
     if unwired:
         raise CheckError(f"{where}: model ports {unwired} reach no pin of "
@@ -153,15 +193,24 @@ def cell_nodes(cell_pins: list[str], ports: list[str], cfg: dict,
 
 
 def wrapper(source: Path, subckt: str, nodes: list[str], ports: list[str],
-            cut: str | None = None) -> str:
+            vdd: float, cut: str | None = None) -> str:
     """The netlist one run puts behind the bench: `model_check_dut` with the
     model's ports around `subckt` from `source`. `cut` is a port taken off
     it, both ends left at ground through CUT_OHM."""
-    inner = [f"cut_{ports.index(n)}" if n == cut else n for n in nodes]
+    inner, ties = [], []
+    for i, node in enumerate(nodes):
+        if node in ports:
+            inner.append(f"cut_{ports.index(node)}" if node == cut else node)
+        elif node == GROUND:
+            inner.append(GROUND)
+        else:
+            inner.append(f"tie_{i}")
+            ties.append(f"vtie_{i} tie_{i} 0 {vdd:g}" if node == SUPPLY
+                        else f"rtie_{i} tie_{i} 0 {CUT_OHM}")
     out = [f"* {DUT}: {subckt}" + (f" with port {cut} cut off" if cut else ""),
            f".include '{Path(source).resolve()}'",
            f".subckt {DUT} {' '.join(ports)}",
-           f"xdut {' '.join(inner)} {subckt}"]
+           f"xdut {' '.join(inner)} {subckt}", *ties]
     if cut is not None:
         out += [f"rcut_port {cut} 0 {CUT_OHM}",
                 f"rcut_dut cut_{ports.index(cut)} 0 {CUT_OHM}"]
@@ -173,6 +222,21 @@ def missing(measures: dict, tolerance: dict) -> list[str]:
     return sorted(n for n in tolerance
                   if not isinstance(measures.get(n), (int, float))
                   or not math.isfinite(measures[n]))
+
+
+def cut_ran(run: dict) -> bool:
+    """Whether a run with a port cut off is evidence. It ran to its end and
+    printed some number, or it was not killed and ngspice said it could not
+    solve the circuit. A run that died gives no numbers either, and that says
+    nothing about the port."""
+    errors, rc = set(run["engine_errors"]), run["returncode"]
+    if "sim_timeout" in errors or not 0 <= rc < 128:
+        return False
+    if errors & NOT_SOLVED:
+        return True
+    # a .meas that found no crossing is an ngspice_error of a finished run
+    return (rc == 0 and errors <= {"ngspice_error"}
+            and any(math.isfinite(v) for v in run["measures"].values()))
 
 
 def compare(model: dict, cell: dict, tolerance: dict) -> dict:
@@ -194,3 +258,21 @@ def moved(cut: dict, model: dict, rows: dict) -> list[str]:
     gone = missing(cut, rows)
     return sorted(set(gone) | {n for n, r in rows.items() if n not in gone
                                and abs(cut[n] - model[n]) > r["allowed"]})
+
+
+def loose(cuts: list[dict], model: dict, rows: dict) -> dict[str, float]:
+    """{measure: the furthest any cut moved it} for each measure that agrees
+    with an allowance over LOOSE_PCT of that move. It would agree whatever the
+    model does: a constant, or one held to a share of something larger. A cut
+    that stops a measure from having a value is a move of any size, but only
+    for a measure held to its own value."""
+    out = {}
+    for name, row in rows.items():
+        gone = any(missing(c, {name: None}) for c in cuts)
+        if not row["ok"] or (gone and row["of"] == name):
+            continue
+        reach = max((abs(c[name] - model[name]) for c in cuts
+                     if not missing(c, {name: None})), default=0.0)
+        if row["allowed"] > reach * LOOSE_PCT / 100.0 or not reach:
+            out[name] = reach
+    return out

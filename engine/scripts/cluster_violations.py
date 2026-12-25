@@ -430,6 +430,7 @@ FIXER_HINTS: dict[str, str] = {
     # may be the wrong one; so does model_check_no_result
     "model_not_compared": "testbench",
     "model_port_unchecked": "testbench",
+    "model_measure_loose": "testbench",
 }
 
 # Kinds built at run time from a prefix (simlib.engine_error_violations:

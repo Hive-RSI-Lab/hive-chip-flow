@@ -9,7 +9,7 @@
 * 10 at 10 us, takes to get half way: the output resistance, as a time.
 *
 * Tolerances: 2 % of full scale (vout_00) for each level and 5 % for t_half.
-* At tt the levels sit up to 0.4 % of full scale apart and t_half 3.3 %, the
+* At tt the levels sit up to 0.3 % of full scale apart and t_half 3.3 %, the
 * model's resistors being nominal and the cell's 5.15k.
 .include '{{PDK}}/libs.tech/ngspice/design.spice'
 .lib '{{PDK}}/libs.tech/ngspice/sm141064.spice' {{CORNER}}

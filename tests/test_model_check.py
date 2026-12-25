@@ -75,10 +75,11 @@ def fake_sim(monkeypatch):
         labels.append(label)
         ans = answers.get(label, GOOD if label in ("model", "cell")
                           else {"level": 0.0, "early": 0.0})
+        code, ans = ans if isinstance(ans, tuple) else (0, ans)
         errors = ans if isinstance(ans, list) else []
         assert corner["name"] == "tt"
         return {"measures": {} if errors else ans, "engine_errors": errors,
-                "violations": [], "returncode": 0,
+                "violations": [], "returncode": code,
                 "deck": str(Path(out_dir) / "deck.cir")}
     monkeypatch.setattr(check_cosim.sim_run, "run_bench_at_corner", run)
     monkeypatch.setattr(check_cosim.sim_run, "toolchain_root",
@@ -123,7 +124,7 @@ def test_a_port_the_bench_does_not_see_is_refused(tmp_path, fake_sim):
 
 
 @pytest.mark.parametrize("label", ["model", "cell"])
-@pytest.mark.parametrize("answer", [["sim_fatal"], {"level": 2.475}])
+@pytest.mark.parametrize("answer", [["unknown_model"], {"level": 2.475}])
 def test_a_run_with_no_number_is_no_pass(tmp_path, fake_sim, label, answer):
     fake_sim[label] = answer
     facts, found = compare(*make_ws(tmp_path))
@@ -131,25 +132,70 @@ def test_a_run_with_no_number_is_no_pass(tmp_path, fake_sim, label, answer):
     assert facts["compared"] is False
 
 
-def test_a_cut_run_that_timed_out_is_not_a_port_seen(tmp_path, fake_sim):
-    fake_sim["cut_1"] = ["sim_timeout"]
+@pytest.mark.parametrize("answer", [
+    ["sim_timeout"], ["unknown_subckt"], ["ngspice_error"], {},
+    (137, {}), (137, {"other": 1.0}), (-9, ["timestep_too_small"]),
+    (1, {"other": 1.0})])
+def test_a_cut_run_that_died_is_not_a_port_seen(tmp_path, fake_sim, answer):
+    fake_sim["cut_1"] = answer
     _, found = compare(*make_ws(tmp_path))
-    assert [v["kind"] for v in found] == ["model_check_no_result"]
-    # a cut that will not converge did change the circuit
-    fake_sim["cut_1"] = ["sim_fatal"]
-    facts, found = compare(*make_ws(tmp_path / "b"))
+    assert [(v["kind"], v["refs"]) for v in found] == [
+        ("model_check_no_result", ["the model with port out cut off"])]
+
+
+@pytest.mark.parametrize("answer", [
+    # it will not converge, or it ran and no declared measure found its edge
+    (1, ["timestep_too_small"]), {"other": 1.0}])
+def test_a_cut_that_changed_the_circuit_is_a_port_seen(tmp_path, fake_sim,
+                                                       answer):
+    fake_sim["cut_1"] = answer
+    facts, found = compare(*make_ws(tmp_path))
     assert found == [] and facts["ports_seen"]["out"] == ["early", "level"]
 
 
-def test_nothing_to_compare_is_a_fact(tmp_path, fake_sim):
-    facts, found = compare(*make_ws(tmp_path, cfg=None, kind="transistor"))
+def test_an_allowance_no_model_could_miss_is_refused(tmp_path, fake_sim):
+    # a time held to a share of a voltage, and a measure that never moves
+    zeros = {"level": 0.0, "early": 0.0, "t_half": 9e-6, "const": 1000.0}
+    good = {**GOOD, "t_half": 3e-7, "const": 1000.0}
+    fake_sim.update(model=good, cell=good, cut_0=zeros, cut_1=zeros,
+                    cut_2=zeros)
+    tol = {**CONFIG["tolerance"], "t_half": {"pct": 5, "of": "level"},
+           "const": {"pct": 1}}
+    _, found = compare(*make_ws(tmp_path, cfg={**CONFIG, "tolerance": tol}))
+    assert [(v["kind"], v["refs"]) for v in found] == [
+        ("model_measure_loose", ["t_half"]), ("model_measure_loose", ["const"])]
+    # an edge that vanishes under a cut, held to its own value, is a real one
+    for cut in ("cut_0", "cut_1", "cut_2"):
+        fake_sim[cut] = {"level": 0.0, "early": 0.0}
+    tol = {**CONFIG["tolerance"], "t_half": {"pct": 5}}
+    _, found = compare(*make_ws(tmp_path / "b",
+                                cfg={**CONFIG, "tolerance": tol}))
+    assert found == []
+
+
+def test_leaving_every_port_unchecked_proves_nothing(tmp_path, fake_sim):
+    why = {"in_0": "x", "OUT": "x", "ret": "x"}
+    _, found = compare(*make_ws(tmp_path, cfg={**CONFIG,
+                                               "unchecked_ports": why}))
+    assert {v["kind"] for v in found} == {"model_measure_loose"}
+
+
+def test_a_transistor_bench_must_hold_the_cell(tmp_path, fake_sim):
+    _, found = compare(*make_ws(tmp_path, cfg=None, kind="transistor"))
+    assert [v["kind"] for v in found] == ["model_not_compared"]
+    wrap = (".subckt top a b\nxc b a 0 RC_CELL m=1 $ the cell\n.ends\n")
+    facts, found = compare(*make_ws(tmp_path / "b", cfg=None, model=wrap,
+                                    kind="transistor"))
     assert found == [] and facts["owed"] is False
+
+
+def test_nothing_to_compare_is_a_fact(tmp_path, fake_sim):
     ws, meta = make_ws(tmp_path / "b", cfg=None)
     shutil.rmtree(ws / "analog" / "netlist")
     facts, found = compare(ws, meta)
     assert found == [] and "not compared with any cell" in facts["reason"]
     # declared, and the cell it names is gone: not a pass
-    with pytest.raises(CheckError, match="no \\*.cir to compare"):
+    with pytest.raises(CheckError, match="no netlist to compare"):
         ws, meta = make_ws(tmp_path / "c")
         shutil.rmtree(ws / "analog" / "netlist")
         compare(ws, meta)
@@ -171,7 +217,9 @@ def test_a_bad_declaration_is_an_error(change, kind, says):
 
 
 @pytest.mark.parametrize("change, says", [
-    ({"cell": "other"}, "no .subckt"),
+    ({"cell": "other"}, "0 of"),
+    ({"model": "other"}, "cannot tell"),
+    ({"pins": {"inp": "in_0", "vss": "ret", "out": "ret"}}, "of its own"),
     ({"pins": {"inp": "in_0"}}, "vss"),
     ({"pins": {"inp": "in_0", "vss": "0"}}, "ret"),
     ({"unchecked_ports": {"nope": "why"}}, "nope"),
@@ -182,12 +230,51 @@ def test_a_declaration_that_does_not_fit_the_cell(tmp_path, fake_sim, change,
         compare(*make_ws(tmp_path, cfg={**CONFIG, **change}))
 
 
-def test_a_bench_that_does_not_run_the_dut_is_an_error(tmp_path, fake_sim):
+@pytest.mark.parametrize("old, new, says", [
+    ("model_check_dut", "rc_cell", "model_check_dut"),
+    ("{{VDD}}", "3.3", "VDD"), ("{{SIZING}}", "* {{SIZING}}", "SIZING")])
+def test_a_bench_that_runs_another_circuit_is_an_error(tmp_path, fake_sim,
+                                                       monkeypatch, old, new,
+                                                       says):
+    monkeypatch.setattr(check_cosim.sim_run, "load_sizing",
+                        lambda _analog: {"w": 1.0})
     ws, meta = make_ws(tmp_path)
-    (ws / "tb/mc.cir").write_text(BENCH.replace("model_check_dut", "rc_cell"),
-                                  encoding="utf-8")
-    with pytest.raises(CheckError, match="model_check_dut"):
+    (ws / "tb/mc.cir").write_text(BENCH.replace(old, new), encoding="utf-8")
+    with pytest.raises(CheckError, match=says):
         compare(ws, meta)
+
+
+def test_the_cell_is_found_by_name_in_any_netlist_file(tmp_path, fake_sim):
+    ws, meta = make_ws(tmp_path)
+    nets = ws / "analog/netlist"
+    (nets / "a_first.cir").write_text(".subckt other a\n.ends\n")
+    (nets / "rc_cell.cir").rename(nets / "rc_cell.sp")
+    facts, found = compare(ws, meta)
+    assert found == [] and facts["compared"] is True
+    (nets / "copy.spice").write_text(CELL)
+    with pytest.raises(CheckError, match="2 of"):
+        compare(ws, meta)
+
+
+def test_a_helper_and_a_comment_are_read_for_what_they_are(tmp_path,
+                                                          fake_sim):
+    ws, meta = make_ws(tmp_path, model=MODEL + ".subckt spare a\n.ends\n",
+                       cfg={**CONFIG, "model": "RC_ideal"})
+    (ws / "tb/mc.cir").write_text(BENCH.replace(
+        "model_check_dut", "model_check_dut m=1 $ the block"))
+    assert compare(ws, meta)[1] == []
+
+
+def test_a_pin_the_model_lacks_is_tied_as_declared():
+    pins = {"en": "supply", "tp": "open", "vss": "0"}
+    nodes = modelcheck.cell_nodes(["out", "en", "tp", "vss"], ["out"],
+                                  {"pins": pins, "cell": "c"}, "bench")
+    text = modelcheck.wrapper(Path("/c.cir"), "cell", nodes, ["out"], 1.8)
+    assert "xdut out tie_1 tie_2 0 cell" in text
+    assert "vtie_1 tie_1 0 1.8" in text and "rtie_2 tie_2 0 1e12" in text
+    # a port of that name is the port
+    assert modelcheck.cell_nodes(["en"], ["supply"], {
+        "pins": {"en": "supply"}, "cell": "c"}, "bench") == ["supply"]
 
 
 def test_the_gate_stops_on_the_comparison_and_reports_it(tmp_path, capsys):
@@ -218,6 +305,18 @@ def test_an_rc_model_matches_its_cell_and_a_planted_one_does_not(tmp_path):
     ws, meta = make_ws(tmp_path / "b", model=MODEL.replace("r=1k", "r=2.4k"))
     _, found = compare(ws, meta)
     assert {v["kind"] for v in found} == {"model_off_cell"}
+
+
+@pytest.mark.slow
+def test_a_broken_cut_deck_proves_no_port(tmp_path, monkeypatch):
+    real = modelcheck.wrapper
+
+    def broken(*args, cut=None):
+        text = real(*args, cut=cut)
+        return text.replace("rc_ideal\nrcut", "nowhere\nrcut") if cut else text
+    monkeypatch.setattr(modelcheck, "wrapper", broken)
+    _, found = compare(*make_ws(tmp_path))
+    assert [v["kind"] for v in found] == ["model_check_no_result"] * 3
 
 
 @pytest.mark.slow

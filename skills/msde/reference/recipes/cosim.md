@@ -41,16 +41,22 @@ that model with the cell in `analog/netlist/`. Declare it in
 
 - `bench` is an ngspice deck in `tb/` with `sim_run.py`'s placeholders. It
   instantiates `model_check_dut`, its pins in the model's order, and the gate
-  puts the model and then the cell behind that name.
+  puts the model and then the cell behind that name. It must take the supply
+  from `{{VDD}}`, and `{{SIZING}}` when the cell has a sizing file.
   `corpus/msde/dac_tile/tb/dac_tile_model_check.cir` is one to copy.
-- `pins` maps each cell pin to a model port, or to `"0"` for ground. A pin with
-  the same name on both sides needs no line.
+- `cell` is a `.subckt` in one file of `analog/netlist/`. Add `model` when the
+  model's own file holds several and it is not clear which is the top.
+- `pins` maps each cell pin to a model port. A pin the model does not have goes
+  to `"0"` for ground, `"supply"` for the nominal supply or `"open"`. A pin
+  with the same name on both sides needs no line.
 - `tolerance` names every measure to compare. `pct` is at most 10, of the
   cell's own value or of the cell's value of the measure `of` names.
 - Each model port is then cut off in turn, and a port whose loss moves nothing
   further than its tolerance is a finding, unless `unchecked_ports` gives the
   reason. So load the outputs and time an edge: a bench that reads levels only
   does not see an output resistance.
+- Those same runs show how far each measure can move. An allowance over a fifth
+  of that is a finding too, so `of` has to name a measure of the same size.
 
 The comparison runs at tt, 27 C and the nominal supply, on what you declare. It
 does not say the model holds at another corner. Without a cell in
