@@ -27,8 +27,8 @@ a contact on a dead end carries nothing. Where the current is not known it is
 taken high, never low: a spot on a loop is charged with the net's whole
 current; with no label, or one on each side, the larger side is taken; what
 has no place of its own (a gate, a bulk, a MIM plate, the wire capacitance)
-adds its size to every spot. A net over the plain bound that cannot be traced, or
-a device on it that cannot be placed, is a finding, not a pass.
+adds its size to every spot. A net over the plain bound that cannot be
+traced, or a device on it that cannot be placed, is a finding, not a pass.
 
 Not judged: current crowding inside poly, diffusion and the MIM plate (they
 have no wire limit), the uneven share between the cuts of one array, and
@@ -150,7 +150,8 @@ def tap(pex_text: str, cell: str, resistors: list, limits: dict) -> tuple:
         params = {k.lower(): v for k, v in
                   (t.split("=", 1) for t in tok[1:] if "=" in t)}
         key = _netlist_key(nodes, tok[pos[-1]].lower(), params, limits)
-        ends = () if key is None else ((0, 2) if key[1] is not None else (0, 1))
+        ends = (() if key is None
+                else (0, 2) if key[1] is not None else (0, 1))
         extra = []
         for j, node in enumerate(nodes):
             net = base_net(node)
@@ -178,7 +179,8 @@ def stat(x, weights, limits) -> float:
 
 def whole_current(rows: list):
     """The current through the net: the larger of what its terminals put in
-    and what they take out (its pin makes up the difference). A number, or a series taken at each timepoint."""
+    and what they take out (its pin makes up the difference). A number, or a
+    series taken at each timepoint."""""
     import numpy as np
 
     a = np.array([np.asarray(i, dtype=float) for _t, i in rows])
@@ -410,8 +412,9 @@ class Tracer:
             return []
 
         def spot(box, width, sides):
-            return Spot(layer, self._um([box]), limit * width * self.dbu * 1e-6,
-                        sides, width_um=round(width * self.dbu, 4))
+            um = width * self.dbu
+            return Spot(layer, self._um([box]), limit * um * 1e-6, sides,
+                        width_um=round(um, 4))
 
         if not region.is_box() and not poly.is_rectilinear():
             # no straight line across a slanted wire is square to it
@@ -435,9 +438,9 @@ class Tracer:
 def _narrow_lines(kdb, poly, centres, need):
     """(cutting polygon, its Box, width) of each straight line across a
     rectilinear polygon shorter than `need` (all dbu): upright and level
-    ones between any two neighbouring corners, cuts or labels, and the slanted one
-    between two inside corners (the neck where two shapes meet at a
-    corner)."""
+    ones between any two neighbouring corners, cuts or labels, and the
+    slanted one between two inside corners (the neck where two shapes meet
+    at a corner)."""
     es = list(poly.each_edge())
     pts = [e.p1 for e in es]
     for upright in (True, False):

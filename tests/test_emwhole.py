@@ -1,9 +1,11 @@
 """engine/lib/emwhole.py and the em_ir gate's `em_net_unsplit` (issue #710):
 the taps put into the netlist, the drawn net's cut arrays and narrow lines,
-and what each is charged. Hermetic: klayout's Python module draws and traces
-the layouts, no magic or ngspice runs."""
+and what each is charged. klayout's Python module draws and traces the
+layouts, no magic or ngspice runs, but for the slow tests at the end: the
+whole gate on the DAC tile's analog block."""
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -18,6 +20,8 @@ sys.path.insert(0, str(ENGINE / "lib"))
 import check_analog_em_ir as gate  # noqa: E402
 import emirlib  # noqa: E402
 import emwhole  # noqa: E402
+import faults  # noqa: E402
+import layoutlib  # noqa: E402
 
 LIM = emirlib.load_limits()
 
@@ -52,7 +56,8 @@ def test_every_terminal_on_a_whole_net_gets_its_own_source():
         "nfet_03v3", "pfet_03v3", "ppolyf_u_1k"]
     # gates and bulks carry current with no place of their own
     assert all(t.key is None for t in taps.taps if t.net == "in")
-    assert [t.key is None for t in taps.taps if t.net == "vdd"] == [False, True]
+    assert [t.key is None for t in taps.taps
+            if t.net == "vdd"] == [False, True]
     lines = text.splitlines()
     dev = next(ln for ln in lines if ln.startswith("X0 ")).split()
     src = next(ln for ln in lines if ln.startswith(f"{mid[0].src} ")).split()
@@ -135,8 +140,8 @@ def _drawn(tmp_path, *shapes, cuts=3, label=None):
     ext = ("scale 1000 1 0.5\n"
            'device msubckt nfet_03v3 -100 0 -99 1 l=100 w=400 "vss" "ga" 200 0'
            ' "s" 400 0 "mid" 400 0\n'
-           'device msubckt nfet_03v3 2300 0 2301 1 l=100 w=400 "vss" "gb" 200 0'
-           ' "mid" 400 0 "t" 400 0\n')
+           'device msubckt nfet_03v3 2300 0 2301 1 l=100 w=400 "vss" "gb"'
+           ' 200 0 "mid" 400 0 "t" 400 0\n')
     return emwhole.Tracer(path, "top", ext, "mid 100 100 m1\n", LIM)
 
 
@@ -292,3 +297,89 @@ def test_a_net_that_cannot_be_followed_is_a_finding(tmp_path):
     v, facts = _gate(t, 0.3e-3)
     assert len(v) == 1 and "cannot be followed on the GDS" in str(v[0])
     assert "touches 0 pieces" in facts[0]["untraced"]
+
+
+# --- the gate on a real block ------------------------------------------------
+
+LINK = ("LINK = 0.5\n", "LINK = 0.38\n")
+N0_ONE_CUT = (
+    'rail_via(top, *centre(rows[k]["b"]), "via1", ("metal1", "metal2"),\n'
+    '                 along="y")\n', 'via12(top, *centre(rows[k]["b"]))\n')
+ONE_CUT = ("RAIL_CUTS = 3\n", "RAIL_CUTS = 1\n")
+
+
+def _merge(monkeypatch, net):
+    """Every extraction from here on has `net` back in one node: its wire
+    resistors dropped, its pieces renamed to it."""
+    real = layoutlib.run_magic_extract
+    piece = re.compile(rf"(?<!\S){re.escape(net)}\.[tn]\d+(?!\S)")
+    dropped = []
+
+    def merged(*args, **kwargs):
+        spice, log = real(*args, **kwargs)
+        lines = []
+        for line in Path(spice).read_text(encoding="utf-8").splitlines():
+            line = piece.sub(net, line)
+            tok = line.split()
+            if tok and tok[0][0] in "Rr" and tok[1] == tok[2] == net:
+                dropped.append(line)
+            else:
+                lines.append(line)
+        Path(spice).write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return spice, log
+
+    monkeypatch.setattr(layoutlib, "run_magic_extract", merged)
+    return dropped
+
+
+def _dac_tile(tmp_path, *edits):
+    """(findings, {net: its worst unsplit_nets row}) of the em_ir gate on the
+    DAC tile's analog block, its generator edited."""
+    ws = faults.make_scratch_workspace(
+        tmp_path, REPO / "corpus" / "msde" / "dac_tile", "msde", "dac_tile")
+    gen = ws / "analog" / "layout" / "gen_dac_tile_analog.py"
+    text = gen.read_text(encoding="utf-8")
+    for old, new in edits:
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+    gen.write_text(text, encoding="utf-8")
+    payload, _code = gate.run(["--workspace", str(ws / "analog"),
+                               "--block", "dac_tile_analog"])
+    nets: dict = {}
+    for corner in payload["by_corner"].values():
+        for row in corner["unsplit_nets"]:
+            if row["ratio"] >= nets.get(row["net"], row)["ratio"]:
+                nets[row["net"]] = row
+    return payload["violations"], nets
+
+
+@pytest.mark.slow
+def test_the_dac_tile_passes_and_names_the_nets_magic_left_whole(tmp_path):
+    found, nets = _dac_tile(tmp_path)
+    assert found == []
+    assert nets["a_5218_2838"]["traced"] and nets["a_1674_3230"]["traced"]
+
+
+@pytest.mark.slow
+def test_a_thin_link_and_a_single_via_on_whole_nets_fail_by_name(tmp_path):
+    """The tile as first drawn. Every other rule passed it: magic gives
+    neither net a wire resistor."""
+    found, _nets = _dac_tile(tmp_path, LINK, N0_ONE_CUT)
+    assert {v["kind"] for v in found} == {"em_net_unsplit"}
+    assert {v["net"]: v["layer"] for v in found} == {
+        "a_5218_2838": "via1", "a_1674_3230": "metal1"}
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("edits, over", [((), False), ((ONE_CUT,), True)])
+def test_a_supply_net_merged_back_is_judged_on_its_drawing(
+        tmp_path, monkeypatch, edits, over):
+    """vss carries more than one cut takes. As one node it is named either
+    way, and fails only where the drawing has the one cut."""
+    dropped = _merge(monkeypatch, "vss")
+    found, nets = _dac_tile(tmp_path, *edits)
+    assert dropped and nets["vss"]["traced"]
+    assert ("vss" in {v.get("net") for v in found
+                      if v["kind"] == "em_net_unsplit"}) is over
+    if not over:
+        assert found == []

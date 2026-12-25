@@ -47,7 +47,7 @@ From each operating point (emirlib.py has the detail):
     current is the terminal's. A net whose current fits the narrowest wire
     and one cut passes on that; any other is followed on the GDS, each cut
     array and each narrow line across its metal charged with the terminals
-    beyond it (emwhole.py). Over a limit, or not to be followed, it is an
+    on the side of it away from the net's label (emwhole.py). Over a limit, or not to be followed, it is an
     `em_net_unsplit` finding that names the net. Every whole net that
     carries current is listed in the corner's `unsplit_nets` ({net, mA,
     ratio to its limit, traced}). Its IR drop is not seen: a supply rail
@@ -81,14 +81,14 @@ the deviceless well or substrate pieces magic splits off between such
 terminals, far from any metal of the net (emirlib.body_nodes).
 
 Findings: em_wire_over, em_cut_over, ir_drop_over, em_res_body_over,
-em_res_contact_over, em_net_unsplit (operating point and transient), and in the transient em_wire_over / em_cut_over /
-em_res_body_over / em_res_contact_over (average) with their _rms and _peak
-forms (em_wire_rms_over, em_cut_peak_over, em_res_body_rms_over, ...). A
+em_res_contact_over, em_net_unsplit (operating point and transient), and in
+the transient em_wire_over / em_cut_over / em_res_body_over /
+em_res_contact_over (average) with their _rms and _peak forms
+(em_wire_rms_over, em_cut_peak_over, em_res_body_rms_over, ...). A
 bench that is missing, has a .control block, or has no `xdut`, a rail the
 block does not have, a current magic's geometry cannot place, a resistor
 ngspice gives no body current for, a terminal on a whole net it gives no
-current for, or a cut magic puts where the GDS draws
-none: each is a refusal (exit 2), never a pass.
+current for, or a cut magic puts where the GDS draws none: each is a refusal (exit 2), never a pass.
 """
 from __future__ import annotations
 
