@@ -301,18 +301,62 @@ def cli_wrap(script: str, fn) -> int:
 # pytest runs were gone. bin/eda exec()s every tool through the image's
 # ld.so, so the "wrapper" is the tool's own process and passes signals on
 # fine; what was missing is killing the whole tree. run_group() puts the
-# tool in a process group of its own and SIGKILLs that group when the call
-# ends for any reason: exit, timeout, an exception (KeyboardInterrupt too),
-# and - through a /bin/sh watchdog holding the read end of a pipe only this
-# process writes - this process dying outright, SIGKILL included.
-_GUARD = 'read _ ; kill -KILL -"$0" 2>/dev/null'  # dash: no --
+# tool in a session of its own and SIGKILLs that session when the call ends
+# for any reason: exit, timeout, an exception (KeyboardInterrupt too), and -
+# through a /bin/sh watchdog holding the read end of a pipe only this
+# process writes - this process dying outright, SIGKILL included. The
+# session, not only the process group: sby gives each solver a group of its
+# own (os.setpgrp), which a killpg on sby's group leaves running. A tool
+# that starts a session of its own (setsid) is out of reach, unless
+# run_group() started it: then its own watchdog ends it.
+# In dash: `kill -KILL -N` takes no --; /proc/N/stat after the name's last
+# ")" is state, parent, group, session. The group goes first, then the rest
+# of the session, looked for again until a pass finds nothing to kill, five
+# times at most here (a process can fork between being listed and killed).
+_GUARD = """read _
+kill -KILL -"$0"
+for pass in 1 2 3 4 5; do
+  found=
+  for f in /proc/[0-9]*/stat; do
+    s=
+    read -r s < "$f"
+    set -- ${s##*) }
+    if [ "$4" = "$0" ] && [ "$1" != Z ]; then
+      p=${f#/proc/}
+      kill -KILL "${p%/stat}"
+      found=1
+    fi
+  done
+  [ "$found" ] || break
+done"""
 
 
-def _kill_group(pgid: int) -> None:
+def _kill_session(sid: int) -> None:
+    """SIGKILL every process of session sid, whose leader run_group()
+    started: its process group first, then the groups its tools made."""
     try:
-        os.killpg(pgid, signal.SIGKILL)
+        os.killpg(sid, signal.SIGKILL)
     except (ProcessLookupError, PermissionError):
         pass
+    killed: set[int] = set()
+    while True:
+        found = set()
+        for d in os.listdir("/proc"):
+            try:
+                if d.isdigit() and os.getsid(int(d)) == sid:
+                    found.add(int(d))
+            except OSError:
+                continue
+        # a killed process can stay listed until it is reaped, but it can't
+        # fork again: a pass that finds only those is the last
+        if not found - killed:
+            return
+        for pid in found - killed:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+        killed |= found
 
 
 # A gate's fixed wall-clock timeout measures the box's load, not the tool:
@@ -443,28 +487,28 @@ def run_group(cmd: list[str], timeout: float | None = None,
                 break
             except subprocess.TimeoutExpired:
                 if proc.poll() is not None:
-                    _kill_group(proc.pid)
+                    _kill_session(proc.pid)
                     out, err = proc.communicate()
                     break
                 if left is not None and left <= 0:
-                    _kill_group(proc.pid)
+                    _kill_session(proc.pid)
                     out, err = proc.communicate()
                     raise subprocess.TimeoutExpired(cmd, timeout, out,
                                                     err) from None
                 if watch is not None and time.monotonic() >= next_poll:
                     next_poll = time.monotonic() + STALL_POLL_S
                     if watch.poll() >= stall:
-                        _kill_group(proc.pid)
+                        _kill_session(proc.pid)
                         out, err = proc.communicate()
                         raise ToolStalled(cmd, stall,
                                           time.monotonic() - start,
                                           out, err) from None
     finally:
-        # the guard goes first, so it cannot fire later at a pgid reused
+        # the guard goes first, so it cannot fire later at a pid reused
         guard.kill()
         guard.wait()
         guard.stdin.close()
-        _kill_group(proc.pid)  # stragglers the leader left behind
+        _kill_session(proc.pid)  # stragglers the leader left behind
         if proc.returncode is None:
             proc.wait()
     return subprocess.CompletedProcess(cmd, proc.returncode, out, err)

@@ -4,7 +4,10 @@ and that carry no workaround; bin/check_all.py fills the cache."""
 from __future__ import annotations
 
 import json
+import os
+import signal
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -512,6 +515,55 @@ def test_fault_share_caches_and_refuses_what_didnt_run(tmp_path, monkeypatch):
         [r2], budget=10, runner=lambda rung, t: (None, 5.0, "killed after 1 s"))
     assert got == 0 and "killed" in lines[0]
     assert not (tmp_path / "cache" / "faults" / "k-two.json").exists()
+
+
+def _fake_chip_flow(tmp_path, monkeypatch, body: str) -> Path:
+    """score_faults' chip-flow, faked: starts a long-sleeping second program,
+    writes its pid, then runs body ($7 is run_rung's --out)."""
+    pidfile = tmp_path / "grandchild.pid"
+    sh = tmp_path / "chip-flow"
+    sh.write_text(f"#!/bin/sh\nsleep 300 &\necho $! > '{pidfile}'\n{body}\n")
+    sh.chmod(0o755)
+    monkeypatch.setattr(score_faults, "CHIP_FLOW", sh)
+    return pidfile
+
+
+def _dies(pid: int, within: float = 5.0) -> bool:
+    """pid is gone, or a zombie nothing has reaped yet."""
+    end = time.monotonic() + within
+    while time.monotonic() < end:
+        try:
+            stat = Path(f"/proc/{pid}/stat").read_text()
+        except OSError:
+            return True
+        if stat.rsplit(")", 1)[1].split()[0] == "Z":
+            return True
+        time.sleep(0.05)
+    return False
+
+
+@pytest.mark.parametrize("body,timeout,want,why", [
+    ("sleep 300", 2.0, None, "killed after 2 s"),
+    # output cut in the middle of a character by the kill
+    ("printf '\\303'; sleep 300", 2.0, None, "killed after 2 s"),
+    ("""echo '{"status": "pass"}' > "$7\"""", 20.0, {"status": "pass"}, ""),
+    ("echo no such rung >&2; exit 2", 20.0, None, "no report (exit 2): no such rung"),
+], ids=["timeout", "cut-output", "report", "no-report"])
+def test_run_rung_leaves_no_tool_running(tmp_path, monkeypatch, body, timeout, want, why):
+    """The time limit used to kill only chip-flow itself: a simulator it had
+    started ran on, writing to a scratch folder already deleted."""
+    pidfile = _fake_chip_flow(tmp_path, monkeypatch, body)
+    out, dt, got_why = score_faults.run_rung(_rung(tmp_path), timeout)
+    pid = int(pidfile.read_text())
+    try:
+        assert (out, got_why) == (want, why)
+        assert dt < 15
+        assert _dies(pid), f"{pid}, started by the rung, outlived it"
+    finally:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
 
 
 def test_what_a_module_names_follows_its_source():

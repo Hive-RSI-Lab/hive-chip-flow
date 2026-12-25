@@ -5,10 +5,13 @@ runs under the image's ld-linux loader exactly as mcy's vvp sims do, and
 carries a unique tag in its argv that /proc is searched for afterwards."""
 from __future__ import annotations
 
+import importlib
 import os
+import shlex
 import signal
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -18,6 +21,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 ENGINE = REPO / "engine"
 EDA = str(REPO / "bin" / "eda")
+sys.path.insert(0, str(ENGINE / "scripts"))
 sys.path.insert(0, str(ENGINE / "lib"))
 
 import checklib  # noqa: E402
@@ -92,6 +96,84 @@ def test_timeout_kills_every_sim():
     with pytest.raises(subprocess.TimeoutExpired):
         checklib.run_group(sim_tree(tag), timeout=1)
     assert alive(tag) == []
+
+
+def solver_tree(tag: str) -> list[str]:
+    """A tool that starts a worker in a process group of its own, as sby
+    does each solver (os.setpgrp in the child, the session unchanged)."""
+    solver = "import os, time; os.setpgrp(); time.sleep(600)"
+    code = ("import subprocess, sys; "
+            f"subprocess.run([sys.executable, '-c', {solver!r}, {tag!r}])")
+    return [sys.executable, "-c", code]
+
+
+def in_own_group(tag: str) -> bool:
+    """The solver has left the tool's group (the tool leads its session)."""
+    for p in alive(tag):
+        try:
+            if os.getpgid(p) == p != os.getsid(p):
+                return True
+        except ProcessLookupError:
+            continue
+    return False
+
+
+def test_timeout_kills_a_solver_in_its_own_group():
+    tag = f"simtag-{uuid.uuid4().hex}"
+    seen = []
+    watch = threading.Thread(
+        target=lambda: seen.append(wait_for(lambda: in_own_group(tag), 12)))
+    watch.start()
+    try:
+        with pytest.raises(subprocess.TimeoutExpired):
+            checklib.run_group(solver_tree(tag), timeout=10)
+        watch.join()
+        assert seen == [True], "the solver never left the tool's group"
+        assert wait_for(lambda: not alive(tag), 5)
+    finally:
+        for pid in alive(tag):
+            os.kill(pid, signal.SIGKILL)
+
+
+def test_killed_runner_takes_a_solver_in_its_own_group_down():
+    tag = f"simtag-{uuid.uuid4().hex}"
+    code = (f"import sys; sys.path.insert(0, {str(ENGINE / 'lib')!r});"
+            f" import checklib; checklib.run_group({solver_tree(tag)!r})")
+    run = subprocess.Popen([sys.executable, "-c", code])
+    try:
+        assert wait_for(lambda: in_own_group(tag), 60), "solver never started"
+        run.send_signal(signal.SIGKILL)
+        run.wait()
+        assert wait_for(lambda: not alive(tag), 10)
+    finally:
+        for pid in alive(tag):
+            os.kill(pid, signal.SIGKILL)
+
+
+@pytest.mark.parametrize("gate", ["check_formal", "check_xprop"])
+def test_gate_timeout_kills_sbys_solvers(gate, tmp_path, monkeypatch):
+    mod = importlib.import_module(gate)
+    tag = f"simtag-{uuid.uuid4().hex}"
+    sby = tmp_path / "eda"
+    sby.write_text(f"#!/bin/sh\nexec {shlex.join(solver_tree(tag))}\n")
+    sby.chmod(0o755)
+    monkeypatch.setattr(mod, "EDA_BIN", sby)
+    seen = []
+    watch = threading.Thread(
+        target=lambda: seen.append(wait_for(lambda: in_own_group(tag), 12)))
+    watch.start()
+    try:
+        with pytest.raises(checklib.CheckError, match="timed out|not finish"):
+            if gate == "check_formal":
+                mod.run_sby(tmp_path, tmp_path / "x.sby", "run", 10)
+            else:  # it adds 120 s to the limit it is given
+                mod.run_sby(tmp_path, 10 - 120)
+        watch.join()
+        assert seen == [True], "the solver never left the tool's group"
+        assert wait_for(lambda: not alive(tag), 5)
+    finally:
+        for pid in alive(tag):
+            os.kill(pid, signal.SIGKILL)
 
 
 def test_exit_kills_a_backgrounded_straggler():

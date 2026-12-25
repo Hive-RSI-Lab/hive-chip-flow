@@ -17,8 +17,8 @@ and the engine files faults.py, gate.py and each named gate's check script
 read, by score.Engine), so the score re-runs only the rungs a change
 touched. Rungs run one at a time through `chip-flow faults`, the ones that
 harden last; none starts once CHIP_FLOW_SCORE_FAULT_BUDGET seconds
-(default 1800) have gone, and each is killed after
-CHIP_FLOW_SCORE_RUNG_TIMEOUT seconds (default 2400). A rung skipped or
+(default 1800) have gone, and each is killed, with every tool it started,
+after CHIP_FLOW_SCORE_RUNG_TIMEOUT seconds (default 2400). A rung skipped or
 killed is printed and is not cached, so a later score runs it.
 CHIP_FLOW_SCORE_FAULT_BUDGET=0 reads the cache only.
 """
@@ -35,6 +35,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import score
+
+# checklib imports the standard library only: the score runs on the host's
+# python3, outside the toolchain
+sys.path.append(str(score.ROOT / "engine" / "lib"))
+import checklib  # noqa: E402
 
 CORPUS = score.ROOT / "corpus"
 SKILLS = ("vde", "ade", "msde")
@@ -116,15 +121,19 @@ def caught(r: Rung, out: dict) -> set[str]:
 
 def run_rung(r: Rung, timeout: float) -> tuple[dict | None, float, str]:
     """faults.py over one rung through chip-flow (its toolchain): its
-    report, the wall time, and why there is none."""
+    report, the wall time, and why there is none. No tool the rung started
+    outlives this call, whether it ended, ran out of time or the score
+    itself was killed."""
     with tempfile.TemporaryDirectory(prefix="chip-flow-score-faults-") as tmp:
         out = Path(tmp) / "faults.json"
         t0 = time.monotonic()
         try:
-            p = subprocess.run([str(CHIP_FLOW), "faults", "--skill", r.skill,
-                                "--rung", r.name, "--out", str(out)],
-                               cwd=score.ROOT, capture_output=True, text=True,
-                               stdin=subprocess.DEVNULL, timeout=timeout)
+            p = checklib.run_group([str(CHIP_FLOW), "faults", "--skill", r.skill,
+                                    "--rung", r.name, "--out", str(out)],
+                                   timeout=timeout, cwd=score.ROOT,
+                                   capture_output=True, encoding="utf-8",
+                                   errors="replace",  # a kill can cut a character
+                                   stdin=subprocess.DEVNULL)
         except subprocess.TimeoutExpired:
             return None, time.monotonic() - t0, f"killed after {timeout:.0f} s"
         dt = time.monotonic() - t0
