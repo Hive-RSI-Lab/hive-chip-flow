@@ -539,6 +539,79 @@ def test_parasitic_extraction_refuses_a_netlist_that_lost_couplings(
                                     parasitics=True)
 
 
+def _collapsed(res_ext_text):
+    """The .res.ext of a magic that split nothing: every file written, no
+    rnode or resist line in it."""
+    return "".join(ln for ln in res_ext_text.splitlines(keepends=True)
+                   if not ln.startswith(("rnode", "resist")))
+
+
+def test_parasitic_extraction_refuses_when_extresist_split_nothing(
+        tmp_path, monkeypatch):
+    # magic 8.3.692 left 1 net split of 52 and exited 0 (#646, #697)
+    fake_pdk(tmp_path, monkeypatch)
+
+    def fake(args, cwd=None, timeout=None, stdin_text=None, **kw):
+        (tmp_path / "top.ext").write_text(fixture_text("named.ext"))
+        (tmp_path / "top.res.ext").write_text(
+            _collapsed(fixture_text("named.res.ext")))
+        (tmp_path / "top.pex.spice").write_text(
+            fixture_text("named.pex.spice"))
+        return FakeProc("\nMagic 8.3 revision 692 - Compiled on\n")
+
+    monkeypatch.setattr(layoutlib, "run_eda", fake)
+    with pytest.raises(
+            layoutlib.LayoutError,
+            match=r"^pex_split_collapsed: magic 8\.3\.692 split 0 of the 2 "
+                  r"nets .*: a_38_n132, iout - "):
+        layoutlib.run_magic_extract(tmp_path, tmp_path / "x.gds", "top",
+                                    parasitics=True)
+
+
+def _ext_of(nets, scale="scale 1000 1 0.5"):
+    """A .ext with one transistor per (net, R): the net on its gate."""
+    return "\n".join(
+        [scale] + [f'node "{n}" {r} 10 0 0 m1 0 0' for n, r in nets]
+        + [f'device msubckt nfet_03v3 0 0 1 1 l=100 w=800 "vss" "{n}" 200 0 '
+           '"vss" 800 0 "vss" 800 0' for n, _ in nets]) + "\n"
+
+
+def _res_of(nets):
+    return "".join(f'rnode "{n}.t0" 0 1 0 0 0\n' for n in nets)
+
+
+def test_split_collapse_starts_under_half_of_the_nets():
+    ext = _ext_of([(f"n{i}", 50) for i in range(4)])
+    assert layoutlib.split_collapse(ext, _res_of(["n0", "n1"])) is None
+    got = layoutlib.split_collapse(ext, _res_of(["n0"]))
+    assert got == {"expected": ["n0", "n1", "n2", "n3"],
+                   "unsplit": ["n1", "n2", "n3"]}
+
+
+def test_split_collapse_reads_magics_own_names_as_one_net():
+    ext = _ext_of([("a_1_2#", 50)])
+    assert layoutlib.split_collapse(ext, _res_of(["a_1_2"])) is None
+    assert layoutlib.split_collapse(ext, "")["unsplit"] == ["a_1_2"]
+
+
+def test_split_collapse_counts_only_nets_extresist_should_split():
+    # a net with no transistor on it, and one with 1 ohm or less of wire
+    no_fet = ('scale 1000 1 0.5\nnode "r" 900 10 0 0 m1 0 0\n'
+              'device rsubckt ppolyf_u 0 0 1 1 l=100 w=800 "vss" "b" 0 0 '
+              '"r" 800 0 "vss" 800 0\n')
+    assert layoutlib.split_collapse(no_fet, "") is None
+    assert layoutlib.split_collapse(_ext_of([("short", 1)]), "") is None
+
+
+def test_split_collapse_reads_the_resistance_in_the_exts_own_unit():
+    # 500 units: 500 ohm at 1000 milliohm a unit, 0.5 ohm at 1
+    assert layoutlib.split_collapse(_ext_of([("n", 500)]), "")
+    assert layoutlib.split_collapse(
+        _ext_of([("n", 500)], scale="scale 1 1 0.5"), "") is None
+    with pytest.raises(layoutlib.LayoutError, match="no scale line"):
+        layoutlib.split_collapse(_ext_of([("n", 500)], scale=""), "")
+
+
 def test_parasitic_extraction_refuses_when_the_naming_pass_wrote_no_ext(
         tmp_path, monkeypatch):
     fake_pdk(tmp_path, monkeypatch)
