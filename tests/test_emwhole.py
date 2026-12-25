@@ -390,6 +390,39 @@ def test_a_split_nets_thin_wire_is_named_at_its_drawn_width(tmp_path):
     assert "mid @ ff" in str(v[0])
 
 
+def test_a_split_nets_wire_on_a_loop_takes_the_whole_current(tmp_path):
+    """A strap over the neck, and a thin ring hung on a wide wire by one
+    stub: how a loop shares its current is not worked out, so both are
+    refused, and the message says why and does not ask for a strap."""
+    strap = [("metal2", (3, .4, 8, 1.6))] + [
+        ("via1", (x - .13, y - .13, x + .13, y + .13))
+        for x in (3.4, 4.0, 7.0, 7.6) for y in (.75, 1.27)]
+    ring = [("metal1", box) for box in (
+        (5, 1.5, 5.3, 4), (3, 4, 8, 4.3), (3, 7, 8, 7.3), (3, 4, 3.3, 7.3),
+        (7.7, 4, 8, 7.3))]
+    for name, shapes, um in (("strap", (*NECK, *strap), 0.4),
+                             ("ring", (WIDE, *ring), 0.3)):
+        (tmp_path / name).mkdir()
+        v, _facts = _wires(_drawn(tmp_path / name, *shapes), 0.3e-3)
+        assert [(x["kind"], x["width_um"]) for x in v] == [
+            ("em_wire_over", um)], name
+        assert "it is on a loop" in str(v[0]) and "strap" not in str(v[0])
+
+
+def test_a_name_on_two_pieces_of_metal_is_refused(tmp_path):
+    """magic makes one net of two pieces with one name. Only one of them
+    would be measured, and a device with no place may be on the other."""
+    piece = ("metal1", (3, 4, 8, 4.23))
+    v, _facts = _wires(_drawn(tmp_path, WIDE, piece, label=(3, 1)), 0.3e-3)
+    assert not v
+    t = _drawn(tmp_path, WIDE, piece, label=(5, 4.1))
+    v, facts = _wires(t, 0.3e-3)
+    assert [x["kind"] for x in v] == ["em_wire_over"]
+    assert "not joined to the rest of the net" in facts[0]["untraced"]
+    v, _facts = _gate(t, 0.3e-3)
+    assert [x["kind"] for x in v] == ["em_net_unsplit"]
+
+
 def test_a_split_nets_cuts_are_left_to_em_cut_over(tmp_path):
     """magic writes a resistor per cut array of a split net, and that rule
     takes the current of each."""

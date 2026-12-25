@@ -30,6 +30,8 @@ current; with no label, or one on each side, the larger side is taken; what
 has no place of its own (a gate, bulk, diode, MIM plate or wire capacitance)
 adds its size to every spot. A net over the plain bound that cannot be
 traced, or a device on it that cannot be placed, is a finding, not a pass.
+So is one whose name is also on metal not joined to it: magic makes one net
+of the two, and what each piece carries is not known.
 
 A net extresist does split has its wires held to their drawn width the same
 way (rule `em_wire_over`, issue #780): the width magic writes on a segment of
@@ -37,7 +39,8 @@ its FastHenry file can be up to 5.8 times the metal drawn there, since it
 joins pieces of different width into one segment. So `tap` puts a source on
 every device terminal of these nets too, and a line across their metal is
 judged as in 3. Their cut arrays are left to emirlib.assign_cuts, which
-counts cuts on the GDS and uses no width.
+counts the cuts on the GDS but finds the arrays a net reaches by the
+rectangles magic writes.
 
 Not judged: current crowding inside poly, diffusion and the MIM plate (they
 have no wire limit), the uneven share between the cuts of one array and in
@@ -375,6 +378,13 @@ class Tracer:
         many devices of the netlist have it on this net}."""
         kdb = self.kdb
         net = self._net(name)
+        for m, pt in self.labels.get(name, ()):
+            at = kdb.DPoint(pt.x * self.dbu, pt.y * self.dbu)
+            other = self.l2n.probe_net(self.regions[m], at)
+            if other is not None and other.cluster_id != net.cluster_id:
+                raise EmirError(
+                    f"the name {name} is also on {m} at ({at.x:g}, {at.y:g}) "
+                    f"um that is not joined to the rest of the net")
         polys = {}
         for la, r in self.regions.items():
             got = self.l2n.shapes_of_net(net, r, True).merged()

@@ -279,7 +279,7 @@ def analyse(corner_name, volts, fh, rnodes, resistors, clusters0, limits,
                     f"{'/'.join(s.layers)} wire near ({x:.2f}, {y:.2f}) um "
                     f"carries {abs(s.amps) * 1e3:.3g} mA = "
                     f"{dens * 1e-3:.3g} mA/um, over the {lim * 1e-3:.3g} "
-                    "mA/um DC limit: widen it (or add a parallel strap)",
+                    "mA/um DC limit: widen it",
                     "emirlib", x_um=round(x, 3), y_um=round(y, 3),
                     width_um=s.width, amps=abs(s.amps)))
         if b["cut_ratio"] > 1.0:
@@ -546,9 +546,8 @@ def check_drawn_wires(corner_name, currents, tracer_of, limits, rel_gds,
             f"{i * 1e3:.3g} mA{when}, over the {s.limit * 1e3:.3g} mA it is "
             f"rated for"
             f"{' (it is on a loop, so charged with all the net carries)' * (s.sides is None)}"
-            ": widen it (or add a parallel strap)", "emirlib", net=net,
-            amps=i, box_um=b, layer=s.layer, width_um=s.width_um,
-            ratio=round(ratio, 4),
+            ": widen it", "emirlib", net=net, amps=i, box_um=b,
+            layer=s.layer, width_um=s.width_um, ratio=round(ratio, 4),
             spots=[{"layer": o.layer, "box_um": o.box,
                     "width_um": o.width_um, "mA": round(j * 1e3, 6),
                     "limit_mA": round(o.limit * 1e3, 6), "ratio": round(r, 4)}
@@ -656,7 +655,7 @@ def analyse_tran(corner_name, t, volts, fh, rnodes, resistors, clusters0,
                         f"{y:.2f}) um {word} {dens * 1e-3:.3g} mA/um, over "
                         f"its {RULE_WORDS[suffix]} limit ({lim * 1e-3:.3g} "
                         "mA/um DC, derated as em_limits.yaml's pulsed: "
-                        "says): widen it (or add a parallel strap)",
+                        "says): widen it",
                         "emirlib", x_um=round(x, 3), y_um=round(y, 3),
                         width_um=s.width, density_mA_per_um=dens * 1e-3,
                         ratio=round(rr, 4)))
