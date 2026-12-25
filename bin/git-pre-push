@@ -1,0 +1,29 @@
+#!/bin/sh
+# git's pre-push hook for this repo: stop a push whose blocks don't attest as
+# released, the way the `test` job would half an hour later
+# (tests/test_committed_blocks_attest.py). About a second. To use it in a clone:
+#   printf '%s\n' '#!/bin/sh' 'h=$(git rev-parse --show-toplevel)/bin/git-pre-push' \
+#     '[ -x "$h" ] || exit 0' 'exec "$h" "$@"' >"$(git rev-parse --git-common-dir)/hooks/pre-push"
+#   chmod +x "$(git rev-parse --git-common-dir)/hooks/pre-push"
+# Only an answer that names a block stops a push. A check that can't run here
+# (no toolchain, no answer in 60 s) says so and lets it through: CI runs it.
+# `git push --no-verify` skips it.
+head=$(git rev-parse HEAD) || exit 0
+top=$(git rev-parse --show-toplevel) || exit 0
+mine=
+while read -r _ sha _ _; do # a delete, a tag or another branch isn't this tree
+	[ "$sha" = "$head" ] && mine=1
+done
+[ -n "$mine" ] || exit 0
+# git's own variables would point the check at the wrong repo.
+# shellcheck disable=SC2046
+unset $(git rev-parse --local-env-vars)
+out=$(timeout 60 "$top/bin/chip-flow" attest verify-tree --repo "$top" --rev "$head" 2>&1 </dev/null)
+rc=$?
+if [ "$rc" = 1 ] && printf '%s\n' "$out" | grep -q '"status": "violations"'; then
+	printf '%s\n' "$out" | grep ': not released: ' >&2
+	echo "pre-push: not pushed. CI's test job would be red on this: run that block's release gate, commit its record, push again (git push --no-verify skips this check)" >&2
+	exit 1
+fi
+[ "$rc" = 0 ] || echo "pre-push: the block records were not checked (rc $rc); pushing, CI will tell" >&2
+exit 0
