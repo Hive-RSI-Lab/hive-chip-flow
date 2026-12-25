@@ -7,8 +7,9 @@ large. This module does, for check_analog_em_ir's rule `em_net_unsplit`:
 
 1. `tap` puts a 0 V source in front of every device terminal on such a net
    in the netlist that is simulated. Its branch current is the current of
-   that terminal, gate and junction charge included. The parasitic
-   capacitance magic hung on the net and the net's pin are what is left.
+   that terminal, gate and junction charge included. One more source per
+   net takes the parasitic capacitance magic hung on it. What these leave
+   over is the net's pin.
 2. A net whose whole current (the larger of what the terminals put in and
    what they take out) fits the DRC's narrowest wire and one cut passes on
    that alone (`plain_ratio`).
@@ -20,11 +21,13 @@ large. This module does, for check_analog_em_ir's rule `em_net_unsplit`:
    metal polygon, narrower than the net's whole current needs, carries the
    sum of the terminals and cuts on one side of the line.
 
-Where the current is not known it is taken high, never low: a spot on a
-loop is charged with the net's whole current; the larger of the two sides
-is taken, so the pin and the wire capacitance count wherever they join;
-a terminal with no place of its own (a gate, a bulk, a MIM plate) adds its
-size to every spot. A net over the plain bound that cannot be traced, or
+The pin's current joins where the net's label is drawn, as it does in
+extresist's network, so a spot is charged with the side the label is not on:
+a contact on a dead end carries nothing. Where the current is not known it is
+taken high, never low: a spot on a loop is charged with the net's whole
+current; with no label, or one on each side, the larger side is taken; what
+has no place of its own (a gate, a bulk, a MIM plate, the wire capacitance)
+adds its size to every spot. A net over the plain bound that cannot be traced, or
 a device on it that cannot be placed, is a finding, not a pass.
 
 Not judged: current crowding inside poly, diffusion and the MIM plate (they
@@ -41,6 +44,7 @@ import emirlib
 from emirlib import EmirError, base_net
 
 SRC = "vemw"                 # the 0 V sources: vemw0, vemw1, ...
+PIN = ("pin",)               # stands for the net's pin among device keys
 MIM_TOP = (75, 0)            # FuseTop: a via4 on it lands on the MIM plate
 _COMP, _RES = (22, 0), (110, 5)
 _METALS = ["metal1", "metal2", "metal3", "metal4", "metal5"]
@@ -114,9 +118,10 @@ def tap(pex_text: str, cell: str, resistors: list, limits: dict) -> tuple:
     """(netlist, Taps): `pex_text` with a 0 V source in front of every X or
     M device terminal in `.subckt cell` that is on a net none of the wire
     `resistors` is on. The source's + node is the net, so its branch
-    current is what the terminal takes out of the net."""
+    current is what the terminal takes out of the net. The parasitic
+    capacitors on such a net sit behind one more source."""
     split = {base_net(n) for a, b, ohm in resistors if ohm > 0 for n in (a, b)}
-    out, taps, inside = [], Taps(), False
+    out, taps, inside, caps = [], Taps(), False, {}
     for line in emirlib._logical_lines(pex_text):
         tok = line.split()
         head = tok[0].lower() if tok else ""
@@ -124,6 +129,19 @@ def tap(pex_text: str, cell: str, resistors: list, limits: dict) -> tuple:
             inside = len(tok) > 1 and tok[1].lower() == cell.lower()
         elif head == ".ends":
             inside = False
+        if inside and head[:1] == "c" and len(tok) >= 4:
+            for j in (1, 2):
+                net = base_net(tok[j].lower())
+                if net in split or net == "0":
+                    continue
+                if net not in caps:
+                    src = f"{SRC}{len(taps.taps)}"
+                    caps[net] = f"{net}.w{len(taps.taps)}"
+                    taps.taps.append(Tap(net, src, None))
+                    out.append(f"{src} {tok[j]} {caps[net]} 0")
+                tok[j] = caps[net]
+            out.append(" ".join(tok))
+            continue
         pos = [k for k, t in enumerate(tok) if k and "=" not in t]
         if not inside or head[:1] not in ("x", "m") or len(pos) < 2:
             out.append(line)
@@ -160,8 +178,7 @@ def stat(x, weights, limits) -> float:
 
 def whole_current(rows: list):
     """The current through the net: the larger of what its terminals put in
-    and what they take out (its pin or its wire capacitance makes up the
-    difference). A number, or a series taken at each timepoint."""
+    and what they take out (its pin makes up the difference). A number, or a series taken at each timepoint."""
     import numpy as np
 
     a = np.array([np.asarray(i, dtype=float) for _t, i in rows])
@@ -184,7 +201,8 @@ def plain_ratio(i: float, limits: dict) -> float:
 class Spot:
     """One place current must pass: a cut array or a line across a metal
     polygon. `sides`: per side of it, how many of each device key's
-    terminals the current of that side comes from; None on a loop."""
+    terminals the current of that side comes from, and PIN where the net's
+    label is; None on a loop."""
     layer: str
     box: tuple               # um
     limit: float             # A, for the whole spot
@@ -263,6 +281,15 @@ class Tracer:
             l2n.connect(cut, self.regions[lo])
             l2n.connect(cut, self.regions[hi])
         l2n.extract_netlist()
+        self.labels = {}              # net -> [(metal, Point)]
+        for metal, gds in layoutlib._NET_LABELS.items():
+            it = top.begin_shapes_rec(self.layout.layer(*gds))
+            while not it.at_end():
+                if it.shape().is_text():
+                    t = it.shape().text.transformed(it.trans())
+                    self.labels.setdefault(t.string.lower(), []).append(
+                        (metal, kdb.Point(t.x, t.y)))
+                it.next()
         self.ext = _ext_devices(ext_text)
         self.nodes = {}
         sc = re.search(r"^scale\s+\S+\s+\S+\s+(\S+)", ext_text, re.M)
@@ -325,6 +352,12 @@ class Tracer:
                 node = self._place(key, xy, polys, name)
                 row = on.setdefault(node, {})
                 row[key] = row.get(key, 0) + 1
+        pins = {}                     # node -> [Point] of the net's labels
+        for m, pt in self.labels.get(name, ()):
+            for k, p in enumerate(polys.get(m, [])):
+                if p.inside(pt):
+                    pins.setdefault((m, k), []).append(pt)
+                    on.setdefault((m, k), {})[PIN] = 1
         edges = []                    # (cut layer, node, node, [Box])
         for cname, (cut, lo, hi, _lim) in self.cuts.items():
             mine = self.l2n.shapes_of_net(net, cut, True).merged()
@@ -347,7 +380,8 @@ class Tracer:
                             graph.across_edge(k), cuts=len(boxes)))
         for m in _METALS:
             for j, p in enumerate(polys.get(m, [])):
-                out += self._lines(m, (m, j), p, edges, graph, i_total)
+                out += self._lines(m, (m, j), p, edges, graph, i_total,
+                                   pins.get((m, j), []))
         return out
 
     def _under(self, polys, layer, box, name, cname):
@@ -366,7 +400,7 @@ class Tracer:
 
     # -- lines across a metal polygon
 
-    def _lines(self, layer, node, poly, edges, graph, i_total):
+    def _lines(self, layer, node, poly, edges, graph, i_total, pins):
         kdb = self.kdb
         limit = self.limits["layers"][layer]["limit"]        # A/m
         need = math.ceil(i_total / limit * 1e6 / self.dbu - 1e-6)
@@ -386,13 +420,14 @@ class Tracer:
         mine = [(k, e[3]) for k, e in enumerate(edges) if node in e[1:3]]
         centres = [b.center() for _k, bs in mine for b in bs]
         out = []
-        for line, box, width in _narrow_lines(kdb, poly, centres, need):
+        for line, box, width in _narrow_lines(kdb, poly, centres + pins,
+                                              need):
             parts = kdb.Region(poly) - kdb.Region(line)
             parts.min_coherence = True
             parts = list(parts.merged().each())
             sides = None
             if len(parts) > 1:
-                sides = graph.across_line(node, parts, mine)
+                sides = graph.across_line(node, parts, mine, pins)
             out.append(spot(box, width, sides))
         return out
 
@@ -400,7 +435,7 @@ class Tracer:
 def _narrow_lines(kdb, poly, centres, need):
     """(cutting polygon, its Box, width) of each straight line across a
     rectilinear polygon shorter than `need` (all dbu): upright and level
-    ones between any two neighbouring corners or cuts, and the slanted one
+    ones between any two neighbouring corners, cuts or labels, and the slanted one
     between two inside corners (the neck where two shapes meet at a
     corner)."""
     es = list(poly.each_edge())
@@ -473,11 +508,12 @@ class _Graph:
             return None
         return [self._sum(a), self._sum(self._reach(v, no_edge=k))]
 
-    def across_line(self, node, parts, mine):
+    def across_line(self, node, parts, mine, pins=()):
         """What comes from each of the `parts` a line cuts polygon `node`
         into. What hangs on the polygon by one cut array gives each part
         its share of the cuts; by several, they must all be on one part,
-        or it carries current round the line (None)."""
+        or it carries current round the line (None). `pins`: the net's
+        labels on this polygon; one the line runs through is on every part."""
         where = {}                    # edge -> [cuts on each part]
         for k, boxes in mine:
             row = [0] * len(parts)
@@ -488,6 +524,10 @@ class _Graph:
                 row[hit[0]] += 1
             where[k] = row
         out, done = [{} for _ in parts], set()
+        for pt in pins:
+            hit = [j for j, p in enumerate(parts) if p.inside(pt)]
+            for j in hit if len(hit) == 1 else range(len(parts)):
+                out[j][PIN] = 1
         for k, _boxes in mine:
             if k in done:
                 continue
@@ -535,8 +575,11 @@ def judge(rows: list, spots: list, weights, limits: dict) -> list:
     for s in spots:
         i = whole
         if s.sides is not None:
+            # what comes from the side without the pin is all that crosses
+            free = [side for side in s.sides if PIN not in side]
+            sides = free if free and len(s.sides) == 2 else s.sides
             i = min(whole, slack + max(
-                stat(sum((each[k] * c for k, c in side.items()), 0.0 * loose),
-                     weights, limits) for side in s.sides))
+                stat(sum((each[k] * c for k, c in side.items() if k != PIN),
+                         0.0 * loose), weights, limits) for side in sides))
         out.append((i / s.limit, i, s))
     return sorted(out, key=lambda r: -r[0])

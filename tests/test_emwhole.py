@@ -48,7 +48,7 @@ def test_every_terminal_on_a_whole_net_gets_its_own_source():
     text, taps = _taps()
     assert taps.nets() == ["in", "mid", "vdd"]          # vss, out are split
     mid = [t for t in taps.taps if t.net == "mid"]
-    assert [t.key[0] for t in mid] == [
+    assert [t.key[0] for t in mid if t.key] == [
         "nfet_03v3", "pfet_03v3", "ppolyf_u_1k"]
     # gates and bulks carry current with no place of their own
     assert all(t.key is None for t in taps.taps if t.net == "in")
@@ -58,9 +58,15 @@ def test_every_terminal_on_a_whole_net_gets_its_own_source():
     src = next(ln for ln in lines if ln.startswith(f"{mid[0].src} ")).split()
     assert src[1] == "mid" and src[2] == dev[1] and src[3] == "0"
     assert dev[3:5] == ["vss.t0", "vss.t1"] and "ps=2u" in dev
+    # the wire capacitance of mid sits behind a source of its own
+    cap = next(ln for ln in lines if ln.startswith("C0 ")).split()
+    assert cap[2:] == ["vss", "1f"]
+    src = next(ln for ln in lines if ln.split()[2:3] == [cap[1]]).split()
+    assert src[1] == "mid"
+    assert [t.key for t in mid if t.src == src[0]] == [None]
     # nothing else of the netlist moves
-    kept = [ln for ln in PEX.splitlines() if ln[:1] in "RC.*"]
-    assert [ln for ln in lines if ln[:1] in "RC.*"] == kept
+    kept = [ln for ln in PEX.splitlines() if ln[:1] in "R.*"]
+    assert [ln for ln in lines if ln[:1] in "R.*"] == kept
 
 
 def test_a_netlist_with_no_whole_net_is_left_as_it_is():
@@ -95,10 +101,11 @@ KEY_A = ("nfet_03v3", "ga", frozenset(("mid", "s")), 500, 2000)
 KEY_B = ("nfet_03v3", "gb", frozenset(("mid", "t")), 500, 2000)
 
 
-def _drawn(tmp_path, *shapes, cuts=3):
+def _drawn(tmp_path, *shapes, cuts=3, label=None):
     """Two fets, drains on net `mid`: a's at x 0.5-1.5, b's at 10-11, each
     with a column of `cuts` contacts under its own metal1 pad. `shapes`
-    (layer, box um) are the wiring between the pads."""
+    (layer, box um) are the wiring between the pads; `label` (x, y um) is
+    where the net's name is on metal1."""
     import klayout.db as kdb
 
     ly = kdb.Layout()
@@ -121,6 +128,8 @@ def _drawn(tmp_path, *shapes, cuts=3):
             box("contact", cx - .11, cy - .11, cx + .11, cy + .11)
     for layer, um in shapes:
         box(layer, *um)
+    if label:
+        top.shapes(ly.layer(34, 10)).insert(kdb.DText("MID", *label))
     path = tmp_path / "top.gds"
     ly.write(str(path))
     ext = ("scale 1000 1 0.5\n"
@@ -212,6 +221,22 @@ def test_the_net_pin_takes_what_the_terminals_leave(tmp_path):
     rated = _judge(t, 0.3e-3, back=-0.1e-3)
     assert _over(rated) == [("metal1", None, 0.4)]
     assert rated[0][1] == pytest.approx(0.3e-3)
+
+
+def test_a_spot_is_charged_with_the_side_the_label_is_not_on(tmp_path):
+    """a puts in 0.5 mA and b takes 0.02 mA: the rest leaves by the pin.
+    Past the pin, b's single contact and the 0.4 um neck before it carry
+    b's current only; with the pin at b's end the neck carries a's."""
+    neck = (("metal1", (1, .5, 5, 1.5)), ("metal1", (5, .8, 6, 1.2)),
+            ("metal1", (6, .5, 10.5, 1.5)))
+    at_a = _drawn(tmp_path, *neck, label=(3, 1))
+    assert not _over(_judge(at_a, 0.5e-3, back=-0.02e-3))
+    for label in ((8, 1), (5.5, 1), None):    # past it, in it, no label
+        t = _drawn(tmp_path, *neck, label=label)
+        assert ("metal1", None, 0.4) in _over(
+            _judge(t, 0.5e-3, back=-0.02e-3)), label
+    # current past the pin is still charged
+    assert ("metal1", None, 0.4) in _over(_judge(at_a, 0.0, back=-0.5e-3))
 
 
 def test_a_transient_is_held_to_the_pulsed_rules(tmp_path):
