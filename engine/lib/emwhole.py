@@ -41,11 +41,11 @@ what goes in at each extracted node (emirlib.injections), capacitance
 included, and the .res.ext where the node is, so these nets need no source:
 `node_rows` lists their nodes and a line across their metal is charged as in
 3. A node on more than one layer of its net that the line parts, or on none,
-adds its size. A device terminal off the drawing is a MOS's bulk, which magic
-places at the gate: it is left out with its resistors (wells, not wire), so
-its current goes in where they meet the drawn net. Their cut arrays are left to emirlib.assign_cuts, which counts
-the cuts on the GDS but finds the arrays a net reaches by the rectangles
-magic writes.
+adds its size. A device terminal off the drawing is a bulk, which magic
+places at the device: it is left out with its resistors (wells, not wire),
+so its current goes in where they meet the drawn net. The cut arrays of such
+a net are left to emirlib.assign_cuts, which counts the cuts on the GDS but
+finds the arrays a net reaches by the rectangles magic writes.
 
 Not judged: current crowding inside poly, diffusion and the MIM plate (they
 have no wire limit), the uneven share between the cuts of one array and in
@@ -247,7 +247,7 @@ def node_rows(name: str, resistors: list, volts: dict, places=None) -> list:
     """[(Tap, A)] of a net extresist split: what each extracted node takes
     out of the wires (emirlib.injections). The net's own node is its pin and
     is left out as a pin is. With `places` (Tracer.node_places) a terminal
-    off the net's drawing, as a MOS's bulk is, is left out with its
+    off the net's drawing, as a bulk can be, is left out with its
     resistors: they are wells and no wire, so what they carry goes in where
     they meet the drawn net."""
     def off(n):
@@ -266,7 +266,8 @@ class Spot:
     """One place current must pass: a cut array or a line across a metal
     polygon. `sides`: per side of it, how many of each device key's
     terminals the current of that side comes from, each extracted node
-    that may lie there, and PIN where the net's label is; None on a loop."""
+    that may lie there, and PIN where the net's label is; None on a loop or
+    on slanted metal."""
     layer: str
     box: tuple               # um
     limit: float             # A, for the whole spot
@@ -408,25 +409,25 @@ class Tracer:
         """{extracted node of net `name`: [(polygon, Point)]}, empty for one
         that is off the net's drawing. `rnodes` (emirlib.parse_rnodes) gives
         a node's position and not its layer, so it may be on any polygon
-        drawn there; a device terminal (`.t`) is on the diffusion or poly if
-        there is one."""
+        drawn there or that it is on the edge of (a drain is put on the edge
+        of its gate); a device terminal (`.t`) is on the diffusion or poly
+        if there is one."""
         polys = self._polys(self._net(name))
         out = {}
         for n, (x, y) in rnodes.items():
             if base_net(n) != name:
                 continue
-            out[n] = []
+            hit = {}                  # polygon -> Point
             for dx, dy in ((.01, .01), (-.01, -.01), (.01, -.01),
                            (-.01, .01)):
                 pt = self.kdb.Point(round((x + dx) / self.dbu),
                                     round((y + dy) / self.dbu))
-                hit = [((la, k), pt) for la, ps in polys.items()
-                       for k, p in enumerate(ps)
-                       if p.bbox().contains(pt) and p.inside(pt)]
-                if hit:
-                    low = [h for h in hit if h[0][0] in ("sd", "poly")]
-                    out[n] = low if low and _is_terminal(n) else hit
-                    break
+                for la, ps in polys.items():
+                    for k, p in enumerate(ps):
+                        if p.bbox().contains(pt) and p.inside(pt):
+                            hit.setdefault((la, k), pt)
+            low = [h for h in hit.items() if h[0][0] in ("sd", "poly")]
+            out[n] = low if low and _is_terminal(n) else list(hit.items())
         return out
 
     def spots(self, name: str, keys, i_total: float,
@@ -534,19 +535,18 @@ class Tracer:
             parts = kdb.Region(poly) - kdb.Region(line)
             parts.min_coherence = True
             parts = list(parts.merged().each())
-            sides = None
-            if len(parts) > 1:
-                sides = graph.across_line(node, parts, mine, pins)
-            out.append(spot(box, width, sides))
+            out += [spot(box, width, sides) for sides in (
+                graph.across_line(node, parts, mine, pins)
+                if len(parts) > 1 else [None])]
         return out
 
 
 def _narrow_lines(kdb, poly, centres, need):
     """(cutting polygon, its Box, width) of each straight line across a
     rectilinear polygon shorter than `need` (all dbu): upright and level
-    ones between any two neighbouring corners, cuts or labels, and the
-    slanted one between two inside corners (the neck where two shapes meet
-    at a corner)."""
+    ones between any two neighbouring corners, cuts or labels, and the one
+    between two inside corners (the neck where two shapes meet at a
+    corner)."""
     es = list(poly.each_edge())
     pts = [e.p1 for e in es]
     for upright in (True, False):
@@ -568,19 +568,32 @@ def _narrow_lines(kdb, poly, centres, need):
                     box = (kdb.Box(c, a, c + 1, b) if upright
                            else kdb.Box(a, c, b, c + 1))
                     yield kdb.Polygon(box), box, b - a
-    inner = sorted((p for p in pts if sum(
-        poly.inside(kdb.Point(p.x + dx, p.y + dy))
-        for dx in (-1, 1) for dy in (-1, 1)) == 3), key=lambda p: p.x)
-    for k, p in enumerate(inner):
-        for q in inner[k + 1:]:
-            if q.x - p.x >= need:
+    inner = []                        # (x, y, dx, dy of the empty quarter)
+    for p in pts:
+        empty = [(dx, dy) for dx in (-1, 1) for dy in (-1, 1)
+                 if not poly.inside(kdb.Point(p.x + dx, p.y + dy))]
+        if len(empty) == 1:
+            inner.append((p.x, p.y, *empty[0]))
+    inner.sort()
+    for k, (px, py, pdx, pdy) in enumerate(inner):
+        for qx, qy, qdx, qdy in inner[k + 1:]:
+            if qx - px >= need:
                 break
-            width = math.hypot(q.x - p.x, q.y - p.y)
-            if q.x == p.x or q.y == p.y or width >= need or not all(
-                    poly.inside(kdb.Point(round(p.x + (q.x - p.x) * f),
-                                          round(p.y + (q.y - p.y) * f)))
+            width = math.hypot(qx - px, qy - py)
+            # Upright or level, it is a neck only between empty quarters
+            # that are beyond its ends and on opposite sides of it: on one
+            # side they are where a stub meets a wire, and the lines above
+            # cross the stub.
+            if qx == px and (pdy, qdy, pdx) != (-1, 1, -qdx):
+                continue
+            if qy == py and (pdx, qdx, pdy) != (-1, 1, -qdy):
+                continue
+            if width >= need or not all(
+                    poly.inside(kdb.Point(round(px + (qx - px) * f),
+                                          round(py + (qy - py) * f)))
                     for f in (.25, .5, .75)):
                 continue
+            p, q = kdb.Point(px, py), kdb.Point(qx, qy)
             yield (kdb.Path([p, q], 2, 2, 2).polygon(), kdb.Box(p, q), width)
 
 
@@ -618,26 +631,27 @@ class _Graph:
         return [self._sum(a), self._sum(self._reach(v, no_edge=k))]
 
     def across_line(self, node, parts, mine, pins=()):
-        """What comes from each of the `parts` a line cuts polygon `node`
-        into. What hangs on the polygon by one cut array gives each part
+        """[what comes from each of the `parts` a line cuts polygon `node`
+        into]. What hangs on the polygon by one cut array gives each part
         its share of the cuts; by several, they must all be on one part,
-        or it carries current round the line (None). `pins`: [(Point,
-        key)] of the net's labels and extracted nodes on this polygon; one
-        the line runs through is on every part."""
-        where = {}                    # edge -> [cuts on each part]
+        or it carries current round the line ([None]). A cut the line runs
+        through may feed any part, so there is an answer for each. `pins`:
+        [(Point, key)] of the net's labels and extracted nodes on this
+        polygon; one the line runs through is on every part."""
+        n_parts = range(len(parts))
+        where = {}                    # edge -> [cuts on each part, on line]
         for k, boxes in mine:
-            row = [0] * len(parts)
+            row = [0] * (len(parts) + 1)
             for b in boxes:
-                hit = [j for j, p in enumerate(parts) if p.inside(b.center())]
-                if not hit:
-                    return None
-                row[hit[0]] += 1
+                row[next((j for j, p in enumerate(parts)
+                          if p.inside(b.center())), -1)] += 1
             where[k] = row
-        out, done = [{} for _ in parts], set()
+        first, done = [{} for _ in parts], set()
         for pt, key in pins:
             hit = [j for j, p in enumerate(parts) if p.inside(pt)]
-            for j in hit if len(hit) == 1 else range(len(parts)):
-                out[j][key] = 1
+            for j in hit if len(hit) == 1 else n_parts:
+                first[j][key] = 1
+        answers = [first]
         for k, _boxes in mine:
             if k in done:
                 continue
@@ -645,16 +659,18 @@ class _Graph:
             beyond = self._reach(v if u == node else u, no_node=node)
             hang = [e for e, _bs in mine if set(self.edges[e][1:3]) & beyond]
             done |= set(hang)
-            rows = [where[e] for e in hang]
-            if len(hang) > 1 and sum(any(c) for c in zip(*rows)) > 1:
-                return None
-            total = [sum(r[j] for r in rows) for j in range(len(parts))]
-            n = sum(total)
-            for key, c in self._sum(beyond).items():
-                for j, t in enumerate(total):
-                    if t:
-                        out[j][key] = out[j].get(key, 0) + c * t / n
-        return out
+            total = [sum(c) for c in zip(*(where[e] for e in hang))]
+            n, on_line = sum(total), total.pop()
+            totals = [[t + on_line * (j == i) for j, t in enumerate(total)]
+                      for i in (n_parts if on_line else (0,))]
+            if len(hang) > 1 and any(sum(map(bool, t)) > 1 for t in totals):
+                return [None]
+            got = self._sum(beyond)
+            answers = [[{key: side.get(key, 0) + got.get(key, 0) * t / n
+                         for key in {**side, **(got if t else {})}}
+                        for side, t in zip(sides, tot)]
+                       for sides in answers for tot in totals]
+        return answers
 
 
 # --- judging -----------------------------------------------------------------

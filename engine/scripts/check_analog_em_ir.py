@@ -488,7 +488,7 @@ def check_unsplit(corner_name, currents, tracer_of, limits, rel_gds, topcell,
             f"{said}: {what} at ({b[0]:.2f}, {b[1]:.2f})-({b[2]:.2f}, "
             f"{b[3]:.2f}) um can carry {i * 1e3:.3g} mA of it, over the "
             f"{s.limit * 1e3:.3g} mA it is rated for"
-            f"{' and is on a loop, so charged with all of it' * (s.sides is None)}"
+            f"{' and is on a loop or slanted, so charged with all of it' * (s.sides is None)}"
             f": {fix}", "emirlib", net=net, amps=amps, box_um=b,
             layer=s.layer, ratio=round(ratio, 4),
             spots=[{"layer": o.layer, "box_um": o.box, "mA": round(j * 1e3, 6),
@@ -556,7 +556,7 @@ def check_drawn_wires(corner_name, resistors, volts, rnodes, tracer_of,
             f"({b[0]:.2f}, {b[1]:.2f})-({b[2]:.2f}, {b[3]:.2f}) um can carry "
             f"{i * 1e3:.3g} mA{when}, over the {s.limit * 1e3:.3g} mA it is "
             f"rated for"
-            f"{' (it is on a loop, so charged with all the net carries)' * (s.sides is None)}"
+            f"{' (it is on a loop or slanted, so charged with all the net carries)' * (s.sides is None)}"
             ": widen it", "emirlib", net=net, amps=i, box_um=b,
             layer=s.layer, width_um=s.width_um, ratio=round(ratio, 4),
             spots=[{"layer": o.layer, "box_um": o.box,

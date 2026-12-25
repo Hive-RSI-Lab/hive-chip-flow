@@ -451,6 +451,52 @@ def test_a_node_on_two_layers_the_line_parts_adds_its_size(tmp_path):
         pytest.approx(0.3 / 0.268, abs=1e-3)]
 
 
+def test_a_drain_on_the_edge_of_its_own_gate_is_not_lost(tmp_path):
+    """magic puts b's drain on its gate's edge. With both on this net, the
+    gate fed by a strap from before the neck, the drain's current must not
+    be taken to come in at the gate."""
+    gate_strap = (("poly2", (11.5, 2.2, 12, 4.2)),
+                  ("poly2", (11.3, 4, 12.2, 5)),
+                  ("contact", (11.64, 4.39, 11.86, 4.61)),
+                  ("metal1", (3, 4, 12.2, 5.2)), ("metal1", (3, .5, 4.5, 5.2)))
+    t = _drawn(tmp_path, *NECK, *gate_strap)
+    rnodes = {**PADS, "mid.t1": (11.5, 1.0)}
+    layers = [n[0] for n, _pt in t.node_places("mid", rnodes)["mid.t1"]]
+    assert sorted(layers) == ["poly", "sd"]
+    v, _facts = _wires(t, 0.5e-3, t1=(11.5, 1.0))
+    assert [(x["width_um"], x["ratio"]) for x in v] == [
+        (0.4, pytest.approx(0.5 / 0.268, abs=1e-3))]
+
+
+@pytest.mark.parametrize("shapes", [
+    # two wires that meet along 0.3 um of an upright, or a level, edge
+    [(1, .5, 5, 8), (5, -6, 10.5, .8)],
+    [(1, .5, 5.3, 3), (5, 3, 10.5, 6), (9.9, .5, 10.5, 6)]])
+def test_a_neck_between_corners_in_line_is_found(tmp_path, shapes):
+    t = _drawn(tmp_path, *(("metal1", box) for box in shapes))
+    v, _facts = _wires(t, 0.25e-3)
+    assert [(x["width_um"], x["ratio"]) for x in v] == [
+        (0.3, pytest.approx(0.25 / 0.201, abs=1e-3))]
+
+
+def test_a_via_on_a_slanted_line_is_charged_to_either_side(tmp_path):
+    """A 0.38 um wide pad whose 0.4 um via pad sticks out of it: a line
+    between two of its inside corners runs through the via. A pad that
+    carries nothing passes; what leaves at its end crosses the line."""
+    pad = (("metal2", (7.6, .6, 8.4, 6.4)),
+           ("via1", (7.87, .87, 8.13, 1.13)),
+           ("metal1", (7.3, 5.81, 8.7, 6.19)),
+           ("metal1", (7.8, 5.8, 8.2, 6.2)),
+           ("via1", (7.87, 5.87, 8.13, 6.13)))
+    t = _drawn(tmp_path, WIDE, *pad)
+    v, facts = _wires(t, 0.5e-3)
+    assert not v and facts[0]["traced"]
+    for x in (7.4, 8.6):
+        v, _facts = _wires(t, 0.5e-3, extra=[("n1", -0.45e-3)], n1=(x, 6))
+        slant = [s for s in v[0]["spots"] if s["width_um"] > 0.5]
+        assert slant and all(s["mA"] == 0.45 for s in slant)
+
+
 def test_a_mos_bulk_hands_its_current_on_through_its_resistors(tmp_path):
     """magic puts a bulk terminal at the gate, where the net has no metal.
     What it takes goes in where its resistors meet the drawn net."""
