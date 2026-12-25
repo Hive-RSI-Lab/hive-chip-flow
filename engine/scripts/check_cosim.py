@@ -930,7 +930,7 @@ def model_check(ws: Path, tb_dir: Path, meta: dict,
     docstring, "Model comparison"). Appends findings, returns the facts."""
     analog, model_rel = ws / "analog", f"tb/{meta['analog_netlist']}"
     cfg = meta["model_check"]
-    cells = {path: netlistlib.subckt_pins(path.read_text(encoding="utf-8"))
+    cells = {path: modelcheck.subckts(path.read_text(encoding="utf-8"))
              for path in sorted((analog / "netlist").glob("*"))
              if path.suffix.lower() in CELL_SUFFIXES}
     cell_rel = ", ".join(str(p.relative_to(ws)) for p in cells)
@@ -943,17 +943,20 @@ def model_check(ws: Path, tb_dir: Path, meta: dict,
                         f"{model_rel} was not compared with any cell")
     model_path = tb_dir / meta["analog_netlist"]
     if meta["analog_kind"] != "ideal":
-        used = modelcheck.instantiated(model_path.read_text(encoding="utf-8"))
+        text = model_path.read_text(encoding="utf-8")
+        # a .subckt of its own with the cell's name is not the cell
+        used = modelcheck.instantiated(text) - set(modelcheck.subckts(text))
         real = model_path.resolve() in {p.resolve() for p in cells}
-        if real or any(used & set(subckts) for subckts in cells.values()):
+        if real or any(used & modelcheck.tops(p.read_text(encoding="utf-8"))
+                       for p in cells):
             return not_owed(f"{model_rel} is the cell from {cell_rel}, or "
                             "instantiates it")
         violations.append(checklib.violation(
             "cosim", "error", model_rel, None, "model_not_compared",
             [cell_rel],
             f"tb/{BENCH_META_NAME} calls {model_rel} 'transistor' and it "
-            f"instantiates no .subckt of {cell_rel}, so this bench does not "
-            "simulate the cell - instantiate it there, or call the bench "
+            f"instantiates no top .subckt of {cell_rel}, so this bench does "
+            "not simulate the cell - instantiate it there, or call the bench "
             "'ideal' and declare 'model_check'", "check_cosim"))
         return {"owed": True, "compared": False}
     if cfg is None:
@@ -979,6 +982,17 @@ def model_check(ws: Path, tb_dir: Path, meta: dict,
                          f"{modelcheck.DUT}, and take the supply and the "
                          "sizing from the gate, or it runs another circuit "
                          "than the one that ships")
+    timed = modelcheck.from_time_zero(bench, tolerance)
+    for name in timed:
+        violations.append(checklib.violation(
+            "cosim", "error", f"tb/{cfg['bench']}", None,
+            "model_measure_loose", [name],
+            f"{name} counts from t = 0, so it holds the delay before the edge "
+            f"and {tolerance[name]['pct']:g} % of it can hide a slow model - "
+            "time it from the edge that starts it, with trig v(...) targ "
+            "v(...)", "check_cosim"))
+    if timed:
+        return {"owed": True, "compared": False}
     model, ports = modelcheck.model_subckt(
         model_path.read_text(encoding="utf-8"), cfg["model"], model_rel)
     cell = cfg["cell"].lower()
@@ -990,7 +1004,7 @@ def model_check(ws: Path, tb_dir: Path, meta: dict,
     cell_path = holders[0]
     cell_rel = str(cell_path.relative_to(ws))
     nodes = modelcheck.cell_nodes(
-        modelcheck.ports_only(cells[cell_path][cell]), ports, cfg, where)
+        cells[cell_path][cell], ports, cfg, where)
     # ngspice names ignore case, so a reason may be written in either
     reasons = {p: why for p in ports
                for name, why in cfg["unchecked_ports"].items()
@@ -1083,14 +1097,17 @@ def model_check(ws: Path, tb_dir: Path, meta: dict,
                                  runs["model"]["measures"], rows)
         for name, reach in slack.items():
             row = rows[name]
+            why = (f"moves it by {reach:.3g} at most. The allowance must be "
+                   f"at most {modelcheck.LOOSE_PCT:g} % of that, or {name} "
+                   "agrees whatever the model does" if reach is not None else
+                   "leaves it without a value, so nothing shows how far it "
+                   f"can move. Hold {name} to its own value, without 'of'")
             violations.append(checklib.violation(
                 "cosim", "error", f"tb/{cfg['bench']}", None,
                 "model_measure_loose", [name],
                 f"{name} may differ by {row['allowed']:.3g} ({row['pct']:g} % "
                 f"of {row['of']}), and cutting any port of the model off "
-                f"moves it by {reach:.3g} at most. The allowance must be "
-                f"at most {modelcheck.LOOSE_PCT:g} % of that, or {name} agrees "
-                "whatever the model does", "check_cosim"))
+                f"{why}", "check_cosim"))
     return {**facts, "compared": True, "measures": rows, "ports_seen": seen,
             "unchecked_ports": reasons}
 

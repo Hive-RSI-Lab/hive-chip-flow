@@ -112,17 +112,40 @@ def validate_config(raw, analog_kind: str, where: str) -> dict | None:
 
 def _statements(text: str) -> list[str]:
     """Joined lines without comments: `*` lines, and what follows `;` or a
-    `$` that stands alone (`$&name` is a control-block variable)."""
-    lines = (re.split(r";|\s\$\s", ln)[0].strip()
+    `$` that stands alone (`$&name` is a control-block variable). `w = 1` is
+    written `w=1`, so one token holds a parameter."""
+    lines = (re.sub(r"\s*=\s*", "=", re.split(r";|\s\$\s", ln)[0].strip())
              for ln in netlistlib.join_continuations(text))
     return [ln for ln in lines if ln and not ln.startswith("*")]
 
 
+def subckts(text: str) -> dict[str, list[str]]:
+    """{name, lower case: pins} of every .subckt the text itself defines."""
+    found = netlistlib.subckt_pins("\n".join(_statements(text)))
+    return {name: ports_only(pins) for name, pins in found.items()}
+
+
 def instantiated(text: str) -> set[str]:
-    """Every token of the text's X lines, lower case, parameters left out:
-    the subcircuits it instantiates are among them."""
-    return {tok for ln in _statements(text) if ln[:1] in "xX"
-            for tok in ports_only(ln.lower().split()[1:])}
+    """The subcircuits the text's X lines instantiate, lower case."""
+    calls = (ports_only(ln.lower().split()[1:]) for ln in _statements(text)
+             if ln[:1] in "xX")
+    return {call[-1] for call in calls if call}
+
+
+def tops(text: str) -> set[str]:
+    """The subcircuits the text defines and does not use itself."""
+    return set(subckts(text)) - instantiated(text)
+
+
+def from_time_zero(bench_text: str, tolerance: dict) -> list[str]:
+    """Declared measures that time a crossing from t = 0. That number holds
+    the delay before the edge, so a share of it hides a slow model."""
+    found = re.compile(r"\.?meas(?:ure)?\s+tran\s+(\S+)\s+"
+                       r"(?:when\s|trig\s+at=(?:0+\.?0*|\.0+)[a-z]*(?:\s|$))",
+                       re.I)
+    timed = {m.group(1).lower() for ln in _statements(bench_text)
+             if (m := found.match(ln))}
+    return sorted(n for n in tolerance if n.lower() in timed)
 
 
 def bench_gaps(bench_text: str, sized: bool) -> list[str]:
@@ -138,15 +161,14 @@ def model_subckt(model_text: str, name: str | None,
                  where: str) -> tuple[str, list[str]]:
     """(name, ports) of the subcircuit that is the model: the one declared,
     else the only one no other in the file instantiates."""
-    pins = netlistlib.subckt_pins(model_text)
-    used = instantiated(model_text)
-    tops = ([n for n in pins if n not in used] if name is None
-            else [n for n in pins if n == name.lower()])
-    if len(tops) != 1:
+    pins = subckts(model_text)
+    found = (sorted(tops(model_text)) if name is None
+             else [n for n in pins if n == name.lower()])
+    if len(found) != 1:
         raise CheckError(f"{where}: cannot tell which .subckt is the model, "
                          f"it has {sorted(pins)} - name one in "
                          "'model_check.model'")
-    return tops[0], ports_only(pins[tops[0]])
+    return found[0], pins[found[0]]
 
 
 def ports_only(tokens: list[str]) -> list[str]:
@@ -200,20 +222,21 @@ def wrapper(source: Path, subckt: str, nodes: list[str], ports: list[str],
     inner, ties = [], []
     for i, node in enumerate(nodes):
         if node in ports:
-            inner.append(f"cut_{ports.index(node)}" if node == cut else node)
+            inner.append(f"{DUT}_cut" if node == cut else node)
         elif node == GROUND:
             inner.append(GROUND)
         else:
-            inner.append(f"tie_{i}")
-            ties.append(f"vtie_{i} tie_{i} 0 {vdd:g}" if node == SUPPLY
-                        else f"rtie_{i} tie_{i} 0 {CUT_OHM}")
+            tie = f"{DUT}_tie_{i}"  # no port of a model has such a name
+            inner.append(tie)
+            ties.append(f"vtie_{i} {tie} 0 {vdd:g}" if node == SUPPLY
+                        else f"rtie_{i} {tie} 0 {CUT_OHM}")
     out = [f"* {DUT}: {subckt}" + (f" with port {cut} cut off" if cut else ""),
            f".include '{Path(source).resolve()}'",
            f".subckt {DUT} {' '.join(ports)}",
            f"xdut {' '.join(inner)} {subckt}", *ties]
     if cut is not None:
         out += [f"rcut_port {cut} 0 {CUT_OHM}",
-                f"rcut_dut cut_{ports.index(cut)} 0 {CUT_OHM}"]
+                f"rcut_dut {DUT}_cut 0 {CUT_OHM}"]
     return "\n".join([*out, f".ends {DUT}", ""])
 
 
@@ -260,8 +283,10 @@ def moved(cut: dict, model: dict, rows: dict) -> list[str]:
                                and abs(cut[n] - model[n]) > r["allowed"]})
 
 
-def loose(cuts: list[dict], model: dict, rows: dict) -> dict[str, float]:
-    """{measure: the furthest any cut moved it} for each measure that agrees
+def loose(cuts: list[dict], model: dict,
+          rows: dict) -> dict[str, float | None]:
+    """{measure: the furthest any cut moved it, None when no cut left it a
+    value} for each measure that agrees
     with an allowance over LOOSE_PCT of that move. It would agree whatever the
     model does: a constant, or one held to a share of something larger. A cut
     that stops a measure from having a value is a move of any size, but only
@@ -272,7 +297,7 @@ def loose(cuts: list[dict], model: dict, rows: dict) -> dict[str, float]:
         if not row["ok"] or (gone and row["of"] == name):
             continue
         reach = max((abs(c[name] - model[name]) for c in cuts
-                     if not missing(c, {name: None})), default=0.0)
-        if row["allowed"] > reach * LOOSE_PCT / 100.0 or not reach:
+                     if not missing(c, {name: None})), default=None)
+        if not reach or row["allowed"] > reach * LOOSE_PCT / 100.0:
             out[name] = reach
     return out

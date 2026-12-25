@@ -173,6 +173,39 @@ def test_an_allowance_no_model_could_miss_is_refused(tmp_path, fake_sim):
     assert found == []
 
 
+def test_a_measure_no_cut_leaves_a_value_says_so(tmp_path, fake_sim):
+    good = {**GOOD, "t_half": 3e-7}
+    fake_sim.update(model=good, cell=good)
+    tol = {**CONFIG["tolerance"], "t_half": {"pct": 5, "of": "level"}}
+    _, found = compare(*make_ws(tmp_path, cfg={**CONFIG, "tolerance": tol}))
+    assert [v["refs"] for v in found] == [["t_half"]]
+    assert "without a value" in str(found[0])
+
+
+@pytest.mark.parametrize("line, refused", [
+    ("meas tran t50 when v(out)=1.2", True),
+    (".MEASURE tran T50 when v(out) = 1.2 rise=1", True),
+    ("meas tran t50 trig at = 0.0n targ v(out) val=1.2 rise=1", True),
+    ("meas tran t50 trig at=1u targ v(out) val=1.2 rise=1", False),
+    ("meas tran t50 trig v(in) val=1 rise=1 targ v(out) val=1.2 rise=1",
+     False),
+    ("meas tran t50 find v(out) when v(in)=1", False),
+    ("meas tran other when v(out)=1.2", False),
+])
+def test_a_time_counted_from_zero_is_refused(tmp_path, fake_sim, line,
+                                             refused):
+    good = {**GOOD, "t50": 1.03e-5}
+    fake_sim.update(model=good, cell=good)
+    ws, meta = make_ws(tmp_path, cfg={**CONFIG, "tolerance": {
+        **CONFIG["tolerance"], "t50": {"pct": 5}}})
+    (ws / "tb/mc.cir").write_text(BENCH.replace("meas tran level",
+                                                f"{line}\nmeas tran level"))
+    facts, found = compare(ws, meta)
+    assert [(v["kind"], v["refs"]) for v in found] == (
+        [("model_measure_loose", ["t50"])] if refused else [])
+    assert facts["compared"] is not refused
+
+
 def test_leaving_every_port_unchecked_proves_nothing(tmp_path, fake_sim):
     why = {"in_0": "x", "OUT": "x", "ret": "x"}
     _, found = compare(*make_ws(tmp_path, cfg={**CONFIG,
@@ -187,6 +220,33 @@ def test_a_transistor_bench_must_hold_the_cell(tmp_path, fake_sim):
     facts, found = compare(*make_ws(tmp_path / "b", cfg=None, model=wrap,
                                     kind="transistor"))
     assert found == [] and facts["owed"] is False
+
+
+@pytest.mark.parametrize("bench", [
+    # its own ideal .subckt under the cell's name
+    ".subckt top a b\nxc b a 0 rc_cell\n.ends\n"
+    ".subckt rc_cell inp out vss\nr1 inp out 1k\n.ends\n",
+    # a node with the cell's name, and a helper of the cell's file only
+    ".subckt top a b\nxc rc_cell a 0 other\n.ends\n",
+    ".subckt top a b\nxc a b unit_r\n.ends\n",
+])
+def test_a_transistor_label_does_not_hide_a_model(tmp_path, fake_sim, bench):
+    cell = CELL.replace(".ends", "xu inp out unit_r w = 1\n.ends", 1) + (
+        ".subckt unit_r a b\nr1 a b 1k\n.ends\n")
+    _, found = compare(*make_ws(tmp_path, cfg=None, model=bench, cell=cell,
+                                kind="transistor"))
+    assert [v["kind"] for v in found] == ["model_not_compared"]
+
+
+@pytest.mark.parametrize("note", ["; the pins", "$ the pins"])
+def test_a_comment_behind_the_pins_is_no_pin(tmp_path, fake_sim, note):
+    def noted(text):
+        head, _, rest = text.partition(".subckt")
+        pins, _, body = rest.partition("\n")
+        return f"{head}.subckt{pins} {note}\n{body}"
+    _, found = compare(*make_ws(tmp_path, model=noted(MODEL),
+                                cell=noted(CELL)))
+    assert found == []
 
 
 def test_nothing_to_compare_is_a_fact(tmp_path, fake_sim):
@@ -270,8 +330,9 @@ def test_a_pin_the_model_lacks_is_tied_as_declared():
     nodes = modelcheck.cell_nodes(["out", "en", "tp", "vss"], ["out"],
                                   {"pins": pins, "cell": "c"}, "bench")
     text = modelcheck.wrapper(Path("/c.cir"), "cell", nodes, ["out"], 1.8)
-    assert "xdut out tie_1 tie_2 0 cell" in text
-    assert "vtie_1 tie_1 0 1.8" in text and "rtie_2 tie_2 0 1e12" in text
+    tie = "model_check_dut_tie_"
+    assert f"xdut out {tie}1 {tie}2 0 cell" in text
+    assert f"vtie_1 {tie}1 0 1.8" in text and f"rtie_2 {tie}2 0 1e12" in text
     # a port of that name is the port
     assert modelcheck.cell_nodes(["en"], ["supply"], {
         "pins": {"en": "supply"}, "cell": "c"}, "bench") == ["supply"]
