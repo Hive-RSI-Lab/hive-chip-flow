@@ -141,42 +141,66 @@ def tops(text: str) -> set[str]:
 TIMED = re.compile(r"\.?meas(?:ure)?\s+tran\s+(\S+)\s+(?:(?:find\s+time\s+)?"
                    r"when\s|(?:.*\s)?trig\s+at=\{?(?:0+\.?0*|\.0+)"
                    r"(?:e[+-]?\d+)?[a-z]*\}?(?:\s|$))", re.I)
-# a value handed on unchanged: `let a = b`, `echo "a = $&b"`
-COPIED = (re.compile(r"let\s+(\w+)=\{?(\w+)\}?$", re.I),
-          re.compile(r"echo\s+\"?\s*(\w+)=\$&(\w+)", re.I))
-LET = re.compile(r"let\s+(\w+)=", re.I)
+MEASURED = re.compile(r"\.?meas(?:ure)?\s+tran\s+(\S+)", re.I)
+LET = re.compile(r"let\s+(\w+)=(.*)", re.I)
+PRINTED = re.compile(r"(\w+)=\$&(\w+)")
+# a minus between two values, once the exponents (1e-6) are out
+EXPONENT = re.compile(r"(?<![\w.])(\d+\.?\d*|\.\d+)e[+-]?\d+", re.I)
+MINUS = re.compile(r"[\w)}]\s*-")
+
+
+def _calls(text: str) -> dict[str, set[str]]:
+    """{subcircuit the text defines: those its own X lines instantiate}."""
+    out, name = {}, None
+    for ln in _statements(text):
+        words = ln.lower().split()
+        if words[0] == ".subckt" and len(words) > 1:
+            name = words[1]
+            out[name] = set()
+        elif words[0] == ".ends":
+            name = None
+        elif name and ln[:1] in "xX":
+            out[name].update(ports_only(words[1:])[-1:])
+    return out
 
 
 def cell_tops(texts: list[str], top: str | None) -> set[str]:
     """The subcircuits that are the cell in the netlists `texts`: the spec's
-    `top` and any wrapper around it, else every one its own file leaves
-    unused."""
+    `top` and every wrapper that reaches it, through any of the files. With
+    no such `top`, every one its own file leaves unused."""
     top = (top or "").lower()
-    if not any(top in subckts(t) for t in texts):
+    calls: dict[str, set[str]] = {}
+    for text in texts:
+        for name, used in _calls(text).items():
+            calls.setdefault(name, set()).update(used)
+    if top not in calls:
         return set().union(*(tops(t) for t in texts))
-    return {top}.union(*(tops(t) for t in texts if top in instantiated(t)))
+    found, more = set(), {top}
+    while more:
+        found |= more
+        more = {n for n, used in calls.items() if used & found} - found
+    return found
 
 
 def from_time_zero(bench_text: str, tolerance: dict) -> list[str]:
     """Declared measures that time a crossing from t = 0, whatever name the
-    bench prints them under. That number holds the delay before the edge, so
-    a share of it hides a slow model. A `let` that computes (takes the edge's
-    own time off) is taken at its word."""
+    bench prints them under or whatever they are scaled by. That number holds
+    the delay before the edge, so a share of it hides a slow model. A `let`
+    that subtracts (takes the edge's own time off) is taken at its word."""
     timed, printed = set(), {}
     for ln in _statements(bench_text):
         if m := TIMED.match(ln):
             timed.add(m.group(1).lower())
-            continue
-        copy = next((m for pat in COPIED if (m := pat.match(ln))), None)
-        name = copy or LET.match(ln)
-        if name is None:
-            continue
-        name, late = name.group(1).lower(), bool(
-            copy and copy.group(2).lower() in timed)
-        if ln[:4].lower() == "echo":
-            printed[name] = late
-        else:
+        elif m := MEASURED.match(ln):
+            timed.discard(m.group(1).lower())
+        elif m := LET.match(ln):
+            name, value = m.group(1).lower(), EXPONENT.sub(r"\1", m.group(2))
+            late = (timed & set(re.findall(r"\w+", value.lower()))
+                    and not MINUS.search(value))
             (timed.add if late else timed.discard)(name)
+        elif ln[:4].lower() == "echo":
+            printed.update((name.lower(), source.lower() in timed)
+                           for name, source in PRINTED.findall(ln))
     return sorted(n for n in tolerance
                   if printed.get(n.lower(), n.lower() in timed))
 

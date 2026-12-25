@@ -195,10 +195,18 @@ def test_a_measure_no_cut_leaves_a_value_says_so(tmp_path, fake_sim):
     # the same time under another name, and one with the edge taken off
     ("meas tran tx when v(out)=1.2\nlet t50 = tx", True),
     ("meas tran tx when v(out)=1.2\necho \"t50 = $&tx\"", True),
+    ("meas tran tx when v(out)=1.2\nlet t50 = tx*1e6", True),
+    ("meas tran tx when v(out)=1.2\nlet t50 = (tx)/1e-6", True),
+    ("meas tran tx when v(out)=1.2\nlet t50 = $&tx", True),
+    ("meas tran tx when v(out)=1.2\necho \"n = $&n t50 = $&tx\"", True),
+    ("meas tran tx when v(out)=1.2\nlet t50 = (tx-10u)*1e6", False),
     ("meas tran t50 when v(out)=1.2\nlet t50 = t50 - 10u", False),
     ("meas tran t50 when v(out)=1.2\nlet d = t50 - 10u\n"
      "echo \"t50 = $&d\"", False),
     ("meas tran t50 trig v(in) val=1 rise=1 targ v(out) val=1.2 rise=1",
+     False),
+    ("meas tran t50 when v(out)=1.2\n"
+     "meas tran t50 trig v(in) val=1 rise=1 targ v(out) val=1.2 rise=1",
      False),
     ("meas tran t50 find v(out) when v(in)=1", False),
     ("meas tran other when v(out)=1.2", False),
@@ -250,17 +258,21 @@ def test_a_transistor_label_does_not_hide_a_model(tmp_path, fake_sim, bench):
 
 
 def test_the_cell_is_the_top_the_spec_names(tmp_path, fake_sim):
-    """A pad wrapper in the cell's own file does not stop the cell being the
-    cell, and a helper in a file of its own is not the cell."""
-    padded = CELL + ".subckt padded a b\nx1 b a 0 rc_cell\n.ends\n"
+    """A wrapper is the cell however many files it goes through, and a helper
+    beside the cell or in a file of its own is not."""
+    padded = (CELL + ".subckt padded a b\nx1 b a 0 rc_cell\n.ends\n"
+              ".subckt spare a b c\nr1 a b 1k\n.ends\n")
     bench = ".subckt top a b\nxc b a 0 {}\n.ends\n"
     for n, (name, kinds) in enumerate([
-            ("rc_cell", []), ("padded", []),
+            ("rc_cell", []), ("padded", []), ("chip", []),
+            ("spare", ["model_not_compared"]),
             ("helper", ["model_not_compared"])]):
         ws, meta = make_ws(tmp_path / str(n), cfg=None, cell=padded,
                            model=bench.format(name), kind="transistor")
         (ws / "analog" / "netlist" / "helper.cir").write_text(
             ".subckt helper a b c\nr1 a b 1k\n.ends\n", encoding="utf-8")
+        (ws / "analog" / "netlist" / "chip.cir").write_text(
+            ".subckt chip a b c\nx1 a b padded\n.ends\n", encoding="utf-8")
         spec = ws / "analog" / "spec" / "spec.yaml"
         spec.parent.mkdir(parents=True, exist_ok=True)
         old = spec.read_text(encoding="utf-8") if spec.is_file() else ""

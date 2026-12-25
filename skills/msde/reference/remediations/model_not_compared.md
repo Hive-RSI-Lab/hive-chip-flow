@@ -12,7 +12,8 @@ settle time), and declare it as `model_check` in `tb/cosim_bench.json`.
 `reference/recipes/cosim.md`, "The model comparison", lists the keys, and
 `corpus/msde/dac_tile/tb/dac_tile_model_check.cir` is a bench to copy. A
 `transistor` bench must reach the cell itself: instantiate it in the file
-`analog_netlist` names.
+`analog_netlist` names. An extracted copy counts when it keeps the name of the
+spec's `top`.
 
 **Trap:** never move the cell out of `analog/netlist/` or set `analog_kind` to
 `transistor` on a bench that still loads the model. Both hide the gap and leave

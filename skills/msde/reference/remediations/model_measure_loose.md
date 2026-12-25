@@ -11,7 +11,7 @@ and about the same size: a settle time held to a share of a voltage allows
 anything. The gate reads no units, so check that yourself, and check for a time
 printed in microseconds. With no `of`, the allowance is a share of the
 measure's own value. Time an edge from the input that starts it, with
-`trig v(in) ... targ v(out) ...`, never with `when` or `trig at=0`.
+`trig v(in) ... targ v(out) ...`, not with `when` or `trig at=0` alone.
 When the move is 0 the measure does not depend on the model: probe
 `model_check_dut`'s pins, not the source that drives them. An offset on a large
 common level is better measured as a difference.

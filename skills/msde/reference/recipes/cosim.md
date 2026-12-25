@@ -59,7 +59,8 @@ that model with the cell in `analog/netlist/`. Declare it in
   of that is a finding too, so `of` has to name a measure of the same unit and
   size. The gate does not read units.
 - Time an edge from the input that starts it: `meas tran t trig v(in) ... targ
-  v(out) ...`. A crossing counted from t = 0 (`when`, `trig at=0`) is a finding.
+  v(out) ...`. A crossing counted from t = 0 (`when`, `trig at=0`) is a finding,
+  unless a `let` takes the edge's own time off it.
 
 The comparison runs at tt, 27 C and the nominal supply, on what you declare. It
 does not say the model holds at another corner. Without a cell in
