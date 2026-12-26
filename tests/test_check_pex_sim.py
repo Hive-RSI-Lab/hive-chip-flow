@@ -2575,6 +2575,21 @@ def test_a_reading_that_moves_no_measure_only_warns(
         "pex_not_repeatable", "warning", ["n_1_2#"])
 
 
+def test_a_refused_bench_still_reports_the_second_reading(
+        unlaunchable_eda, tmp_path, monkeypatch):
+    benches = _reread_run(unlaunchable_eda, tmp_path, monkeypatch, {150: SPLIT})
+    [bench] = unlaunchable_eda.glob("**/blk_pex_tb.cir")
+    bench.write_text(bench.read_text(encoding="utf-8").replace(
+        "{corner}", "typical"), encoding="utf-8")
+    code, out = run_json(["--workspace", str(unlaunchable_eda)], tmp_path)
+    assert code == 1, out
+    assert {v["kind"] for v in out["violations"]} == {
+        "pex_bench_not_corner_aware"}
+    assert benches == []
+    [row] = out["repeatability"]["different"]
+    assert (row["path_pad"], row["nets"]) == (150, ["n_1_2#"])
+
+
 def test_a_measure_that_moves_only_off_typical_is_an_error(
         unlaunchable_eda, tmp_path, monkeypatch):
     _reread_run(unlaunchable_eda, tmp_path, monkeypatch, {150: SPLIT})

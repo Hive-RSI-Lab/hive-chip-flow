@@ -1860,7 +1860,7 @@ def _run(argv, partial: dict):
             extracted=str(extracted.relative_to(ws)), parasitics=parasitics,
             measured={}, corners=corner_names, corner_source=source,
             extractor_crosscheck=crosscheck, field_reference=field_ref,
-            **corner_facts)
+            repeatability=repeatability, **corner_facts)
         return payload, args.out
 
     pad_runs: list[dict] = []
