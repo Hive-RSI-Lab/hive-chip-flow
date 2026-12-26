@@ -214,8 +214,9 @@ than the schematic: the coarse step let the order of the extracted
 netlist's elements move Kvco by up to 4 %, and 25 ps still moved it by
 3.4 % against 10 ps. Halving 10 ps moves Kvco under 0.5 % on two
 extracted layouts (`tests/test_pll_analog_pex_tb.py`, fixtures in
-`tests/fixtures/pll_pex_step/`), and `spec/spec.yaml` gives pex_sim's
-run 1200 s for it. That bench also takes its process, resistor and MIM
+`tests/fixtures/pll_pex_step/`). With the phase offset's two 320 ns runs
+one deck takes about 10 minutes, and `spec/spec.yaml` gives pex_sim's run
+1200 s for it. That bench also takes its process, resistor and MIM
 corner, temperature and supply from pex_sim, so the layout is measured at
 slow, fast, hot and cold too, and `vco_fmax_tt_mhz` is scored at typical
 only, as before layout. Last, the spec bounds the static phase offset (`spo_ps`,

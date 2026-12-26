@@ -91,8 +91,8 @@
 * at 200 and 260 ns, so a layout whose pairs differ reads as its worse one:
 * on one sampled sizing the VCO's own charge drifts by tens of fC from period
 * to period, and single pairs there spread over -280 to -1500 ps.
-*   The pairs are 60 ns apart so that two rising edges fit between them down
-* to a 24 ns period: at mid-range the layout's VCO takes up to 15.9 ns at the
+*   The pairs are 60 ns apart so that two rising edges fit between them at
+* any period up to 24 ns: at mid-range the layout's VCO takes up to 15.9 ns at the
 * slow corners with a 10 % low supply, too slow for pairs 40 ns apart.
 *   A pump under 1 uA either way, or a VCO too slow for a whole period
 * between two pulse pairs, prints no spo_ps, so pex_sim refuses it with
