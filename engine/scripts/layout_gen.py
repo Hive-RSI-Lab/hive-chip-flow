@@ -290,10 +290,13 @@ def _own_imports(*folders: Path):
     """Import modules of `folders` anew inside the block and forget them
     after it: Python would hand the next draw the last one's helper module.
     Whatever was imported from them before comes back, and so does
-    sys.path. A folder without __init__.py has a __path__ and no __file__."""
+    sys.path. A folder without __init__.py has a __path__ and no __file__.
+    Thousands of modules are loaded and Path is slow to compare, so the
+    folder's name is looked for in the file name first."""
     def inside():
         return {n: m for n, m in list(sys.modules.items())
-                if any(Path(f).is_relative_to(d) for d in folders
+                if any(d.name in f and Path(f).is_relative_to(d)
+                       for d in folders
                        for f in [getattr(m, "__file__", None),
                                  *getattr(m, "__path__", ())] if f)}
     before, path = inside(), list(sys.path)
