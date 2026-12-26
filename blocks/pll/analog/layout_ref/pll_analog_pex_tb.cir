@@ -1,8 +1,9 @@
-* pll_analog_pex_tb.cir - the post-layout bench for pll_analog, typical
-* corner, 27 C, vdd = 3.3 V (pex_sim runs typical only). It runs on the
-* magic-extracted, parasitic-annotated netlist of this run's own GDS;
-* check_pex_sim.py fills in the pdk and extracted tokens through
-* str.format(), so this file carries no other curly brace at all.
+* pll_analog_pex_tb.cir - the post-layout bench for pll_analog. It runs on
+* the magic-extracted, parasitic-annotated netlist of this run's own GDS, at
+* each corner pex_sim picks: check_pex_sim.py fills in the pdk, extracted,
+* corner, res_corner, mim_corner, temp_c and vdd tokens through
+* str.format(), so this file carries no other curly brace at all. Every
+* level below follows vdd; the numbers in volts are the typical corner's.
 * Written from spec/ only (post_layout_bounds), before any layout exists.
 *
 * Measures (spec.yaml post_layout_bounds, same bounds as pre-layout):
@@ -92,23 +93,24 @@
 * to period, and single pairs there spread over -280 to -1500 ps.
 *   A pump under 1 uA either way, or a VCO too slow for a whole period
 * between two pulse pairs, prints no spo_ps, so pex_sim refuses it with
-* measure_missing. The two ends of the vctrl range and the corners are
+* measure_missing. The two ends of the vctrl range are
 * tb/pll_analog_overlap_tb.cir's, on the schematic.
 .include '{pdk}/libs.tech/ngspice/design.spice'
-.lib '{pdk}/libs.tech/ngspice/sm141064.spice' typical
-.lib '{pdk}/libs.tech/ngspice/sm141064.spice' res_typical
-.lib '{pdk}/libs.tech/ngspice/sm141064.spice' mimcap_typical
+.lib '{pdk}/libs.tech/ngspice/sm141064.spice' {corner}
+.lib '{pdk}/libs.tech/ngspice/sm141064.spice' {res_corner}
+.lib '{pdk}/libs.tech/ngspice/sm141064.spice' {mim_corner}
 .include '{extracted}'
 
-.temp 27
-vdd_src  vdd      0 dc 3.3
+.temp {temp_c}
+.param vddp={vdd}
+vdd_src  vdd      0 dc 'vddp'
 vss_src  vss      0 dc 0
-ven      pll_en   0 dc 3.3
+ven      pll_en   0 dc 'vddp'
 vup      pfd_up   0 dc 0 pulse(0 0 20n 100p 100p 1n 40n)
 vdn      pfd_dn   0 dc 0 pulse(0 0 20n 100p 100p 1n 40n)
 vt0      cp_trim0 0 dc 0
 vt1      cp_trim1 0 dc 0
-vvc      vctrl    vk dc 1.65
+vvc      vctrl    vk dc 'vddp/2'
 vkick    vk       vr dc 0 pulse(0 0.3 1n 100p 100p 2n 1)
 vramp    vr       0 dc 0 pulse(0 0 20n 100n 100n 1 1)
 cload    vco_out  0 15f
@@ -116,13 +118,29 @@ xdut vco_out pfd_up pfd_dn pll_en cp_trim0 cp_trim1 vctrl bias_ref vdd vss pll_a
 
 .control
 set noaskquit
+* --- the levels that follow the supply: vdd, vdd/2, the top of the vctrl
+* range (vdd - 0.3 V), the way down from there to 0.3 V, the way up from
+* vdd/2, and the width of the range
+setplot new
+let vddp = {vdd}
+let vmid = vddp/2
+let vhi = vddp - 0.3
+let vdown = 0.6 - vddp
+let vup2 = vddp/2 - 0.3
+let vspan = vddp - 0.6
+set vdds = "$&vddp"
+set vmids = "$&vmid"
+set vhis = "$&vhi"
+set vdowns = "$&vdown"
+set vup2s = "$&vup2"
+set vspans = "$&vspan"
 * --- pump currents, code 00, vctrl = vdd/2
-alter vup dc = 3.3
+alter vup dc = $vdds
 op
 let x = i(vvc)*1e6
 set iup = "$&x"
 alter vup dc = 0
-alter vdn dc = 3.3
+alter vdn dc = $vdds
 op
 let x = -i(vvc)*1e6
 set idn = "$&x"
@@ -134,7 +152,7 @@ let fhi = 0
 let flo = 0
 let okhi = 0
 let oklo = 0
-alter vvc dc = 3.0
+alter vvc dc = $vhis
 foreach pt 0 1
   if $pt eq 0
     set tsx = "20p"
@@ -142,7 +160,7 @@ foreach pt 0 1
     set tdx = "10n"
     set nmx = "9"
   else
-    alter @vramp[pulse] = [ 0 -2.7 20n 100n 100n 1 1 ]
+    alter @vramp[pulse] = [ 0 $vdowns 20n 100n 100n 1 1 ]
     set tsx = "10p"
     set tex = "650n"
     set tdx = "200n"
@@ -153,7 +171,7 @@ foreach pt 0 1
   let nx = length(time)
   let nx1 = nx - 1
   let nx2 = nx - 2
-  let hv = (v(vco_out) gt 1.65)
+  let hv = (v(vco_out) gt $vmids)
   let late = time[1,$&nx1] gt $tdx
   let nrise = mean(((hv[1,$&nx1] - hv[0,$&nx2]) gt 0.5) and late)*length(late)
   let fk = 0
@@ -163,8 +181,8 @@ foreach pt 0 1
     if nr gt nmax
       let nr = nmax
     end
-    meas tran tra when v(vco_out)=1.65 rise=1 td=$tdx
-    meas tran trb when v(vco_out)=1.65 rise=$&nr td=$tdx
+    meas tran tra when v(vco_out)=$vmids rise=1 td=$tdx
+    meas tran trb when v(vco_out)=$vmids rise=$&nr td=$tdx
     let fk = (nr - 1)/(trb - tra)
   end
   let okk = nrise ge 2
@@ -186,9 +204,9 @@ end
 * start at 3.0 V and a ramp down: that leaves the loop filter to discharge
 * into vctrl for the whole run, pC against the fC measured here. The kick
 * disturbs the bias too and moves the period, which the edges follow.
-alter vvc dc = 1.65
+alter vvc dc = $vmids
 alter @vramp[pulse] = [ 0 0 20n 100n 100n 1 1 ]
-alter @vkick[pulse] = [ 0 1.35 1n 100p 100p 3n 1 ]
+alter @vkick[pulse] = [ 0 $vup2s 1n 100p 100p 3n 1 ]
 let okw = 1
 foreach k 1 2
   let qon$k = 0
@@ -196,7 +214,7 @@ foreach k 1 2
   let ton$k = 0
   let toff$k = 1
 end
-foreach amp 3.3 0
+foreach amp $vdds 0
   alter @vup[pulse] = [ 0 $amp 20n 100p 100p 1n 40n ]
   alter @vdn[pulse] = [ 0 $amp 20n 100p 100p 1n 40n ]
   * max step: the 100 ps edges / 25 (docs/xsim.md)
@@ -206,7 +224,7 @@ foreach amp 3.3 0
   let nx = length(time)
   let nx1 = nx - 1
   let nx2 = nx - 2
-  let hv = (v(vco_out) gt 1.65)
+  let hv = (v(vco_out) gt $vmids)
   let up1 = (hv[1,$&nx1] - hv[0,$&nx2]) gt 0.5
   let tl = time[1,$&nx1]
   let n0 = mean(up1 and (tl gt 111n) and (tl lt 139n))*nx1
@@ -221,8 +239,8 @@ foreach amp 3.3 0
     let qrun = integ(i(vvc))
     foreach tm 110 150 190
       let t0 = $tm*1n
-      meas tran ta when v(vco_out)=1.65 rise=1 td=$&t0
-      meas tran tb when v(vco_out)=1.65 rise=2 td=$&t0
+      meas tran ta when v(vco_out)=$vmids rise=1 td=$&t0
+      meas tran tb when v(vco_out)=$vmids rise=2 td=$&t0
       meas tran q$tm avg qrun from=$&ta to=$&tb
       let c$tm = (ta + tb)/2
     end
@@ -269,7 +287,7 @@ if okp
   end
   set spos = "$&spo"
 end
-let kv = (fhi - flo)/2.7/1e6
+let kv = (fhi - flo)/$vspans/1e6
 let fhm = fhi/1e6
 let flm = flo/1e6
 set kvs = "$&kv"

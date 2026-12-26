@@ -35,6 +35,10 @@ FIXTURES = REPO / "tests" / "fixtures" / "pll_pex_step"
 CONVERGED_PCT = 0.5
 sys.path.insert(0, str(REPO / "engine" / "lib"))
 
+# the bench's corner tokens at the typical corner, as pex_sim fills them
+TYPICAL = {"corner": "typical", "res_corner": "res_typical",
+           "mim_corner": "mimcap_typical", "temp_c": 27, "vdd": "3.3"}
+
 _UNIT = {"f": 1e-15, "p": 1e-12, "n": 1e-9, "u": 1e-6, "m": 1e-3}
 
 
@@ -85,6 +89,49 @@ def test_slow_end_steps_no_coarser_than_the_converged_step():
         "leaves in place (test_slow_end_kvco_converged_at_its_step)")
 
 
+def _post_layout_bounds() -> dict:
+    spec = yaml.safe_load((BLOCK / "spec" / "spec.yaml").read_text())
+    return spec["post_layout_bounds"]
+
+
+def test_the_bench_follows_every_corner_of_the_specs_sweep():
+    """pex_sim refuses a bench that hard-codes what its corners move
+    (pex_bench_not_corner_aware), before it simulates anything."""
+    sys.path.insert(0, str(REPO / "engine" / "scripts"))
+    import check_pex_sim
+    import sim_run
+
+    sweep, _ = sim_run.spec_sweep(BLOCK)
+    text = BENCH.read_text()
+    assert len(sweep) == 31
+    passives = ["resistor", "mim_cap"]
+    assert check_pex_sim.unaware_tokens(text, sweep, passives) == []
+    # and the check does see a level typed in again
+    assert check_pex_sim.unaware_tokens(text.replace("{vdd}", "3.3"), sweep,
+                                        passives) == ["vdd"]
+
+
+def test_no_deck_line_carries_a_typical_supply_level():
+    """A level left at the typical corner's volts would measure the wrong
+    point at a +-10 % supply and still print a number."""
+    deck = [ln for ln in BENCH.read_text().splitlines()
+            if not ln.lstrip().startswith("*")]
+    left = [ln for ln in deck
+            if re.search(r"(?<![\d.])(3\.3|3\.0|2\.7|1\.65|1\.35)(?!\d)", ln)]
+    assert left == []
+
+
+def test_only_the_typical_fmax_limit_is_scoped_to_typical():
+    """The schematic limits hold at every corner but vco_fmax_tt_mhz's, and
+    the post-layout ones hold where they do."""
+    spec = yaml.safe_load((BLOCK / "spec" / "spec.yaml").read_text())
+    pre = {m["name"]: m for m in spec["measures"]}
+    for name, bound in _post_layout_bounds().items():
+        assert bound.get("corners", "all") == pre[name]["corners"], name
+        for side in ("min", "max"):
+            assert bound.get(side) == pre[name]["bounds"].get(side), name
+
+
 _TSX_LINE = re.compile(r'^(\s*set\s+tsx\s*=\s*")([^"]+)(")', re.M)
 
 
@@ -101,7 +148,8 @@ def _deck_with_slow_step(netlist: Path, tsx: str) -> str:
     a = text.index("* --- static phase offset:")
     b = text.index("let kv = ", a)
     text = text[:a] + "let okp = 0\n" + text[b:]
-    return text.format(pdk=layoutlib.pdk_root(), extracted=netlist.resolve())
+    return text.format(pdk=layoutlib.pdk_root(), extracted=netlist.resolve(),
+                       **TYPICAL)
 
 
 def _kvco(netlist: Path, tsx: str, work: Path) -> float:
@@ -155,34 +203,35 @@ def test_slow_end_kvco_converged_at_its_step(tmp_path):
 _STAND_IN = """* behavioural pll_analog for the bench's frequency window
 .subckt pll_analog vco_out pfd_up pfd_dn pll_en cp_trim0 cp_trim1 vctrl bias_ref vdd vss
 rvc vctrl vss 1g
-bcp vss vctrl i = ({up}u*v(pfd_up) - {dn}u*v(pfd_dn))/3.3
+bcp vss vctrl i = ({up}u*v(pfd_up) - {dn}u*v(pfd_dn))/{vdd}
 ccp vco_out vctrl {cc}f
 rbr bias_ref vss 1meg
-bvco vco_out vss v = 1.65 + 1.65*tanh(20*sin(2*3.14159265358979*({flo} + ({fhi} - {flo})*(v(vctrl) - 0.3)/2.7)*time))
+bvco vco_out vss v = {vdd}/2 + {vdd}/2*tanh(20*sin(2*3.14159265358979*({flo} + ({fhi} - {flo})*(v(vctrl) - 0.3)/({vdd} - 0.6))*time))
 .ends
 """
 _PDK_LINE = re.compile(r"^\.(include|lib)\s+'\{pdk\}[^\n]*\n", re.M)
 
 
 def _stand_in_values(f_lo_hz: float, f_hi_hz: float, work: Path, *,
-                     up: float = 20, dn: float = 20, cc: float = 1) -> dict:
+                     up: float = 20, dn: float = 20, cc: float = 1,
+                     vdd: float = 3.3) -> dict:
     import layoutlib
 
     net = work / f"vco_{f_lo_hz:g}.spice"
     net.write_text(_STAND_IN.format(flo=f"{f_lo_hz:g}", fhi=f"{f_hi_hz:g}",
-                                    up=up, dn=dn, cc=cc))
+                                    up=up, dn=dn, cc=cc, vdd=vdd))
     text = _PDK_LINE.sub("", BENCH.read_text())
     assert "{pdk}" not in text, "a PDK line the stand-in deck did not drop"
     deck = work / f"{net.stem}.cir"
-    deck.write_text(text.format(extracted=net.resolve()))
+    deck.write_text(text.format(extracted=net.resolve(),
+                                **{**TYPICAL, "vdd": f"{vdd:g}"}))
     out = layoutlib.run_ngspice(deck, cwd=work, timeout=300)
     return layoutlib.parse_ngspice_prints(out)
 
 
 def _missing_bounded(values: dict) -> list[str]:
     """The post-layout bounds pex_sim would score measure_missing."""
-    spec = yaml.safe_load((BLOCK / "spec" / "spec.yaml").read_text())
-    return sorted(k for k in spec["post_layout_bounds"] if k.lower() not in values)
+    return sorted(k for k in _post_layout_bounds() if k.lower() not in values)
 
 
 @pytest.mark.slow
@@ -205,6 +254,21 @@ def test_slow_end_with_full_periods_prints_kvco(tmp_path):
     v = _stand_in_values(20e6, 300e6, tmp_path)
     assert abs(v["vco_f_lo_mhz"] - 20) < 0.5, v
     assert abs(v["vco_kvco_mhz_per_v"] - (300 - 20) / 2.7) < 1.5, v
+    assert _missing_bounded(v) == []
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("vdd", [2.97, 3.63])
+def test_every_measure_follows_the_supply(tmp_path, vdd):
+    """The stand-in's VCO runs from 100 MHz at 0.3 V to 300 MHz at vdd -
+    0.3 V and its pump gives 22 and 20 uA at vdd, at any supply. A level
+    left at 3.3 V would move the pump by 10 % and miss the range's top."""
+    v = _stand_in_values(100e6, 300e6, tmp_path, up=22, dn=20, vdd=vdd)
+    assert abs(v["icp_up_code00_ua"] - 22) < 0.05, v
+    assert abs(v["icp_dn_code00_ua"] - 20) < 0.05, v
+    assert abs(v["vco_f_hi_mhz"] - 300) < 3, v
+    assert abs(v["vco_kvco_mhz_per_v"] - 200 / (vdd - 0.6)) < 1.5, v
+    assert abs(v["spo_ps"] - 110) < 5, v
     assert _missing_bounded(v) == []
 
 
