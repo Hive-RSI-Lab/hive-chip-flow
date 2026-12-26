@@ -1029,7 +1029,7 @@ def run(argv=None):
         if odb.is_file():
             connectivity, net_violations = judge_connectivity(
                 read_connectivity(odb, harden_dir), signoff, top,
-                len(ttlib.ua_pins(spec)))
+                len(ttlib.ua_pads(spec)))
             violations += net_violations
             violations += floating_metric_not_final(run_dir, connectivity,
                                                     top)

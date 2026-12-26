@@ -183,6 +183,13 @@ def ua_pins(spec: dict) -> dict[str, int]:
     return out
 
 
+def ua_pads(spec: dict) -> dict[int, str]:
+    """{k: macro pin} for every ua[k] the spec uses. Count pads here, not
+    in ua_pins: two macros may name their pins alike."""
+    return {k: pin for m in spec.get("macros") or []
+            for pin, k in (m.get("ua") or {}).items()}
+
+
 def is_analog(spec: dict) -> bool:
     return bool(ua_pins(spec))
 
@@ -1746,8 +1753,8 @@ def info_pinout(spec: dict) -> dict[str, str]:
     """info.yaml's pinout: each tt_pins bit's ports, then the ua pins."""
     pinout = {key: ", ".join(label for _, label in names)
               for key, names in tt_pinout_ports(spec).items()}
-    pinout.update({f"ua[{k}]": pin for pin, k in sorted(
-        ua_pins(spec).items(), key=lambda item: item[1])})
+    pinout.update({f"ua[{k}]": pin
+                   for k, pin in sorted(ua_pads(spec).items())})
     return pinout
 
 
@@ -1761,7 +1768,7 @@ def write_info_yaml(spec: dict, dest: Path, tiles: str | None = None) -> None:
     the spec's clock, and a pinout line naming the spec port on every bit
     tt_pins uses."""
     import yaml
-    ua = ua_pins(spec)
+    ua = ua_pads(spec)
     project = {"title": info_title(spec), "top_module":
                wrapper_name(spec), "tiles": tiles or spec_tiles(spec),
                "clock_hz": info_clock_hz(spec)}

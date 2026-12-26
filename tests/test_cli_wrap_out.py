@@ -8,6 +8,8 @@ import re
 import sys
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "engine" / "lib"))
 
@@ -38,6 +40,29 @@ def test_an_out_that_cannot_be_written_still_reports_the_error(tmp_path, capsys)
     assert checklib.cli_wrap("x", fail, ["--out", str(tmp_path)]) == 2
     out = json.loads(capsys.readouterr().out)
     assert "timed out" in out["error"] and out["out_not_written"]
+
+
+def test_refused_arguments_replace_what_the_out_file_held(tmp_path, capsys):
+    out = tmp_path / "r.json"
+    out.write_text('{"status": "pass"}')
+
+    def refuse():
+        raise SystemExit(2)
+    with pytest.raises(SystemExit) as exc:
+        checklib.cli_wrap("s.py", refuse, ["--n", "abc", "--out", str(out)])
+    assert exc.value.code == 2
+    assert json.loads(out.read_text())["status"] == "error"
+
+
+def test_help_leaves_the_out_file_alone(tmp_path):
+    out = tmp_path / "r.json"
+    out.write_text('{"status": "pass"}')
+
+    def show_help():
+        raise SystemExit(0)
+    with pytest.raises(SystemExit):
+        checklib.cli_wrap("s.py", show_help, ["-h", "--out", str(out)])
+    assert json.loads(out.read_text())["status"] == "pass"
 
 
 def test_the_process_arguments_are_read_only_when_asked(tmp_path, monkeypatch, capsys):
