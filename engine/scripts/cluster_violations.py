@@ -260,6 +260,7 @@ FIXER_HINTS: dict[str, str] = {
     "power_over_budget": "harden",
     "net_undriven": "harden",
     "net_unloaded": "harden",
+    "pin_unconnected": "harden",
     "sdc_lint": "harden",
     "floating_metric_not_final": "harden",
     "must_keep_removed_after_harden": "harden",
@@ -575,7 +576,7 @@ def run(argv=None):
 
 
 def main(argv=None) -> int:
-    return checklib.cli_wrap(SCRIPT, lambda: run(argv))
+    return checklib.cli_wrap(SCRIPT, lambda: run(argv), argv)
 
 
 if __name__ == "__main__":

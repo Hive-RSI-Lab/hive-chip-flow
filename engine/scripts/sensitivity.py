@@ -695,10 +695,10 @@ def main(argv=None) -> int:
     if args.mismatch:
         return checklib.cli_wrap(SCRIPT, lambda: (analyse_mismatch(
             Path(args.workspace), args.measure, args.corner, args.condition,
-            args.top, args.timeout, args.workers), args.out))
+            args.top, args.timeout, args.workers), args.out), argv)
     return checklib.cli_wrap(SCRIPT, lambda: (analyse(
         Path(args.workspace), args.measure, args.corner, args.condition,
-        args.step, args.top, args.timeout, args.workers), args.out))
+        args.step, args.top, args.timeout, args.workers), args.out), argv)
 
 
 if __name__ == "__main__":

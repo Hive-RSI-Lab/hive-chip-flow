@@ -377,7 +377,7 @@ def run(argv=None):
 
 
 def main(argv=None) -> int:
-    return checklib.cli_wrap(SCRIPT, lambda: run(argv))
+    return checklib.cli_wrap(SCRIPT, lambda: run(argv), argv)
 
 
 if __name__ == "__main__":

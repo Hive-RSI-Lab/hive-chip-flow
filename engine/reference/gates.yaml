@@ -219,7 +219,7 @@ gates:
     harden:
       phase: P6
       tool: harden
-      strength: 1
+      strength: 2
       job: true
       fail_severities: [error]
       max_count: 0
@@ -230,7 +230,10 @@ gates:
         harden_metrics' limits, and total power inside the spec's
         harden_signoff.power_budget_mw when it sets one; in the final ODB no
         net lacks a driver, and none lacks a load unless it is a TT wrapper input or waived in
-        floating_nets_waived (net_undriven, net_unloaded). The floating-net
+        floating_nets_waived (net_undriven, net_unloaded). A net on one INOUT
+        and nothing else has no load unless it is a ua pad the spec does not
+        use, and an instance input pin on no net is pin_unconnected. The
+        floating-net
         metric's names come from an earlier step's log; a signal net they
         name that the final ODB drives, or a final undriven net they miss,
         is a floating_metric_not_final warning naming that step. A
@@ -628,7 +631,7 @@ gates:
     top_harden:
       phase: P3
       tool: top_harden
-      strength: 2
+      strength: 3
       job: true
       fail_severities: [error]
       max_count: 0
@@ -643,7 +646,9 @@ gates:
         violation at any corner (top_harden_metrics). In the final ODB no
         net lacks a driver, and none lacks a load unless it is a TT wrapper
         input or waived in floating_nets_waived (net_undriven,
-        net_unloaded). A non-clock analog
+        net_unloaded). A net on one INOUT and nothing else has no load
+        unless it is a ua pad the spec does not use, and an instance input
+        pin on no net is pin_unconnected. A non-clock analog
         macro output is never buffered: its net (read from a synthesis
         probe, `macro_net_unresolved` when the pin has no single net) is
         don't-touch for the resizer, else repair_design buffers it until

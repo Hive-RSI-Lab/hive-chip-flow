@@ -2050,7 +2050,7 @@ def macro_pins_dropped(netlist: str, cell: str, instance: str, want) -> list[str
 
 
 def main(argv=None) -> int:
-    return checklib.cli_wrap(SCRIPT, lambda: run(argv))
+    return checklib.cli_wrap(SCRIPT, lambda: run(argv), argv)
 
 
 if __name__ == "__main__":

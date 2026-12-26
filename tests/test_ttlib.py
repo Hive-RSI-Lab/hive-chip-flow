@@ -697,6 +697,17 @@ def test_info_yaml_claims_exactly_the_used_ua_pins(tmp_path):
     assert digital["project"]["tiles"] == ttlib.DEFAULT_TILES
 
 
+def test_two_macros_with_a_pin_of_one_name_use_two_ua_pads(tmp_path):
+    import yaml
+    spec = _analog_spec({"out": 0})
+    spec["macros"].append({**spec["macros"][0], "ua": {"out": 1}})
+    assert ttlib.ua_pads(spec) == {0: "out", 1: "out"}
+    ttlib.write_info_yaml(spec, tmp_path / "info.yaml")
+    data = yaml.safe_load((tmp_path / "info.yaml").read_text())
+    assert data["project"]["analog_pins"] == 2
+    assert {"ua[0]", "ua[1]"} <= set(data["pinout"])
+
+
 def test_harden_config_repairs_to_the_limits_timing_signs_off(tmp_path):
     # Regression: a 37-flop block hardened with the PDK defaults failed the
     # timing gate on max cap at the CTS root (8 clkbuf_16 trunk inputs) and

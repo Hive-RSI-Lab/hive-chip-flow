@@ -23,6 +23,8 @@ ASCII.
 """
 from __future__ import annotations
 
+import argparse
+import contextlib
 import json
 import os
 import re
@@ -277,18 +279,43 @@ def emit(payload: dict, out: str | None) -> int:
     return {"pass": 0, "violations": 1}.get(payload.get("status"), 2)
 
 
-def cli_wrap(script: str, fn) -> int:
+def out_arg(argv) -> str | None:
+    """The `--out` in a script's arguments (None: the process's own)."""
+    ap = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    ap.add_argument("--out")
+    return ap.parse_known_args(argv)[0].out
+
+
+def cli_wrap(script: str, fn, argv=()) -> int:
     """Run fn() -> (payload, out_path); map any exception to the exit-2
-    error JSON contract, with a `remediation` string alongside `error`."""
+    error JSON contract, with a `remediation` string alongside `error`. The
+    error goes to stdout and to the `--out` in `argv` (the script's own, None
+    for the process's): a caller reading that file must not find nothing, or
+    the last run's pass, there (#399). Arguments argparse refuses put an
+    error there too; argparse has already told stderr why."""
     utf8_stdout()
     try:
         payload, out = fn()
+    except SystemExit as exc:
+        path = out_arg(argv) if exc.code == 2 else None
+        if path:
+            with contextlib.suppress(OSError):
+                emit({"script": script, "status": "error",
+                      "error": "the arguments were refused; nothing ran",
+                      "remediation": f"see `{script} --help`"}, path)
+        raise
     except Exception as exc:  # noqa: BLE001  (contract: any error -> exit 2)
         out = {"script": script, "status": "error",
                "error": f"{type(exc).__name__}: {exc}",
                "remediation": str(exc)}
         if getattr(exc, "partial", None):
             out["partial"] = exc.partial
+        path = out_arg(argv)
+        if path:
+            try:
+                emit(out, path)
+            except OSError as unwritable:
+                out["out_not_written"] = str(unwritable)
         print(json.dumps(out))
         return 2
     return emit(payload, out)

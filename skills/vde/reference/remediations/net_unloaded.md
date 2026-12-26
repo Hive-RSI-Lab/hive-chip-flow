@@ -3,7 +3,10 @@
 A signal net in the final ODB has no load: no instance input and no output
 port, and an antenna diode does not count. The finding names each net. A TT
 wrapper input (`clk`, `rst_n`, `ena`, `ui_in`, `uio_in`) is exempt, since the
-tile has those pins whether the design reads them or not. Routes to `harden`.
+tile has those pins whether the design reads them or not. A net that touches one
+INOUT port or pin and nothing else is listed here too, in its own finding: an
+INOUT could drive or load, and nothing is on the other end. A `ua` pad the spec
+does not use is exempt. Routes to `harden`.
 
 **Cheapest fix first:** find the net in the RTL, or in `final/nl` if the name
 is a tool's. It is usually a typo, a dropped connection or logic whose result
