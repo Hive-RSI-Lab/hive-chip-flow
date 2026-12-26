@@ -11,8 +11,10 @@ from pathlib import Path
 import pytest
 
 REPO = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO / "engine" / "lib"))
+sys.path[:0] = [str(REPO / "engine" / "scripts"), str(REPO / "engine" / "lib")]
 
+import check_fieldsolve  # noqa: E402
+import checklib  # noqa: E402
 import fieldref  # noqa: E402
 
 SCRIPT = REPO / "engine" / "scripts" / "check_fieldsolve.py"
@@ -168,6 +170,14 @@ def test_the_order_of_the_nets_does_not_matter(tmp_path):
                 _log(tmp_path / "c", turned, mesh="2e-05"))["status"] == "pass"
 
 
+@pytest.mark.parametrize("fine, coarse", [
+    ("1e-05", "1.5e-05"), ("2e-05", "3e-05"), ("0.0001", "0.00015")])
+def test_a_mesh_just_1_5_times_larger_is_coarser(tmp_path, fine, coarse):
+    assert _run("--log", _log(tmp_path / "f", GOOD, mesh=fine, refined=1000),
+                "--coarser", _log(tmp_path / "c", GOOD, mesh=coarse,
+                                  refined=600))["status"] == "pass"
+
+
 def test_two_runs_in_one_log_are_an_error(tmp_path, coarser):
     fine = _log(tmp_path / "f", GOOD)
     text = fine.read_text()
@@ -223,6 +233,26 @@ def test_a_piece_whose_c_to_the_rails_moves_is_refused(tmp_path):
                "--split", "a=a1,a2", "--rails", "vsubs")
     assert _kinds(got) == [("fieldsolve_mesh_unsteady", "a1"),
                            ("fieldsolve_mesh_unsteady", "a2")]
+
+
+def test_a_piece_whose_c_to_the_rails_is_not_known_is_refused(tmp_path):
+    # 20 % apart, under a tenth of a1's self C: --totals alone lets it by
+    lop = {"vsubs_a1": CUT["vsubs", "a1"] * 0.8}
+    got = _run("--log", _log(tmp_path / "cut", CUT, **lop), "--totals",
+               "--coarser", _log(tmp_path / "c", CUT, mesh="2e-05", **lop),
+               "--unsplit", _log(tmp_path / "whole", GOOD),
+               "--split", "a=a1,a2", "--rails", "vsubs")
+    assert ("fieldsolve_pair_unsteady", "a1") in _kinds(got)
+
+
+def test_a_net_named_in_full_wins_over_a_label(tmp_path):
+    to = {"vsubs": "x,b", "a": "b", "b": "x,c"}
+    path = _log(tmp_path / "f", {(to[i], to[j]): v
+                                 for (i, j), v in GOOD.items()})
+    solve = check_fieldsolve.Solve(str(path))
+    assert (solve.net("b"), solve.net("c")) == ("b", "x,c")
+    with pytest.raises(checklib.CheckError, match="a label of"):
+        solve.net("x")
 
 
 def test_a_net_of_several_labels_goes_by_one(tmp_path):

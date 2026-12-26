@@ -18,7 +18,7 @@ matrix whether or not it is worth reading. This check reads its log.
   --unsplit  where --log has a net cut into pieces: the solve at the same mesh
              with that net whole. --split names the pieces, --rails the nets
              the pieces' C is compared to. A net with several labels goes by
-             any one of them.
+             any one of them that no other net has.
 
 Findings, all errors:
   fieldsolve_not_converged   the log has an error line (the solver's iteration
@@ -31,7 +31,9 @@ Findings, all errors:
                              piece's C to the rails more than the gate allows
                              a pair (fieldref.MAX_MESH_MOVE)
   fieldsolve_pair_unsteady   without --totals: couplings the gate would set
-                             aside (fieldref.unsteady)
+                             aside (fieldref.unsteady). With --split always: a
+                             C to the rails whose two directions differ by over
+                             fieldref.MAX_MISMATCH
   fieldsolve_split_sum       the pieces' C, summed, is over MAX_SPLIT_OFF from
                              the whole net's: its total, or its C to the rails
 
@@ -93,8 +95,8 @@ class Solve:
                     "solver's whole output, from its first line")
             if len(found) > 1 and name == "mesh":
                 raise checklib.CheckError(
-                    f"{path} holds {len(found)} FasterCap runs: give each run "
-                    "a log of its own")
+                    f"{path} holds {len(found)} FasterCap runs: solve at one "
+                    "mesh (no -a), and give each run a log of its own")
             setattr(self, name, float(found[-1]))
         self.input = next(iter(_INPUT_RE.findall(text)), None)
         self.names, self.m, self.unrun = [], [], None
@@ -115,8 +117,14 @@ class Solve:
 
     def net(self, label: str) -> str:
         """The conductor `label` names: kpex joins a net's labels by commas."""
-        return next((x for x in self.names if label in (x, *x.split(","))),
-                    label)
+        if label in self.names:
+            return label
+        found = [x for x in self.names if label in x.split(",")]
+        if len(found) > 1:
+            raise checklib.CheckError(
+                f"{self.path}: {label} is a label of {found}: name the net by "
+                "all its labels")
+        return found[0] if found else label
 
     def self_c(self, net: str) -> float:
         i = self.names.index(net)
@@ -128,6 +136,15 @@ class Solve:
         a = [self.names.index(x) for x in some]
         b = [self.names.index(x) for x in others]
         return sum((self.m[i][j] + self.m[j][i]) / 2 for i in a for j in b)
+
+    def apart(self, net: str, others: list[str]) -> float:
+        """How far `net`'s row and its column differ over `others`, as a share
+        of the larger: 0 where both are under the floor."""
+        i, b = self.names.index(net), [self.names.index(x) for x in others]
+        row, col = sum(self.m[i][j] for j in b), sum(self.m[j][i] for j in b)
+        larger = max(abs(row), abs(col))
+        return (abs(row - col) / larger
+                if larger > kpexlib.COUPLING_FLOOR_FF else 0.0)
 
     def facts(self) -> dict:
         return {"log": self.path, "input": self.input, "mesh": self.mesh,
@@ -169,7 +186,8 @@ def same_input(a: Solve, b: Solve) -> None:
 def check_mesh(fine: Solve, coarse: Solve, max_move: float, totals: bool,
                split: dict[str, list[str]], rails: list[str]) -> list[dict]:
     same_input(fine, coarse)
-    if (coarse.mesh < MIN_COARSER * fine.mesh
+    # the 1e-6: 1.5e-05 is a rounding error under 1.5 x 1e-05
+    if (coarse.mesh < MIN_COARSER * fine.mesh * (1 - 1e-6)
             or coarse.tolerance < fine.tolerance):
         raise checklib.CheckError(
             f"{coarse.path} (-m{coarse.mesh:g} -t{coarse.tolerance:g}) is not "
@@ -253,6 +271,16 @@ def check_split(cut: Solve, whole: Solve, split: dict[str, list[str]],
             "--split and --rails do not turn the cut solve's nets into the "
             f"whole one's: {missing or 'a net is named twice'}")
     out = []
+    # with --totals too: these couplings are what the pieces are compared on
+    for solve, nets, to in ((cut, pieces, rails), (whole, split, to_rails)):
+        for net in nets:
+            if (gap := solve.apart(net, to)) > fieldref.MAX_MISMATCH:
+                out.append(_finding(
+                    solve, "fieldsolve_pair_unsteady",
+                    f"{net}'s C to the rails is not known: its row and its "
+                    f"column are {gap:.1%} apart (over "
+                    f"{fieldref.MAX_MISMATCH:.0%}). Solve again on a finer "
+                    "mesh", net, apart=round(gap, 4)))
     for net, parts in split.items():
         for what, got, want in (
                 ("total C", cut.between(parts, parts), whole.self_c(net)),
