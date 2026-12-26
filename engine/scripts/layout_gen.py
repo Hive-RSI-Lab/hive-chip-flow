@@ -206,9 +206,15 @@ def _is_count(spec: dict) -> bool:
     return spec["value"] >= 1 or (spec.get("grid") or 0) >= 1
 
 
+def _is_length(spec: dict) -> bool:
+    """A size in metres: not a count, and under a centimetre. Something else
+    in the file (a voltage of 0.9) keeps its own number."""
+    return not _is_count(spec) and abs(spec["value"]) < 0.01
+
+
 def drawn_value(spec: dict, value: float):
     """`value` as a generator types it: a count as it is, metres as um."""
-    if _is_count(spec):
+    if not _is_length(spec):
         return int(value) if float(value).is_integer() else value
     return float(f"{value * 1e6:.9g}")
 
@@ -284,11 +290,12 @@ def _own_imports(*folders: Path):
     """Import modules of `folders` anew inside the block and forget them
     after it: Python would hand the next draw the last one's helper module.
     Whatever was imported from them before comes back, and so does
-    sys.path."""
+    sys.path. A folder without __init__.py has a __path__ and no __file__."""
     def inside():
         return {n: m for n, m in list(sys.modules.items())
                 if any(Path(f).is_relative_to(d) for d in folders
-                       for f in [getattr(m, "__file__", None)] if f)}
+                       for f in [getattr(m, "__file__", None),
+                                 *getattr(m, "__path__", ())] if f)}
     before, path = inside(), list(sys.path)
     for name in before:
         del sys.modules[name]
@@ -400,7 +407,7 @@ def sizing_corners(ws: Path, block: str | None = None) -> tuple[dict, list]:
             return without[key]
 
         for name, spec in sizing.items():
-            unit = "" if _is_count(spec) else " um"
+            unit = " um" if _is_length(spec) else ""
             untied, same, moves = [], [], False
             for bound in corner_values(spec):
                 trial = {n: dict(s) for n, s in sizing.items()}
@@ -472,7 +479,7 @@ def run(argv=None):
     ap.add_argument("--out", help="write result JSON here instead of stdout")
     args = ap.parse_args(argv)
 
-    ws = Path(args.workspace)
+    ws = Path(args.workspace).resolve()
     gds_path, topcell, abstract_path, abstract = build(
         ws, args.block)
     payload = {

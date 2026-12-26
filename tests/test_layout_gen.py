@@ -140,6 +140,7 @@ def corners(tmp_path, monkeypatch):
         (ws / "layout").mkdir(parents=True)
         (ws / "layout" / "gen_blk.py").write_text(source, encoding="utf-8")
         for name, text in helpers.items():
+            (ws / "layout" / name).parent.mkdir(exist_ok=True)
             (ws / "layout" / name).write_text(text, encoding="utf-8")
         (ws / "state.json").write_text('{"block": "blk"}', encoding="utf-8")
         if sizing is not None:
@@ -313,6 +314,31 @@ def test_a_helper_module_is_read_again_for_each_draw(corners, monkeypatch):
     assert (v["parameter"], v["value"]) == ("w", 3.0e-6)
     assert facts["drawn"] == 1
     assert "blk_sizes" not in sys.modules and sys.path == path
+
+
+def test_a_helper_folder_without_init_is_read_again(corners):
+    source = ("import sys\nfrom pathlib import Path\n"
+              "sys.path.insert(0, str(Path(__file__).parent))\n"
+              "from blk_parts import sizes\n"
+              "def generate():\n"
+              "    if sizes.W > 2.5e-6:\n"
+              "        raise ValueError('too wide')\n"
+              "    return (sizes.W,)\n")
+    helper = ("from pathlib import Path\nimport yaml\n"
+              "W = yaml.safe_load((Path(__file__).parents[2] / 'sizing' /"
+              " 'sizing.yaml').read_text())['w']['value']\n")
+    facts, [v] = corners(
+        source, "w: {value: 2.0e-6, min: 1.0e-6, max: 3.0e-6}\n",
+        {"blk_parts/sizes.py": helper})
+    assert (v["parameter"], v["value"], facts["drawn"]) == ("w", 3.0e-6, 1)
+    assert not [n for n in sys.modules if n.startswith("blk_parts")]
+
+
+def test_a_size_that_is_no_length_keeps_its_number(corners):
+    _, [v] = corners("def generate():\n    return ()\n",
+                     "vb: {value: 0.9, min: 0.8, max: 1.0}\n")
+    assert v["kind"] == "sizing_corner_not_tried"
+    assert "um" not in v["msg"].split() and "0.8" in v["msg"]
 
 
 def test_a_count_stays_a_whole_number(corners):
