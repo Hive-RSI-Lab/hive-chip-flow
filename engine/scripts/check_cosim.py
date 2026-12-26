@@ -1565,7 +1565,7 @@ def main(argv=None) -> int:
     args = sys.argv[1:] if argv is None else argv
     if len(args) == 2 and args[0] == "--corner-job":
         return corner_worker(args[1])
-    return checklib.cli_wrap(SCRIPT, lambda: run(argv))
+    return checklib.cli_wrap(SCRIPT, lambda: run(argv), argv)
 
 
 if __name__ == "__main__":

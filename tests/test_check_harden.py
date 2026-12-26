@@ -136,6 +136,24 @@ def test_timeout_is_an_error_not_a_pass(tmp_path, monkeypatch, capsys):
     assert "process group was killed" in out["error"]
 
 
+def test_a_timeout_replaces_the_last_pass_in_out(tmp_path, monkeypatch, capsys):
+    """#399: a caller that reads only --out found no file, or the last run's."""
+    ws = make_ws(tmp_path)
+
+    def behavior(cwd):
+        raise subprocess.TimeoutExpired(cmd=["eda", "librelane"], timeout=1.0)
+
+    monkeypatch.setattr(check_harden.subprocess, "run", _fake_run_factory(behavior))
+    report = tmp_path / "harden.json"
+    report.write_text(json.dumps({"status": "pass"}), encoding="utf-8")
+    code = check_harden.main(["--workspace", str(ws), "--out", str(report)])
+    out = json.loads(report.read_text(encoding="utf-8"))
+    assert code == 2, out
+    assert out["status"] == "error"
+    assert "timed out" in out["error"] and out["remediation"]
+    assert json.loads(capsys.readouterr().out) == out
+
+
 def test_timeout_source_names_where_the_limit_came_from():
     assert check_harden.timeout_source(5.0, {}) == "--timeout-s"
     assert (check_harden.timeout_source(None, {"CHIP_FLOW_HARDEN_TIMEOUT_S": "7200"})

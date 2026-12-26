@@ -249,8 +249,9 @@ def test_harden_rung_catches_every_planted_fault(tmp_path, skill, rung):
     _run(tmp_path, skill, rung)
 
 
-def _plant_connectivity(kind: str, clean: Path, planted: Path) -> str:
-    """The net tests/fixtures/harden_signoff/plant_connectivity.tcl cut."""
+def _plant_connectivity(kind: str, clean: Path, planted: Path) -> list[str]:
+    """[the net tests/fixtures/harden_signoff/plant_connectivity.tcl cut or
+    made, the pin it cut or the port it made]."""
     tcl = REPO / "tests" / "fixtures" / "harden_signoff" / "plant_connectivity.tcl"
     proc = subprocess.run(
         [str(REPO / "bin" / "eda"), "openroad", "-no_splash", "-exit", str(tcl)],
@@ -259,14 +260,14 @@ def _plant_connectivity(kind: str, clean: Path, planted: Path) -> str:
              "PLANT_OUT": str(planted)})
     lines = [ln for ln in proc.stdout.splitlines() if ln.startswith("PLANTED\t")]
     assert len(lines) == 1, proc.stdout
-    return lines[0].split("\t")[1]
+    return lines[0].split("\t")[1:]
 
 
 @pytest.mark.slow
 @pytest.mark.harden_faults
 def test_connectivity_names_the_net_cut_from_counter8_final_odb(
         tmp_path, monkeypatch, capsys):
-    """#156: a real harden of counter8 passes, and each net cut from its final
+    """#156, #406: a real harden of counter8 passes, and each net cut from its final
     ODB fails the gate by name. A gate run re-runs the flow over the run dir, so
     a manifest plant can't reach this ODB: here only the flow itself is stubbed,
     and it leaves the planted ODB where the flow would."""
@@ -281,6 +282,8 @@ def test_connectivity_names_the_net_cut_from_counter8_final_odb(
     assert result["status"] == "pass", report
     assert report["connectivity"]["undriven"] == []
     assert report["connectivity"]["unloaded"] == []
+    assert report["connectivity"]["lone_inout"] == []
+    assert report["connectivity"]["pins_unconnected"] == []
     final_odb = ws / "harden" / "runs" / "run" / "final" / "odb" / "tt_um_counter8.odb"
     clean = tmp_path / "clean.odb"
     shutil.copy(final_odb, clean)
@@ -299,11 +302,15 @@ def test_connectivity_names_the_net_cut_from_counter8_final_odb(
     # subprocess.run: stub it by name too, whatever the conftest shim did
     monkeypatch.setattr(check_harden, "LIBRELANE_RUN",
                         lambda cmd, cwd, timeout_s: stubbed_flow(cmd))
-    for kind, finding in (("undriven", "net_undriven"), ("unloaded", "net_unloaded")):
-        net = _plant_connectivity(kind, clean, planted)
+    for kind, finding in (("undriven", "net_undriven"), ("unloaded", "net_unloaded"),
+                          ("lone_inout", "net_unloaded")):
+        net, pin = _plant_connectivity(kind, clean, planted)
         code = check_harden.main(["--workspace", str(ws)])
         out = json.loads(capsys.readouterr().out)
         assert code == 1, out
         hits = [v for v in out["violations"] if v["kind"] == finding]
         assert [v["refs"] for v in hits] == [[net]], out["violations"]
         assert net in hits[0]["msg"]
+        # a cut load leaves its own input pin on no net, and only that kind does
+        loose = [v["refs"] for v in out["violations"] if v["kind"] == "pin_unconnected"]
+        assert loose == ([[pin]] if kind == "unloaded" else []), out["violations"]

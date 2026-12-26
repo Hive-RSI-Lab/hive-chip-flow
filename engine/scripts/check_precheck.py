@@ -222,7 +222,7 @@ def invoke_precheck(run_dir: Path, staged_top: str):
 
 
 def main(argv=None) -> int:
-    return checklib.cli_wrap(SCRIPT, lambda: run(argv))
+    return checklib.cli_wrap(SCRIPT, lambda: run(argv), argv)
 
 
 if __name__ == "__main__":

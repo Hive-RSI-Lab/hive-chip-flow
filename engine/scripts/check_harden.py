@@ -114,8 +114,12 @@ for nets with a load and no driver. So after a finished flow
 `read_connectivity()` reads the final ODB itself and `judge_connectivity()`
 rules on what it lists: a net with no driver is `net_undriven`, and nothing
 excuses it; a net with no load is `net_unloaded`, unless it carries a TT wrapper
-input port or `floating_nets_waived` names it. An antenna diode is no load. The
-report carries the names as `connectivity`, and the metric row stays as the
+input port or `floating_nets_waived` names it. An antenna diode is no load. An
+INOUT counts as driver and load, so a net that touches one INOUT port or pin and
+nothing else is listed on its own, as `net_unloaded` too (#406); a `ua` pad
+above the ones the spec uses is meant to be bare. An instance input pin on no
+net at all is `pin_unconnected`, and nothing excuses it. The report carries
+the names as `connectivity`, and the metric row stays as the
 cross-check. A flow that exits 0 with no final ODB is
 `harden_missing_artifact`; an ODB that OpenROAD can't read is a refusal, never
 a pass.
@@ -162,6 +166,7 @@ POWER_NETS = {"VPWR", "VGND"}  # ttlib.harden_config's VDD_PIN/GND_PIN
 _FLOATING_RE = re.compile(r"found (\d+) floating nets")
 _ANTENNA_NET_RE = re.compile(r"^\s*Net:?\s+(\S+)", re.MULTILINE)
 CONNECTIVITY_TCL = ENGINE / "lib" / "net_connectivity.tcl"
+UA_PAD_RE = re.compile(r"ua\[(\d+)\]")
 CONNECTIVITY_TIMEOUT_S = 600.0
 
 
@@ -456,11 +461,12 @@ def signoff_metrics(metrics: dict, signoff: dict, run_dir: Path, top: str,
     return table, violations
 
 
-def parse_connectivity(text: str) -> tuple[int, list[dict]] | None:
-    """(signal nets read, the rows net_connectivity.tcl listed), or None when
-    its end row is missing: a list cut short says nothing about the nets it
-    did not reach."""
-    rows, seen = [], None
+def parse_connectivity(text: str) -> dict | None:
+    """net_connectivity.tcl's rows as {seen: signal nets read, nets: those with
+    no driver or no load, lone: {net: the one INOUT on it}, pins: input pins on
+    no net}, or None when its end row is missing: a list cut short says nothing
+    about what it did not reach."""
+    rows, lone, pins, seen = [], {}, [], None
     for line in text.splitlines():
         field = line.split("\t")
         if field[0] == "CONN_NET" and len(field) == 5:
@@ -468,12 +474,17 @@ def parse_connectivity(text: str) -> tuple[int, list[dict]] | None:
                          "drivers": int(field[2]), "loads": int(field[3]),
                          "inputs": [p.replace("\\", "")
                                     for p in field[4].split(",") if p]})
+        elif field[0] == "CONN_LONE" and len(field) == 3:
+            lone[field[1].replace("\\", "")] = field[2].replace("\\", "")
+        elif field[0] == "CONN_PIN" and len(field) == 2:
+            pins.append(field[1].replace("\\", ""))
         elif field[0] == "CONN_END" and len(field) == 2:
             seen = int(field[1])
-    return None if seen is None else (seen, rows)
+    return None if seen is None else {"seen": seen, "nets": rows,
+                                      "lone": lone, "pins": pins}
 
 
-def read_connectivity(odb: Path, cwd: Path) -> tuple[int, list[dict]]:
+def read_connectivity(odb: Path, cwd: Path) -> dict:
     """net_connectivity.tcl's answer on a final ODB. An answer that can't be
     had raises: the check did not run, and that is never a pass."""
     cmd = [str(EDA_BIN), "openroad", "-no_splash", "-exit",
@@ -488,7 +499,7 @@ def read_connectivity(odb: Path, cwd: Path) -> tuple[int, list[dict]]:
         raise CheckError(f"the connectivity read of {odb} timed out after "
                          f"{CONNECTIVITY_TIMEOUT_S:g}s: {exc}") from exc
     parsed = parse_connectivity(proc.stdout or "")
-    if proc.returncode != 0 or parsed is None or parsed[0] == 0:
+    if proc.returncode != 0 or parsed is None or parsed["seen"] == 0:
         raise CheckError(
             f"could not read the nets of {odb} (openroad exit "
             f"{proc.returncode}), so its connectivity is unchecked: "
@@ -496,13 +507,16 @@ def read_connectivity(odb: Path, cwd: Path) -> tuple[int, list[dict]]:
     return parsed
 
 
-def judge_connectivity(seen: int, rows: list[dict], signoff: dict,
-                       top: str) -> tuple[dict, list[dict]]:
+def judge_connectivity(read: dict, signoff: dict, top: str,
+                       ua_used: int) -> tuple[dict, list[dict]]:
     """(the report's `connectivity` table, the findings) for
-    read_connectivity's answer. A waiver excuses no load, never no driver."""
+    read_connectivity's answer. A waiver excuses no load, never no driver or an
+    input pin on no net. `ua_used` is how many ua pads the spec wires: the
+    template's others are bare by design."""
     waivers = signoff.get("floating_nets_waived", {})
     undriven, unloaded, tt_inputs, waived = [], [], [], []
-    for row in rows:
+    lone, ua_unused = [], []
+    for row in read["nets"]:
         net = row["net"]
         if row["drivers"] == 0:
             undriven.append(net)
@@ -512,8 +526,18 @@ def judge_connectivity(seen: int, rows: list[dict], signoff: dict,
             waived.append(net)
         else:
             unloaded.append(net)
-    table = {"nets": seen, "undriven": sorted(undriven),
-             "unloaded": sorted(unloaded),
+    for net, terminal in read["lone"].items():
+        pad = UA_PAD_RE.fullmatch(terminal)
+        if pad and int(pad.group(1)) >= ua_used:
+            ua_unused.append(net)
+        elif net in waivers:
+            waived.append(net)
+        else:
+            lone.append(net)
+    table = {"nets": read["seen"], "undriven": sorted(undriven),
+             "unloaded": sorted(unloaded), "lone_inout": sorted(lone),
+             "pins_unconnected": sorted(read["pins"]),
+             "ua_unused": sorted(ua_unused),
              "tt_inputs_unloaded": sorted(tt_inputs), "waived": sorted(waived),
              "unused_waivers": sorted(set(waivers) - set(waived))}
     violations = [
@@ -522,7 +546,11 @@ def judge_connectivity(seen: int, rows: list[dict], signoff: dict,
                            "check_harden")
         for kind, what, names in (
             ("net_undriven", "nets with no driver", table["undriven"]),
-            ("net_unloaded", "nets with no load", table["unloaded"]))
+            ("net_unloaded", "nets with no load", table["unloaded"]),
+            ("net_unloaded", "nets on one INOUT and nothing else",
+             table["lone_inout"]),
+            ("pin_unconnected", "instance input pins on no net",
+             table["pins_unconnected"]))
         if names]
     return table, violations
 
@@ -1000,7 +1028,8 @@ def run(argv=None):
                / f"{ttlib.wrapper_name(spec)}.odb").resolve()
         if odb.is_file():
             connectivity, net_violations = judge_connectivity(
-                *read_connectivity(odb, harden_dir), signoff, top)
+                read_connectivity(odb, harden_dir), signoff, top,
+                len(ttlib.ua_pins(spec)))
             violations += net_violations
             violations += floating_metric_not_final(run_dir, connectivity,
                                                     top)
@@ -1057,7 +1086,7 @@ def run(argv=None):
 
 
 def main(argv=None) -> int:
-    return checklib.cli_wrap(SCRIPT, lambda: run(argv))
+    return checklib.cli_wrap(SCRIPT, lambda: run(argv), argv)
 
 
 if __name__ == "__main__":

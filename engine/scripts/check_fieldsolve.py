@@ -369,4 +369,4 @@ def run(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(checklib.cli_wrap(SCRIPT, lambda: run(sys.argv[1:])))
+    sys.exit(checklib.cli_wrap(SCRIPT, lambda: run(sys.argv[1:]), None))

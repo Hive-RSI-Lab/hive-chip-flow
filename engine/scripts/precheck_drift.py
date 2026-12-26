@@ -426,7 +426,7 @@ def run(argv=None) -> tuple[dict, str | None]:
 
 
 def main(argv=None) -> int:
-    return checklib.cli_wrap("precheck_drift", lambda: run(argv))
+    return checklib.cli_wrap("precheck_drift", lambda: run(argv), argv)
 
 
 if __name__ == "__main__":

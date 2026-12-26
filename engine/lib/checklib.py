@@ -23,6 +23,7 @@ ASCII.
 """
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import re
@@ -277,9 +278,19 @@ def emit(payload: dict, out: str | None) -> int:
     return {"pass": 0, "violations": 1}.get(payload.get("status"), 2)
 
 
-def cli_wrap(script: str, fn) -> int:
+def out_arg(argv) -> str | None:
+    """The `--out` in a script's arguments (None: the process's own)."""
+    ap = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    ap.add_argument("--out")
+    return ap.parse_known_args(argv)[0].out
+
+
+def cli_wrap(script: str, fn, argv=()) -> int:
     """Run fn() -> (payload, out_path); map any exception to the exit-2
-    error JSON contract, with a `remediation` string alongside `error`."""
+    error JSON contract, with a `remediation` string alongside `error`. The
+    error goes to stdout and to the `--out` in `argv` (the script's own, None
+    for the process's): a caller reading that file must not find nothing, or
+    the last run's pass, there (#399)."""
     utf8_stdout()
     try:
         payload, out = fn()
@@ -289,6 +300,12 @@ def cli_wrap(script: str, fn) -> int:
                "remediation": str(exc)}
         if getattr(exc, "partial", None):
             out["partial"] = exc.partial
+        path = out_arg(argv)
+        if path:
+            try:
+                emit(out, path)
+            except OSError as unwritable:
+                out["out_not_written"] = str(unwritable)
         print(json.dumps(out))
         return 2
     return emit(payload, out)

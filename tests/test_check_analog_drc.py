@@ -82,7 +82,8 @@ def run_json(args, tmp_path):
     return code, json.loads(out_path.read_text(encoding="utf-8"))
 
 def run_err(args, capsys):
-    """An exit-2 refusal goes to stdout, never to --out (checklib.cli_wrap).
+    """An exit-2 refusal goes to stdout whether or not --out is given
+    (checklib.cli_wrap).
     Only for runs that never import the GF180 pymacros, whose first import
     prints a stray line."""
     code = check_analog_drc.main(args)
