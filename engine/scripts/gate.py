@@ -17,7 +17,7 @@ commits on failure and never pushes.
 
 JSON to stdout (or --out): {script, gate, skill, status:pass|fail|
 not_applicable, counts, criteria, failing:[findings that triggered],
-inputs_at_start?, strength_at_start?, record_result, commit_result?}.
+inputs_at_start?, strength_at_start?, engine_at_start?, record_result, commit_result?}.
 An error goes to --out as well, as {script, gate, status:error, error,
 remediation}, so a caller reading --out never finds an earlier run there.
 Exit 0 = pass or not applicable, 1 = fail, 2 = error (bad gate name,
@@ -46,7 +46,8 @@ named outright with --workspace), the result goes through
 state.record_gate: input hashes, attempt count, stale-mark clearing all
 apply. The input hashes are taken when the gate STARTS, before its check
 reads anything (hash_inputs_at_start), and travel in the result as
-`inputs_at_start`, with the gate's strength as `strength_at_start`;
+`inputs_at_start`, with the gate's strength as `strength_at_start` and the
+engine code it runs on as `engine_at_start` (statelib.engine_id);
 record_gate records those, not the files as they stand
 when the run ends. An input edited while a long gate ran therefore leaves
 the result stale (its recorded hash no longer matches), never fresh against
@@ -567,6 +568,7 @@ def main(argv: list[str] | None = None) -> int:
     error_mark = None
     inputs_at_start = None
     strength_at_start = None
+    engine_at_start = None
     rebuild_snap = None
     try:
         gates = load_gates(Path(args.gates))
@@ -614,6 +616,7 @@ def main(argv: list[str] | None = None) -> int:
                 rebuild_snap = rebuild_snapshot_at_start(
                     skill, args.gate, Path(args.workspace))
                 strength_at_start = statelib.gate_strength(skill, args.gate)
+                engine_at_start = statelib.engine_id()
                 statelib.drop_harden_records(Path(args.workspace).resolve(), skill,
                                              args.gate, statelib.load_map())
                 statelib.drop_view_records(Path(args.workspace).resolve(), skill,
@@ -655,6 +658,7 @@ def main(argv: list[str] | None = None) -> int:
             result["inputs_at_start"] = inputs_at_start
         if strength_at_start is not None:
             result["strength_at_start"] = strength_at_start
+            result["engine_at_start"] = engine_at_start
 
         if result["status"] == "not_applicable":
             # Never recorded: a result keyed on this gate's inputs would stay

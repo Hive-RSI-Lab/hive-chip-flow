@@ -87,6 +87,15 @@ records the versions it ran on (#517). A record with none, or with one
 the release toolchain no longer has, refuses as `signoff_tools_mismatch`
 naming the gate, the tool and both versions; the recorded versions go
 into the manifest's versions and the tt_submission as `signoff_tools`.
+
+Each gate's record also names the engine code it ran on (#434): a commit, a
+digest of engine/ and bin/, and the files edited but not committed. A record
+with such edits refuses as `engine_uncommitted`: nobody else can run that
+code. Records from different engine code, or a release cut on other code
+than they ran on, are named in the `engine_mixed` warning, and records that
+name none in `engine_unrecorded`. Those two don't refuse, for docs/design.md
+1.6's reason: the engine changes often, and a change that can turn a pass
+into a fail bumps the gate's `strength`, which does.
 """
 from __future__ import annotations
 
@@ -442,6 +451,66 @@ def signoff_tools_problems(ws: Path, skill: str
     return problems, held
 
 
+def engine_problems(ws: Path, skill: str) -> tuple[list[str], list[dict]]:
+    """#434: which engine code each recorded gate ran on, an msde block's
+    sides included. Returns (problems, warnings): a record made with
+    uncommitted engine edits is a problem, records from different code and
+    records naming none are warnings."""
+    places = [("", ws, skill)]
+    if skill == "msde":
+        places += [(f"{side}/", ws / side, sk)
+                   for side, sk in attest_mod.NESTED.items()]
+    problems: list[str] = []
+    unnamed: list[str] = []
+    here = statelib.engine_id()
+    ran: dict[str, tuple[str, list[str]]] = {}
+    if here:
+        ran[here["tree"]] = (here["commit"], ["this release"])
+    for pre, where, _ in places:
+        try:
+            gates = json.loads((where / "state.json").read_text(
+                encoding="utf-8")).get("gates") or {}
+        except (OSError, ValueError):
+            continue    # attest has refused a missing or bad state.json
+        for g in sorted(gates):
+            last = (gates[g] or {}).get("last")
+            # the top release row is the run this one replaces
+            if not isinstance(last, dict) or (not pre and g == "release"):
+                continue
+            name, eng = pre + g, last.get("engine")
+            if not isinstance(eng, dict) or not eng.get("tree"):
+                unnamed.append(name)
+                continue
+            ran.setdefault(eng["tree"], (eng.get("commit"), []))[1].append(name)
+            dirty = eng.get("dirty")
+            if dirty:
+                more = f" and {len(dirty) - 3} more" if len(dirty) > 3 else ""
+                problems.append(
+                    f"engine_uncommitted: {name} ran on engine code "
+                    f"{eng['tree']} with uncommitted edits "
+                    f"({', '.join(dirty[:3])}{more}); this release runs on "
+                    f"{here['tree'] if here else 'code git cannot name'}. "
+                    f"Commit or drop the edits and re-run {name}")
+    if here and here["dirty"]:
+        problems.append(
+            f"engine_uncommitted: this release runs on engine code "
+            f"{here['tree']} with uncommitted edits "
+            f"({', '.join(here['dirty'][:3])}); commit or drop them first")
+    warnings = []
+    if len(ran) > 1:
+        warnings.append({
+            "kind": "engine_mixed", "file": "state.json",
+            "msg": "the gates ran on different engine code: " + "; ".join(
+                f"{tree} (commit {commit}): {', '.join(names)}"
+                for tree, (commit, names) in ran.items())})
+    if unnamed:
+        warnings.append({
+            "kind": "engine_unrecorded", "file": "state.json",
+            "msg": "these records don't name the engine code they ran on: "
+                   + ", ".join(unnamed)})
+    return problems, warnings
+
+
 def run(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--workspace", required=True, help="block workspace")
@@ -462,6 +531,9 @@ def run(argv=None):
         nested = attest_mod.nested_problems(ws)
         if nested:
             att, problems = None, problems + nested
+    uncommitted, engine_warnings = engine_problems(ws, skill)
+    if uncommitted:
+        att, problems = None, problems + uncommitted
     # A hardened tile ships through a TT workflow: the GDS it ships must be
     # the one the gates signed off (ttship.py), and every file in the tree
     # must be held by a gate record (manifestlib.py). Staged even when the
@@ -553,6 +625,8 @@ def run(argv=None):
                            if p.startswith("precheck_drift_unrecorded")
                            else "signoff_tools_mismatch"
                            if p.startswith("signoff_tools_mismatch")
+                           else "engine_uncommitted"
+                           if p.startswith("engine_uncommitted")
                            else "gate_not_ready", [], p, "attest")
         for p in problems
     ]
@@ -590,7 +664,7 @@ def run(argv=None):
         facts["clean_checkout"] = clean_scan
     # A tile that opts out of the pad reset synchroniser is never released
     # quietly: the opt-out is a named warning in the record and on stderr.
-    warnings = pad_reset_warnings(ws, skill)
+    warnings = pad_reset_warnings(ws, skill) + engine_warnings
     if warnings:
         facts["warnings"] = warnings
         for w in warnings:

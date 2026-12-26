@@ -47,6 +47,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -1119,6 +1120,43 @@ def gate_strength(skill: str, gate: str,
                   path: Path | str | None = None) -> int:
     """This gate's current strength; 0 for a gate gates.yaml doesn't list."""
     return (load_strengths(path).get(skill) or {}).get(gate, 0)
+
+
+def engine_id(root: Path | str | None = None) -> dict | None:
+    """The chip-flow code a gate runs on (#434): {commit, tree, dirty}.
+    `tree` is a digest of engine/ and bin/ as git holds them at HEAD plus any
+    uncommitted edit, so a commit that touches neither keeps it. `dirty` lists
+    the files under them that git would still commit. None when git can't say
+    (no repo, no commit): the caller reports that, never a guess."""
+    root = Path(root) if root else DEFAULT_GATES.parents[2]
+
+    def git(*args: str) -> bytes:
+        return subprocess.run(["git", "-C", str(root), *args], check=True,
+                              capture_output=True, timeout=60).stdout
+
+    # `./` and the pathspecs are relative to root, not to the repo's top
+    code = ("--", "engine", "bin")
+    try:
+        commit = git("rev-parse", "--short=12", "HEAD").decode().strip()
+        digest = hashlib.sha256(
+            git("rev-parse", "HEAD:./engine", "HEAD:./bin"))
+        edits = git("diff", "--binary", "--no-ext-diff", "--no-textconv",
+                    "HEAD", *code)
+        changed = git("diff", "--name-only", "--relative", "-z", "HEAD", *code)
+        new = git("ls-files", "-o", "--exclude-standard", "-z", *code)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    digest.update(edits)
+    added = [p for p in new.decode("utf-8", "replace").split("\0") if p]
+    for rel in sorted(added):
+        try:
+            body = (root / rel).read_bytes()
+        except OSError:
+            body = b""
+        digest.update(f"{rel}\0{len(body)}\0".encode() + body)
+    names = [p for p in changed.decode("utf-8", "replace").split("\0") if p]
+    return {"commit": commit, "tree": digest.hexdigest()[:12],
+            "dirty": sorted({*names, *added})}
 
 
 def views_of(facts: dict | None) -> dict[str, dict]:
