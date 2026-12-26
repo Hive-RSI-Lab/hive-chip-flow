@@ -8,9 +8,10 @@ different, and `repeatability.different` in the report has each one's R and
 C in both readings, with the path of the second netlist.
 
 The second netlist is benched too, at the same corners. The finding is an
-error when a bounded measure moves between the two, when the bench does not
-run on the second, or when a device's size or wiring or a `symmetric_nets`
-verdict changes. It is a warning when none of that happened. No finding does
+error when a bounded measure moves between the two, or when a device's size
+or wiring or a `symmetric_nets` verdict changes. It is a warning when none of
+that happened. When the bench does not run on the second netlist the gate
+stops with exit 2, and the message names the nets. No finding does
 not prove the extraction repeatable: it says five paths gave one netlist. The
 scaled R and C runs and the filled tile are not read again. Routes to `review`.
 

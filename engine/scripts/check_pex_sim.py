@@ -882,7 +882,7 @@ REREAD_PADS = (50, 100, 150, 200)
 PRINT_REL = 1e-5
 PRINT_ABS_F = 1e-20
 # how many R lines away from its two nodes an R line is told apart by
-END_ROUNDS = 3
+END_ROUNDS = 12
 
 
 def wire_view(pex_text: str) -> dict[tuple, list]:
@@ -903,8 +903,8 @@ def wire_view(pex_text: str) -> dict[tuple, list]:
             continue
         pos = [t.lower() for t in parts[1:] if "=" not in t]
         params = sorted(t.lower() for t in parts[1:] if "=" in t)
-        if letter in "rc":
-            value = netlistlib.spice_number(pos[2]) if len(pos) > 2 else None
+        if letter in "rc" and len(pos) > 2:
+            value = netlistlib.spice_number(pos[2])
             nets = sorted({_net_of(pos[0]), _net_of(pos[1])})
             if value is not None and letter == "c":
                 view.setdefault(("c", *nets), []).append(value)
@@ -915,9 +915,10 @@ def wire_view(pex_text: str) -> dict[tuple, list]:
             # an R given by a model, not in ohms: compared as a device
         count = len(pos) - 1 if letter == "x" else NODE_COUNT[letter]
         what = " ".join([*pos[count:], *params]) or letter
-        view.setdefault(("x", *map(_net_of, pos[:count])), []).append(what)
+        on = tuple(map(_net_of, pos[:count]))
+        view.setdefault(("x", *on), []).append(what)
         for i, node in enumerate(pos[:count]):
-            at_node.setdefault(node, []).append((what, i))
+            at_node.setdefault(node, []).append((what, on, i))
     ends = {node: hash((node == _net_of(node),
                         tuple(sorted(at_node.get(node, [])))))
             for _nets, *pair, _v in res for node in pair}
@@ -2162,10 +2163,10 @@ def _run(argv, partial: dict):
         """#635: a second reading of the GDS that differs from the first,
         benched at every corner the first was, in each pad condition. The
         finding names the nets: an error when a bounded measure moves between
-        the two readings, the bench does not run on the second, or the
-        devices or a symmetry verdict differ, else a warning. The second
-        reading's own bound findings are not reported again: only the move
-        is."""
+        the two readings, or the devices or a symmetry verdict differ, else a
+        warning. A bench that does not run on the second reading is the
+        gate's refusal, naming the nets. The second reading's own bound
+        findings are not reported again: only the move is."""
         pad_len, diffs = other["path_pad"], other["diffs"]
         path = work_dir / f"{topcell}.pex.ordered.reread_{pad_len}.spice"
         layoutlib.fresh(path)
@@ -2198,11 +2199,13 @@ def _run(argv, partial: dict):
                         f"{cname} / reread {pad_len}" + " / pad" * pad,
                         [cname, "reread"], path, pad=pad)
                 except CheckError as exc:
-                    moved.append(f"the bench ran on the first reading and "
-                                 f"not on the second: {str(exc)[:300]}")
-                    continue
-                finally:
-                    del violations[kept:]
+                    raise CheckError(
+                        f"magic read this layout two ways: with a run folder "
+                        f"path {pad_len} characters longer, net(s) "
+                        f"{', '.join(nets[:8])} came back different, and the "
+                        "bench ran on the first reading and not on the "
+                        f"second: {exc}") from exc
+                del violations[kept:]
                 for m in step_moves(first, second, mine, elsewhere):
                     b = m["value_half"]
                     moved.append(
@@ -2225,6 +2228,8 @@ def _run(argv, partial: dict):
             "magic"))
         row.update(netlist=str(path.relative_to(ws)), nets=nets, moved=moved)
 
+    for old in work_dir.glob("*reread_*"):  # an earlier run's
+        layoutlib.fresh(old)
     for other, row in zip(other_readings, other_rows):
         judge_reading(other, row)
 

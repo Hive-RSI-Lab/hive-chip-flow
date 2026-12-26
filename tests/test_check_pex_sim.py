@@ -2495,6 +2495,22 @@ def test_two_ohms_that_change_places_are_a_difference():
     assert check_pex_sim.reading_diffs(near, near) == []
 
 
+def test_two_ohms_that_change_places_between_equal_devices_are_a_difference():
+    text = (".subckt blk a b vss\nX0 b a.t0 vss vss nfet_03v3 w=1u l=1u\n"
+            "X1 vss a.t1 vss vss nfet_03v3 w=1u l=1u\n"
+            "R0 a a.t0 {}\nR1 a a.t1 {}\n.ends\n")
+    [row] = check_pex_sim.reading_diffs(text.format(1000, 1),
+                                        text.format(1, 1000))
+    assert (row["what"], row["nets"]) == ("r", ["a"])
+
+
+@pytest.mark.parametrize("line", ["R0", "R0 a", "C0 a", "R0 a b", "X9"])
+def test_a_short_line_does_not_crash_the_comparison(line):
+    text = FIRST.replace(".ends", line + "\n.ends")
+    assert check_pex_sim.reading_diffs(text, text) == []
+    assert check_pex_sim.reading_diffs(FIRST, text)
+
+
 @pytest.mark.parametrize("old, new", [
     ("w=1u", "w=2u"), ("l=1u", "l=1u m=2"),
     ("a.t0 b n_1_2#", "b a.t0 n_1_2#"), ("nfet_03v3", "pfet_03v3")])
@@ -2595,8 +2611,8 @@ def test_an_extra_reading_that_fails_is_a_refusal(
     assert "wrote nothing" in out["error"]
 
 
-def test_a_bench_that_dies_on_the_second_reading_still_names_the_net(
-        unlaunchable_eda, tmp_path, monkeypatch):
+def test_a_bench_that_dies_on_the_second_reading_refuses_and_names_the_net(
+        unlaunchable_eda, tmp_path, monkeypatch, capsys):
     _reread_run(unlaunchable_eda, tmp_path, monkeypatch, {50: SPLIT})
     import layoutlib
     ran = layoutlib.run_ngspice
@@ -2606,9 +2622,20 @@ def test_a_bench_that_dies_on_the_second_reading_still_names_the_net(
             raise layoutlib.LayoutError("no convergence")
         return ran(bench, cwd, timeout, failed_measures)
     monkeypatch.setattr(layoutlib, "run_ngspice", sim)
-    code, out = run_json(["--workspace", str(unlaunchable_eda)], tmp_path)
-    assert code == 1, out
-    [v] = out["violations"]
-    assert (v["kind"], v["severity"], v["refs"]) == (
-        "pex_not_repeatable", "error", ["n_1_2#"])
-    assert "no convergence" in v["msg"]
+    code, out = run_err(["--workspace", str(unlaunchable_eda)], capsys)
+    assert code == 2
+    assert "n_1_2#" in out["error"] and "no convergence" in out["error"]
+
+
+def test_an_earlier_runs_second_netlist_is_removed(
+        unlaunchable_eda, tmp_path, monkeypatch):
+    again = {50: SPLIT}
+    _reread_run(unlaunchable_eda, tmp_path, monkeypatch, again)
+    args = ["--workspace", str(unlaunchable_eda)]
+    run_json(args, tmp_path)
+    logs = unlaunchable_eda / "log"
+    assert list(logs.rglob("*reread_*"))
+    again.clear()
+    code, out = run_json(args, tmp_path)
+    assert code == 0, out
+    assert not list(logs.rglob("*reread_*"))
