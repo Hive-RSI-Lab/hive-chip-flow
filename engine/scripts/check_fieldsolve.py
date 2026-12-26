@@ -60,7 +60,7 @@ MAX_MOVE = 0.02
 MAX_TOTAL_GAP = 0.10
 MAX_SPLIT_OFF = 0.05
 # --coarser: its -m over the other's, and its panels after refinement as a
-# share of the other's: the same panels again do not say what smaller ones give.
+# share of the other's: the same panels again say nothing of smaller ones.
 MIN_COARSER = 1.5
 MAX_COARSE_PANELS = 0.9
 
