@@ -225,9 +225,11 @@ def _gap(a: float, b: float) -> float:
     return abs(a - b) / (max(abs(a), abs(b)) or 1.0)
 
 
-def judge(names: list[str], m: list[list[float]]) -> list[str]:
+def judge(names: list[str], m: list[list[float]],
+          max_pair_gap: float = MAX_PAIR_GAP) -> list[str]:
     """Why this matrix cannot be a layout's; empty when it can. A pair whose
-    two entries differ by less than MAX_PAIR_GAP is `unsteady`'s to judge."""
+    two entries differ by less than `max_pair_gap` is `unsteady`'s to
+    judge."""
     n = range(len(names))
     floor = kpexlib.COUPLING_FLOOR_FF
     why = []
@@ -241,7 +243,7 @@ def judge(names: list[str], m: list[list[float]]) -> list[str]:
                    f"{pos[0][0]}-{pos[0][1]}")
     apart = [(_gap(m[i][j], m[j][i]), names[i], names[j]) for i in n
              for j in range(i) if max(abs(m[i][j]), abs(m[j][i])) > floor]
-    if apart and max(apart)[0] > MAX_PAIR_GAP:
+    if apart and max(apart)[0] > max_pair_gap:
         gap, a, b = max(apart)
         why.append(f"{a}-{b} and {b}-{a} are {gap:.0%} apart")
     over = [(-sum(m[i]) / m[i][i], names[i]) for i in n if m[i][i] > 0]
