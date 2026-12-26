@@ -255,9 +255,10 @@ def _plant_connectivity(kind: str, clean: Path, planted: Path) -> list[str]:
     tcl = REPO / "tests" / "fixtures" / "harden_signoff" / "plant_connectivity.tcl"
     proc = subprocess.run(
         [str(REPO / "bin" / "eda"), "openroad", "-no_splash", "-exit", str(tcl)],
-        capture_output=True, text=True, timeout=300, check=True,
+        capture_output=True, text=True, timeout=300,
         env={**os.environ, "PLANT_KIND": kind, "PLANT_IN": str(clean),
              "PLANT_OUT": str(planted)})
+    assert proc.returncode == 0, proc.stdout + proc.stderr
     lines = [ln for ln in proc.stdout.splitlines() if ln.startswith("PLANTED\t")]
     assert len(lines) == 1, proc.stdout
     return lines[0].split("\t")[1:]

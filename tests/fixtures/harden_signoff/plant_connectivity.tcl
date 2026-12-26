@@ -10,7 +10,7 @@ if {$::env(PLANT_KIND) eq "lone_inout"} {
   $port setIoType INOUT
   puts "PLANTED\tplanted_inout\tplanted_inout"
   write_db $::env(PLANT_OUT)
-  return
+  exit 0 ;# a top-level `return` is an error to openroad
 }
 set cut {}
 foreach net [lsort -command {apply {{a b} {string compare [$a getName] [$b getName]}}} \
