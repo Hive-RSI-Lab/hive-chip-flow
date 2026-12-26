@@ -117,7 +117,7 @@ def test_no_deck_line_carries_a_typical_supply_level():
     deck = [ln for ln in BENCH.read_text().splitlines()
             if not ln.lstrip().startswith("*")]
     left = [ln for ln in deck
-            if re.search(r"(?<![\d.])(3\.3|3\.0|2\.7|1\.65|1\.35)(?!\d)", ln)]
+            if re.search(r"(?<![\d.])(3\.3|3\.0|2\.7|1\.65|1\.35)0*(?!\d)", ln)]
     assert left == []
 
 

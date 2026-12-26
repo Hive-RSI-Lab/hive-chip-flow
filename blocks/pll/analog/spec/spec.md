@@ -133,8 +133,9 @@ the rail. Rise/fall are 20 %-80 %. "all" = all 31 corners.
 Post-layout (`post_layout_bounds`): `icp_up_code00_ua`, `icp_dn_code00_ua`
 (12..30), `vco_kvco_mhz_per_v` and `vco_fmax_tt_mhz` (>= 200, added
 2026-10-28 after the first extraction read 154.8 MHz) re-simulated from the
-extracted netlist at typical hold the same bounds, and so does `spo_ps`
-(-500..500) at mid-range `vctrl`. No Monte Carlo: the brief asks for no yield number, and GF180
+extracted netlist hold the same bounds, and so does `spo_ps` (-500..500) at
+mid-range `vctrl`. They count at every corner `pex_sim` runs;
+`vco_fmax_tt_mhz` counts at `tt_27c` only, as it does before layout. No Monte Carlo: the brief asks for no yield number, and GF180
 poly models have no per-instance mismatch to draw from anyway.
 
 ### Revision 2026-10-10 (H1)
