@@ -30,8 +30,10 @@ cannot draw is a `sizing_corner_not_drawable` error with the size, the value
 and the generator's own message. check_analog_drc.py runs it on every pass;
 `--corners` runs it here alone. The scratch copy has the changed sizing.yaml
 and, where the generator types the size as a module constant (`C1_W` for
-c1_w), that constant changed too. A size that changes nothing in the drawing
-is listed under `not_tried` with the reason, never counted as drawn.
+c1_w), that constant changed too, as long as it holds the size's present
+value. A corner that changes nothing in the drawing was not tried: it is
+listed under `not_tried` with the reason, never counted as drawn, and is a
+`sizing_corner_not_tried` warning.
 
 CLI/exit contract: checklib's own. A bare generation run has no
 "violations" to report, so it follows the plainer check_env.py shape (JSON
@@ -193,6 +195,9 @@ def read_sizing(path: Path) -> dict | None:
         if spec["min"] > spec["max"]:
             raise CheckError(f"{path}: {name!r} has min {spec['min']!r} "
                              f"above max {spec['max']!r}")
+        if "ratio_of" in spec and spec["ratio_of"] not in data:
+            raise CheckError(f"{path}: {name!r} has ratio_of "
+                             f"{spec['ratio_of']!r}, which is no size in it")
     return data
 
 
@@ -219,16 +224,21 @@ def corner_values(spec: dict) -> list:
 
 class _SetConstants(ast.NodeTransformer):
     """Rewrite module-level constants (`A = 1.0`, `A: float = 1.0`,
-    `A, B = 1.0, 2.0`), leaving everything inside a function or class."""
+    `A, B = 1.0, 2.0`), leaving everything inside a function or class.
+    `values` is {name: [(old, new), ...]}: a constant that holds none of the
+    old values is something else that shares the size's name, so it stays;
+    `A = B = 1.0` stays too, since B is not the size."""
 
     def __init__(self, values: dict):
-        self.values, self.done = values, set()
+        self.values = values
 
     def _value(self, target, old):
-        if isinstance(target, ast.Name) and target.id in self.values:
-            self.done.add(target.id)
-            return ast.Constant(self.values[target.id])
-        if isinstance(target, (ast.Tuple, ast.List)) \
+        if isinstance(target, ast.Name) and isinstance(old, ast.Constant) \
+                and type(old.value) in (int, float):
+            for was, new in self.values.get(target.id, ()):
+                if math.isclose(old.value, was, rel_tol=1e-6):
+                    return ast.Constant(new)
+        elif isinstance(target, (ast.Tuple, ast.List)) \
                 and isinstance(old, (ast.Tuple, ast.List)) \
                 and len(target.elts) == len(old.elts):
             old.elts = [self._value(t, o)
@@ -236,8 +246,8 @@ class _SetConstants(ast.NodeTransformer):
         return old
 
     def visit_Assign(self, node):
-        for target in node.targets:
-            node.value = self._value(target, node.value)
+        if len(node.targets) == 1:
+            node.value = self._value(node.targets[0], node.value)
         return node
 
     def visit_AnnAssign(self, node):
@@ -269,6 +279,28 @@ def _drawing(comp) -> tuple:
     return tuple(sorted(out))
 
 
+@contextlib.contextmanager
+def _own_imports(*folders: Path):
+    """Import modules of `folders` anew inside the block and forget them
+    after it: Python would hand the next draw the last one's helper module.
+    Whatever was imported from them before comes back, and so does
+    sys.path."""
+    def inside():
+        return {n: m for n, m in list(sys.modules.items())
+                if any(Path(f).is_relative_to(d) for d in folders
+                       for f in [getattr(m, "__file__", None)] if f)}
+    before, path = inside(), list(sys.path)
+    for name in before:
+        del sys.modules[name]
+    try:
+        yield
+    finally:
+        for name in inside():
+            del sys.modules[name]
+        sys.modules.update(before)
+        sys.path[:] = path
+
+
 def _draw_copy(ws: Path, block: str, root: Path, sizing: dict | None,
                constants: dict) -> tuple:
     """Draw the block from a new copy of its workspace under `root` with
@@ -293,14 +325,23 @@ def _draw_copy(ws: Path, block: str, root: Path, sizing: dict | None,
             ast.parse(gen.read_text(encoding="utf-8")))
         gen.write_text(ast.unparse(ast.fix_missing_locations(tree)),
                        encoding="utf-8")
-    with contextlib.redirect_stdout(sys.stderr):
-        import gdsfactory as gf
+    import gdsfactory as gf
+    with contextlib.redirect_stdout(sys.stderr), _own_imports(ws, copy):
         try:
             return _drawing(load_generator(copy, block).generate())
         finally:
             # Cells of earlier draws stay in gdsfactory's one layout and make
             # each next draw slower.
             gf.clear_cache()
+
+
+def _constants(sizing: dict, moved: dict) -> dict:
+    """What _SetConstants needs to set each moved size's constant, whether
+    the generator types it in um or in metres."""
+    return {n.upper(): [(drawn_value(sizing[n], sizing[n]["value"]),
+                         drawn_value(sizing[n], v)),
+                        (sizing[n]["value"], v)]
+            for n, v in moved.items()}
 
 
 def sizing_corners(ws: Path, block: str | None = None) -> tuple[dict, list]:
@@ -318,9 +359,24 @@ def sizing_corners(ws: Path, block: str | None = None) -> tuple[dict, list]:
                 "not_tried": {"*": "the block has no sizing/sizing.yaml"
                               if sizing is None else
                               "sizing/sizing.yaml names no size"}}, []
-    drawn, not_tried, violations = 0, {}, []
+    drawn, refused, not_tried, violations = 0, 0, {}, []
+
+    def finding(severity, kind, name, msg, **extras):
+        spec = sizing[name]
+        violations.append(checklib.violation(
+            "analog_drc", severity, "sizing/sizing.yaml", block, kind,
+            [name], msg, SCRIPT, parameter=name, min=spec["min"],
+            max=spec["max"], **extras))
+
     with tempfile.TemporaryDirectory(prefix="sizing_corners_") as tmp:
-        root = Path(tmp)
+        root = Path(tmp).resolve()
+
+        def draw(moved: dict):
+            trial = {n: {**s, "value": moved.get(n, s["value"])}
+                     for n, s in sizing.items()}
+            return _draw_copy(ws, block, root, trial,
+                              _constants(sizing, moved))
+
         try:
             nominal = _draw_copy(ws, block, root, None, {})
         except Exception as e:
@@ -328,59 +384,82 @@ def sizing_corners(ws: Path, block: str | None = None) -> tuple[dict, list]:
                 f"the block does not draw from a copy of its workspace, so "
                 f"its size corners were not tried: {type(e).__name__}: {e} - "
                 "a generator may read only its own workspace and engine/lib")
+        # The drawing with every size but the tried one moved, so that only
+        # the tried one's own effect counts. None: it does not draw.
+        without = {(): nominal}
+
+        def drawn_without(others: dict):
+            key = tuple(sorted(others.items()))
+            if key not in without:
+                try:
+                    without[key] = draw(others)
+                except (MemoryError, OSError):
+                    raise
+                except Exception:
+                    without[key] = None
+            return without[key]
+
         for name, spec in sizing.items():
-            changed, refused, same, untied = 0, 0, 0, []
+            unit = "" if _is_count(spec) else " um"
+            untied, same, moves = [], [], False
             for bound in corner_values(spec):
                 trial = {n: dict(s) for n, s in sizing.items()}
                 trial[name]["value"] = bound
                 trial = snap(trial)
                 if trial is None:
-                    untied.append(bound)
+                    untied.append(f"{drawn_value(spec, bound)}{unit}")
                     continue
-                moved = {n: s["value"] for n, s in trial.items()
+                # snap gives floats; a count stays the int it was
+                moved = {n: int(s["value"])
+                         if isinstance(sizing[n]["value"], int)
+                         and float(s["value"]).is_integer() else s["value"]
+                         for n, s in trial.items()
                          if s["value"] != sizing[n]["value"]}
                 if name not in moved:
                     continue        # the block's own value, drawn already
+                moves = True
+                value = moved[name]
+                shown = f"{drawn_value(spec, value)}{unit}"
                 try:
-                    look = _draw_copy(ws, block, root, trial, {
-                        n.upper(): drawn_value(sizing[n], v)
-                        for n, v in moved.items()})
-                except (MemoryError, OSError):
-                    raise
+                    look = draw(moved)
+                    changed = look != drawn_without(
+                        {n: v for n, v in moved.items() if n != name})
+                except (MemoryError, OSError) as e:
+                    raise CheckError(f"{name} = {shown} could not be tried: "
+                                     f"{type(e).__name__}: {e}")
                 except Exception as e:
                     refused += 1
-                    value = moved[name]
-                    shown = drawn_value(spec, value)
-                    unit = "" if _is_count(spec) else " um"
                     why = " ".join(str(e).split()) or "no message"
-                    violations.append(checklib.violation(
-                        "analog_drc", "error", "sizing/sizing.yaml", block,
-                        "sizing_corner_not_drawable", [name],
-                        f"{name} = {shown}{unit} is inside its bounds "
-                        f"({drawn_value(spec, spec['min'])} to "
-                        f"{drawn_value(spec, spec['max'])}{unit}), and the "
-                        f"generator cannot draw it: {type(e).__name__}: "
-                        f"{why[:300]}",
-                        SCRIPT, parameter=name, value=value,
-                        min=spec["min"], max=spec["max"]))
+                    finding("error", "sizing_corner_not_drawable", name,
+                            f"{name} = {shown} is inside its bounds "
+                            f"({drawn_value(spec, spec['min'])} to "
+                            f"{drawn_value(spec, spec['max'])}{unit}), and "
+                            f"the generator cannot draw it: "
+                            f"{type(e).__name__}: {why[:300]}", value=value)
                     continue
-                changed += look != nominal
-                same += look == nominal
-            drawn += changed
-            if changed or refused:
-                continue
+                if changed:
+                    drawn += 1
+                else:
+                    same.append(shown)
+            reasons = []
             if untied:
-                not_tried[name] = ("no size tied to it by ratio_of fits its "
-                                   f"own bounds at {untied}")
-            elif not same:
+                reasons.append(f"at {', '.join(untied)} no size tied to it "
+                               "by ratio_of fits its own bounds")
+            if same:
+                reasons.append(
+                    f"{', '.join(same)} changes nothing in the drawing: "
+                    f"gen_{block}.py must use the size, from "
+                    "sizing/sizing.yaml or from a constant "
+                    f"{name.upper()} = "
+                    f"{drawn_value(spec, spec['value'])} at module level")
+            if reasons:
+                not_tried[name] = "; ".join(reasons)
+                finding("warning", "sizing_corner_not_tried", name,
+                        f"{name} was not drawn at every corner of its "
+                        f"bounds: {not_tried[name]}")
+            elif not moves:
                 not_tried[name] = "its bounds allow no value but its own"
-            else:
-                not_tried[name] = (
-                    f"changing it changes nothing in the drawing: "
-                    f"gen_{block}.py has no constant {name.upper()} at "
-                    "module level and does not read it from "
-                    "sizing/sizing.yaml")
-    return {"drawn": drawn, "refused": len(violations),
+    return {"drawn": drawn, "refused": refused,
             "not_tried": not_tried}, violations
 
 

@@ -52,8 +52,9 @@ resolve to pin nets alone stays an `error`: never downgraded on a guess.
 
 Size corners: layout_gen.sizing_corners() draws the block with each
 sizing.yaml size at its min and max. One the generator cannot draw is a
-`sizing_corner_not_drawable` error; `sizing_corners` in the report counts the
-drawn ones and names each size that was not tried. The corner drawings are
+`sizing_corner_not_drawable` error, and one that changes nothing in the
+drawing a `sizing_corner_not_tried` warning; `sizing_corners` in the report
+counts the drawn ones and names each size that was not tried. The corner drawings are
 not themselves run through DRC.
 """
 from __future__ import annotations

@@ -127,17 +127,20 @@ def test_run_cli_reports_pins(tmp_path):
 
 @pytest.fixture
 def corners(tmp_path, monkeypatch):
-    """corners(generator source, sizing.yaml text or None) -> (facts,
-    violations) of the block `blk` made of the two."""
+    """corners(generator source, sizing.yaml text or None, {file name: text}
+    of helpers beside the generator) -> (facts, violations) of the block
+    `blk` made of them."""
     monkeypatch.setitem(sys.modules, "gdsfactory",
                         types.SimpleNamespace(clear_cache=lambda: None))
     monkeypatch.setattr(layout_gen, "_drawing", lambda comp: comp)
 
-    def run(source, sizing):
+    def run(source, sizing, helpers={}):
         ws = tmp_path / "ws"
         shutil.rmtree(ws, ignore_errors=True)
         (ws / "layout").mkdir(parents=True)
         (ws / "layout" / "gen_blk.py").write_text(source, encoding="utf-8")
+        for name, text in helpers.items():
+            (ws / "layout" / name).write_text(text, encoding="utf-8")
         (ws / "state.json").write_text('{"block": "blk"}', encoding="utf-8")
         if sizing is not None:
             (ws / "sizing").mkdir()
@@ -215,9 +218,12 @@ def test_a_size_the_drawing_does_not_follow_is_listed(corners):
     facts, found = corners(
         source, "w: {value: 2.0e-6, min: 1.0e-6, max: 5.0e-6}\n"
                 "l: {value: 1.0e-6, min: 1.0e-6, max: 1.0e-6}\n")
-    assert found == []
-    assert facts["drawn"] == 0
-    assert "no constant W at module level" in facts["not_tried"]["w"]
+    [v] = found         # l can only be what it is: nothing to warn of
+    assert (v["kind"], v["severity"]) == ("sizing_corner_not_tried",
+                                          "warning")
+    assert facts["drawn"] == facts["refused"] == 0
+    assert "1.0 um, 5.0 um changes nothing" in facts["not_tried"]["w"]
+    assert "a constant W = 2.0 at module level" in v["msg"]
     assert facts["not_tried"]["l"] == "its bounds allow no value but its own"
 
 
@@ -237,6 +243,98 @@ def test_a_size_tied_by_ratio_moves_with_its_partner(corners):
     assert facts == {"drawn": 4, "refused": 0, "not_tried": {}}
 
 
+def test_one_bound_tried_does_not_cover_the_other(corners):
+    """w_a at 5 um leaves w_b no whole multiple inside its bounds, and a
+    clamp draws 5 um as 2: neither may hide behind the bound that drew."""
+    tied = ("W_A = 2.0\nW_B = 4.0\n"
+            "def generate():\n    return (W_A, W_B)\n")
+    facts, found = corners(
+        tied, "w_a: {value: 2.0e-6, min: 1.0e-6, max: 5.0e-6}\n"
+              "w_b: {value: 4.0e-6, min: 2.0e-6, max: 4.5e-6,"
+              " ratio_of: w_a}\n")
+    assert "at 5.0 um no size tied" in facts["not_tried"]["w_a"]
+    assert [v["parameter"] for v in found
+            if v["kind"] == "sizing_corner_not_tried"] == ["w_a"]
+    clamp = "W = 2.0\ndef generate():\n    return (min(W, 2.0),)\n"
+    facts, [v] = corners(
+        clamp, "w: {value: 2.0e-6, min: 1.0e-6, max: 5.0e-6}\n")
+    assert facts["drawn"] == 1 and v["severity"] == "warning"
+    assert facts["not_tried"]["w"].startswith("5.0 um changes nothing")
+
+
+@pytest.mark.parametrize("sizing", [
+    # w_b follows w_a and moves the drawing; w_a itself is not read
+    "w_a: {value: 2.0e-6, min: 1.0e-6, max: 4.0e-6}\n"
+    "w_b: {value: 2.0e-6, min: 1.0e-6, max: 4.0e-6, ratio_of: w_a}\n",
+    # w_b's own value is off its grid, so it moves in every draw
+    "w_a: {value: 2.0e-6, min: 1.0e-6, max: 4.0e-6}\n"
+    "w_b: {value: 2.003e-6, min: 1.0e-6, max: 4.0e-6, grid: 5.0e-9}\n",
+])
+def test_a_drawing_changed_by_another_size_does_not_count(corners, sizing):
+    value = "2.003" if "2.003" in sizing else "2.0"
+    facts, found = corners(
+        f"WA = 2.0\nW_B = {value}\n"
+        "def generate():\n    return (WA, W_B)\n", sizing)
+    assert "1.0 um, 4.0 um changes nothing" in facts["not_tried"]["w_a"]
+
+
+def test_only_a_constant_holding_the_size_is_changed(corners):
+    """W is a wire's width here, B is not the size, and L is in metres."""
+    source = ("W = 0.4\nA = B = 2.0\nL = 2.0e-6\n"
+              "def generate():\n"
+              "    if W != 0.4 or B != 2.0 or L > 4e-6:\n"
+              "        raise ValueError(f'{W} {B} {L}')\n"
+              "    return (W, A, B, L)\n")
+    size = "{value: 2.0e-6, min: 1.0e-6, max: 3.0e-6}\n"
+    facts, found = corners(source, f"w: {size}a: {size}l: {size}")
+    assert sorted(facts["not_tried"]) == ["a", "w"]
+    assert (facts["drawn"], facts["refused"]) == (2, 0)     # l, twice
+
+
+def test_a_helper_module_is_read_again_for_each_draw(corners, monkeypatch):
+    """blk_sizes.py reads sizing.yaml when imported. The copy imported last,
+    or the block's own (build() ran first), must not serve this draw."""
+    monkeypatch.setitem(sys.modules, "blk_sizes", None)
+    del sys.modules["blk_sizes"]
+    source = ("import sys\nfrom pathlib import Path\n"
+              "sys.path.insert(0, str(Path(__file__).parent))\n"
+              "import blk_sizes\n"
+              "def generate():\n"
+              "    if blk_sizes.W > 2.5e-6:\n"
+              "        raise ValueError('too wide')\n"
+              "    return (blk_sizes.W,)\n")
+    helper = ("from pathlib import Path\nimport yaml\n"
+              "W = yaml.safe_load((Path(__file__).parents[1] / 'sizing' /"
+              " 'sizing.yaml').read_text())['w']['value']\n")
+    path = list(sys.path)
+    facts, [v] = corners(
+        source, "w: {value: 2.0e-6, min: 1.0e-6, max: 3.0e-6}\n",
+        {"blk_sizes.py": helper})
+    assert (v["parameter"], v["value"]) == ("w", 3.0e-6)
+    assert facts["drawn"] == 1
+    assert "blk_sizes" not in sys.modules and sys.path == path
+
+
+def test_a_count_stays_a_whole_number(corners):
+    source = ("from pathlib import Path\nimport yaml\n"
+              "def generate():\n"
+              "    p = Path(__file__).parents[1] / 'sizing' / 'sizing.yaml'\n"
+              "    d = yaml.safe_load(p.read_text())\n"
+              "    return (len(range(d['m']['value'])), d['w']['value'])\n")
+    facts, found = corners(
+        source, "m: {value: 4, min: 3, max: 5, grid: 1}\n"
+                "w: {value: 2.0e-6, min: 1.0e-6, max: 3.0e-6}\n")
+    assert found == [] and facts["drawn"] == 4
+
+
+def test_a_file_error_at_a_corner_names_the_size(corners):
+    source = ("W = 2.0\ndef generate():\n"
+              "    if W > 2.5:\n        raise OSError('disk full')\n"
+              "    return (W,)\n")
+    with pytest.raises(CheckError, match="w = 3.0 um could not be tried"):
+        corners(source, "w: {value: 2.0e-6, min: 1.0e-6, max: 3.0e-6}\n")
+
+
 def test_numbers_yaml_reads_as_text_are_numbers(corners):
     facts, found = corners(
         CAP_GEN, "c_w: {value: 30e-06, min: 25e-06, max: 60e-06}\n")
@@ -247,6 +345,8 @@ def test_numbers_yaml_reads_as_text_are_numbers(corners):
     ("c_w: {value: 30.0e-6, min: 24.0e-6}\n", "needs a number"),
     ("c_w: {value: 30.0e-6, min: 60.0e-6, max: 24.0e-6}\n", "above max"),
     ("- c_w\n", "must be a mapping"),
+    ("c_w: {value: 3.0e-5, min: 2.0e-5, max: 6.0e-5, ratio_of: nope}\n",
+     "'nope', which is no size"),
 ])
 def test_bounds_that_cannot_be_read_are_refused(corners, sizing, why):
     with pytest.raises(CheckError, match=why):

@@ -15,6 +15,5 @@ the analog-designer owns that file. Try it with `layout_gen.py --workspace
 <ws> --corners`, which makes the same draws without the DRC run.
 
 **Trap:** never catch the error in the generator and draw another size
-instead: the layout would no longer be the size it was asked for. Read
-`sizing_corners.not_tried` in the report too. A size listed there was not
-checked, most often because the generator's constant has another name.
+instead: the layout would no longer be the size it was asked for. A value
+that was not tried at all is a warning, `sizing_corner_not_tried`.
