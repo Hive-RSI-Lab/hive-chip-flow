@@ -238,17 +238,18 @@ measures:
 # 10 ps over 650 ns on the extracted netlist (layout_ref/pll_analog_pex_tb.cir
 # says why): one run took about 100 s on a machine at load 11, past half
 # of the 120 s default, where 25 ps took about 50 s. The two offset runs
-# (220 ns at 4 ps) add about 140 s each at load 45. 900 s leaves room for
-# a busy machine. A run past this limit is still a failure.
-sim_timeout_s: {pex_sim: 900}
+# (320 ns at 4 ps) are the longest part: one whole deck took 604 s at load
+# 45, with a second one beside it. 1200 s leaves room for a busy machine. A
+# run past this limit is still a failure.
+sim_timeout_s: {pex_sim: 1200}
 
 # Post-layout re-simulation of Kvco, Icp and the top of the VCO range
-# (brief: layout section). Same bounds as pre-layout at typical.
+# (brief: layout section). Same bounds and corners as pre-layout.
 # vco_fmax_tt_mhz added 2026-10-28: the first extracted layout kept Kvco in
 # bounds but read 154.8 MHz at vctrl = vdd - 0.3 V against 257.8 pre-layout.
 post_layout_bounds:
   icp_up_code00_ua: {min: 12.0, max: 30.0}
   icp_dn_code00_ua: {min: 12.0, max: 30.0}
   vco_kvco_mhz_per_v: {min: 40.0, max: 250.0}
-  vco_fmax_tt_mhz: {min: 200.0}
+  vco_fmax_tt_mhz: {min: 200.0, corners: [tt_27c]}
   spo_ps: {min: -500.0, max: 500.0}
