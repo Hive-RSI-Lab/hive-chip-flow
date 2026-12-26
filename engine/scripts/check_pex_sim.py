@@ -20,9 +20,9 @@ of the folder it runs in is (#635). So the gate extracts the GDS again at
 REREAD_PADS longer paths and compares every net's R lines and C, and every
 device, with the first reading (reading_diffs). A reading that differs is
 benched too, at the same corners: `pex_not_repeatable` names the nets, as an
-error when a bounded measure moves (step_moves), the bench does not run on it,
-or the devices or a symmetry verdict differ, and as a warning when nothing
-the gate judges moved. An extra reading that fails is a refusal.
+error when a bounded measure moves (step_moves) or the devices or a symmetry
+verdict differ, and as a warning when nothing the gate judges moved. An extra
+reading that fails, or a bench that does not run on one, is a refusal.
 `repeatability` in the report gives the readings. Equal readings at these
 paths do not prove that every path gives the same one. Only this extraction
 is read again, not the RC corners' or the filled tile's.
