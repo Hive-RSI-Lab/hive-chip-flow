@@ -136,3 +136,24 @@ over the floor would be set aside. Its worst pairs:
 
 A solve of dac_tile costs about 81 s of FasterCap over the two meshes, each
 under `SOLVE_TIMEOUT` (600 s).
+
+## A solve made by hand
+
+A layout past the limit can still be solved by running FasterCap on its input
+directly. No gate sees that solve, and FasterCap exits 0 and writes a matrix
+when it stops at its iteration cap too. Before a figure from it is used, solve
+the same input at two meshes, keep the whole output of each, and run
+
+    bin/eda python engine/scripts/check_fieldsolve.py \
+        --log fine.log --coarser coarse.log
+
+It refuses a solve that did not converge, a matrix no layout has (the rule
+above), a missing second mesh, and a net whose self C moves more than 2 %
+between the two. Two cases need more arguments:
+
+- `--totals`, when only each net's total C is used. A pair's two entries may
+  then differ by up to 10 % of the smaller net's self C, in place of 25 % of
+  the pair: one small coupling can be far apart and its net's total still hold.
+- `--unsplit`, `--split` and `--rails`, when a net was cut into pieces to place
+  its C along a wire. The pieces' C must add up to the whole net's within 5 %,
+  in total and to the rails, in a solve of the whole net at the same mesh.
