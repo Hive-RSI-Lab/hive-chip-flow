@@ -419,11 +419,14 @@ gates:
       # digital GDS (M4, "### M4.") - a different check entirely.
       phase: P5
       tool: analog_drc
-      strength: 0
+      # 1: also draws the block at each corner of its size bounds
+      # (layout_gen.sizing_corners); a corner the generator cannot draw is
+      # sizing_corner_not_drawable.
+      strength: 1
       fail_severities: [error]
       max_count: 0
-      fault: "a planted spacing violation (also: an off-grid shape, a missing guard ring)"
-      description: "0, from klayout's GF180 signoff deck."
+      fault: "a planted spacing violation (also: an off-grid shape, a missing guard ring, a size bound the generator cannot draw)"
+      description: "0, from klayout's GF180 signoff deck; the block draws at each corner of its size bounds."
     lvs:
       # M9: netgen under the PDK's own setup (<pdk>_setup.tcl) against
       # M8's own netlist/<block>.cir at the block's sizing

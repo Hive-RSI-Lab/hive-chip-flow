@@ -1,7 +1,7 @@
 {
  "skill": "ade",
  "block": "r2r_dac_analog",
- "ts": "2026-12-23T21:00:31",
+ "ts": "2026-12-26T08:09:15",
  "pdk": {
   "name": "gf180mcuD",
   "open_pdks": "1689ac3f2dc763876eaf967227c7dfe831b031ae",
@@ -37,12 +37,13 @@
    "tool": "analog_drc",
    "version": 1,
    "status": "pass",
-   "attempts": 22,
-   "ts": "2026-12-21T20:20:43",
+   "attempts": 23,
+   "ts": "2026-12-26T08:05:25",
    "inputs": {
     "layout": "dir_text:0e70004ef7ec01fff4a595cd07d638e11de9e4cc13b19173de7d027b54f419c9",
     "netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
     "spec_yaml_sans_macro_timing": "json_canonical_sans_macro_timing:70a77fe13da7bc67a1f80b5172a40b23e71f4c0c7594748387fe7ae864d5921d",
+    "sizing": "json_canonical:143a2b2839438ea425c0134de50627081e87e3d5ec338449012b3e9fc831a8df",
     "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
     "pdk_magic": "dir_text:bb3dc892a68f0253f6cd043a405d7983abc93e0f57633146709166d8ea0c3604",
     "pdk_klayout": "dir_text:876da90e8aab65b830b36eca12bd720adfe8240a0952872419d9f2b4abda605d"
@@ -258,5 +259,5 @@
    "reason": null
   }
  ],
- "attestation_sha256": "235dd49c96acc26b1cb9a6b3d89b5e956087f5cc83e7cb5dff719f47bf506a01"
+ "attestation_sha256": "35e49a746318b7df0448badbee22a749c9e76e56945d0a476a0e3405da5ae09b"
 }
