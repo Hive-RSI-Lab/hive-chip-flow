@@ -71,7 +71,7 @@
 * point lives there. vco_f_lo_mhz is printed for the layout-fixer, unbounded.
 *
 * spo_ps, the static phase offset: pfd_up and pfd_dn pulse high together for
-* 1 ns every 40 ns with vctrl held at vdd/2, and spo_ps is the net charge a
+* 1 ns every 60 ns with vctrl held at vdd/2, and spo_ps is the net charge a
 * pulse pair leaves in vctrl over the pump current that takes it out again
 * (idn for a net UP charge, iup for a net DN one). Positive when the pump
 * pushes net charge into vctrl. Wires move it: they delay UP and DN by
@@ -85,12 +85,15 @@
 * off, scaled to the same time: the pulses shift the VCO, so an edge can pass
 * a mark in one run only and make that window a whole period longer. A fixed time window reads the VCO's phase instead: on one extracted
 * layout it gave -413 ps at a 4 ps step and -94 ps at 2 ps.
-*   The pairs at 20, 60 and 100 ns only settle the bias, which the pump
-* disturbs through the wires (on blocks/pll's layout the pair at 60 ns gives
-* -78 ps and the later ones -176 to -213). spo_ps is the larger of the pairs
-* at 140 and 180 ns, so a layout whose pairs differ reads as its worse one:
+*   The pairs at 20, 80 and 140 ns only settle the bias, which the pump
+* disturbs through the wires (on blocks/pll's layout, with pairs every 40 ns,
+* the pair at 60 ns gave -78 ps and the later ones -176 to -213). spo_ps is the larger of the pairs
+* at 200 and 260 ns, so a layout whose pairs differ reads as its worse one:
 * on one sampled sizing the VCO's own charge drifts by tens of fC from period
 * to period, and single pairs there spread over -280 to -1500 ps.
+*   The pairs are 60 ns apart so that two rising edges fit between them down
+* to a 24 ns period: at mid-range the layout's VCO takes up to 15.9 ns at the
+* slow corners with a 10 % low supply, too slow for pairs 40 ns apart.
 *   A pump under 1 uA either way, or a VCO too slow for a whole period
 * between two pulse pairs, prints no spo_ps, so pex_sim refuses it with
 * measure_missing. The two ends of the vctrl range are
@@ -106,8 +109,8 @@
 vdd_src  vdd      0 dc 'vddp'
 vss_src  vss      0 dc 0
 ven      pll_en   0 dc 'vddp'
-vup      pfd_up   0 dc 0 pulse(0 0 20n 100p 100p 1n 40n)
-vdn      pfd_dn   0 dc 0 pulse(0 0 20n 100p 100p 1n 40n)
+vup      pfd_up   0 dc 0 pulse(0 0 20n 100p 100p 1n 60n)
+vdn      pfd_dn   0 dc 0 pulse(0 0 20n 100p 100p 1n 60n)
 vt0      cp_trim0 0 dc 0
 vt1      cp_trim1 0 dc 0
 vvc      vctrl    vk dc 'vddp/2'
@@ -215,21 +218,21 @@ foreach k 1 2
   let toff$k = 1
 end
 foreach amp $vdds 0
-  alter @vup[pulse] = [ 0 $amp 20n 100p 100p 1n 40n ]
-  alter @vdn[pulse] = [ 0 $amp 20n 100p 100p 1n 40n ]
+  alter @vup[pulse] = [ 0 $amp 20n 100p 100p 1n 60n ]
+  alter @vdn[pulse] = [ 0 $amp 20n 100p 100p 1n 60n ]
   * max step: the 100 ps edges / 25 (docs/xsim.md)
-  tran 10p 220n 0 4p
+  tran 10p 320n 0 4p
   set tp = $curplot
-  * marks after the pairs at 100, 140 and 180 ns; the first three settle
+  * marks after the pairs at 140, 200 and 260 ns; the first three settle
   let nx = length(time)
   let nx1 = nx - 1
   let nx2 = nx - 2
   let hv = (v(vco_out) gt $vmids)
   let up1 = (hv[1,$&nx1] - hv[0,$&nx2]) gt 0.5
   let tl = time[1,$&nx1]
-  let n0 = mean(up1 and (tl gt 111n) and (tl lt 139n))*nx1
-  let n1 = mean(up1 and (tl gt 151n) and (tl lt 179n))*nx1
-  let n2 = mean(up1 and (tl gt 191n) and (tl lt 219n))*nx1
+  let n0 = mean(up1 and (tl gt 151n) and (tl lt 199n))*nx1
+  let n1 = mean(up1 and (tl gt 211n) and (tl lt 259n))*nx1
+  let n2 = mean(up1 and (tl gt 271n) and (tl lt 319n))*nx1
   let okt = (n0 gt 1.5) and (n1 gt 1.5) and (n2 gt 1.5)
   let d1 = 0
   let d2 = 0
@@ -237,17 +240,17 @@ foreach amp $vdds 0
   let w2 = 1
   if okt
     let qrun = integ(i(vvc))
-    foreach tm 110 150 190
+    foreach tm 150 210 270
       let t0 = $tm*1n
       meas tran ta when v(vco_out)=$vmids rise=1 td=$&t0
       meas tran tb when v(vco_out)=$vmids rise=2 td=$&t0
       meas tran q$tm avg qrun from=$&ta to=$&tb
       let c$tm = (ta + tb)/2
     end
-    let d1 = q150 - q110
-    let d2 = q190 - q150
-    let w1 = c150 - c110
-    let w2 = c190 - c150
+    let d1 = q210 - q150
+    let d2 = q270 - q210
+    let w1 = c210 - c150
+    let w2 = c270 - c210
   end
   set d1s = "$&d1"
   set d2s = "$&d2"
