@@ -28,9 +28,10 @@ GAVE_UP = ("Error: not converging after 1000 iterations, norm of the residual "
            "is 0.002, while targeting 0.001\n")
 
 
-def _log(path, caps, mesh="1e-05", tol="0.01", panels=64, error="", **moved):
+def _log(path, caps, mesh="1e-05", tol="0.01", panels=64, error="",
+         refined=None, **moved):
     """`caps` in fF as a FasterCap log; `moved` {"a_b": fF} sets one entry of
-    a pair and leaves the other."""
+    a pair and leaves the other. Half the mesh is twice the panels."""
     nets = list(dict.fromkeys(x for pair in caps for x in pair))
     m = {(a, b): caps.get((a, b), caps.get((b, a))) for a in nets
          for b in nets}
@@ -43,6 +44,8 @@ def _log(path, caps, mesh="1e-05", tol="0.01", panels=64, error="", **moved):
         "Input file: t.lst\nSolution scheme (-g): Collocation, GMRES "
         f"tolerance (-t): {tol}\nMesh refinement (-m): {mesh}\n"
         f"Number of input panels to solver engine: {panels}\n"
+        "Number of panels after refinement: "
+        f"{refined or round(0.01 / float(mesh))}\n"
         f"GMRES Iteration: 0 1 2 \n{error}\nCapacitance matrix is:\n"
         f"Dimension {len(nets)} x {len(nets)}\n{rows}\n", encoding="utf-8")
     return path
@@ -71,12 +74,6 @@ def test_two_solves_that_agree_pass(tmp_path, coarser):
     got = _run("--log", _log(tmp_path / "f", GOOD), "--coarser", coarser)
     assert got["status"] == "pass"
     assert (got["solve"]["mesh"], got["coarser"]["mesh"]) == (1e-5, 2e-5)
-
-
-def test_a_looser_tolerance_at_the_same_mesh_is_coarser(tmp_path):
-    fine = _log(tmp_path / "f", GOOD, tol="0.001")
-    assert _run("--log", fine, "--coarser",
-                _log(tmp_path / "c", GOOD))["status"] == "pass"
 
 
 @pytest.mark.parametrize("bad", ["log", "coarser"])
@@ -115,7 +112,8 @@ def test_totals_allows_a_pair_apart_only_up_to_a_share_of_self_c(
     # 32 % apart as a pair, 0.7 fF of b's 10.4 fF
     fine = _log(tmp_path / "f", GOOD, vsubs_b=-1.5)
     args = ("--log", fine, "--coarser", coarser)
-    assert _kinds(_run(*args)) == [("fieldsolve_unphysical", None)]
+    assert _kinds(_run(*args)) == [("fieldsolve_unphysical", None),
+                                   ("fieldsolve_pair_unsteady", None)]
     assert _run(*args, "--totals")["status"] == "pass"
     _log(fine, GOOD, vsubs_b=-1.1)  # 1.1 fF of it
     got = _run(*args, "--totals")
@@ -138,13 +136,51 @@ def test_a_net_that_moves_with_the_mesh_is_named(tmp_path, coarser):
 
 
 @pytest.mark.parametrize("kw", [
-    {"mesh": "1e-05"}, {"mesh": "5e-06"}, {"mesh": "2e-05", "tol": "0.001"},
-    {"mesh": "2e-05", "panels": 65}])
+    {"mesh": "1e-05"}, {"mesh": "1e-05", "tol": "0.1"}, {"mesh": "5e-06"},
+    {"mesh": "1.4e-05"}, {"mesh": "2e-05", "tol": "0.001"},
+    {"mesh": "2e-05", "panels": 65}, {"mesh": "2e-05", "refined": 1000}])
 def test_a_second_solve_that_says_nothing_of_the_mesh_is_an_error(
         tmp_path, kw):
     got = _run("--log", _log(tmp_path / "f", GOOD), "--coarser",
                _log(tmp_path / "c", GOOD, **kw))
     assert got["status"] == "error" and got["remediation"]
+
+
+def test_a_coupling_that_is_not_known_is_refused_unless_totals(tmp_path):
+    coarse = _log(tmp_path / "c", {**GOOD, ("vsubs", "b"): -1.1},
+                  mesh="2e-05")
+    args = ("--log", _log(tmp_path / "f", GOOD), "--coarser", coarse)
+    got = _run(*args)
+    assert _kinds(got) == [("fieldsolve_pair_unsteady", None)]
+    assert list(got["violations"][0]["pairs"]) == ["b-vsubs"]
+    assert _run(*args, "--totals")["status"] == "pass"
+
+
+def test_a_pair_whose_two_entries_differ_is_refused(tmp_path, coarser):
+    fine = _log(tmp_path / "f", GOOD, a_b=-6.4)  # 18 % apart
+    got = _run("--log", fine, "--coarser", coarser)
+    assert _kinds(got) == [("fieldsolve_pair_unsteady", None)]
+
+
+def test_the_order_of_the_nets_does_not_matter(tmp_path):
+    turned = dict(reversed(GOOD.items()))
+    assert _run("--log", _log(tmp_path / "f", GOOD), "--coarser",
+                _log(tmp_path / "c", turned, mesh="2e-05"))["status"] == "pass"
+
+
+def test_two_runs_in_one_log_are_an_error(tmp_path, coarser):
+    fine = _log(tmp_path / "f", GOOD)
+    text = fine.read_text()
+    fine.write_text(text[:text.index("GMRES It")] + text)
+    assert "2 FasterCap runs" in _run("--log", fine, "--coarser",
+                                      coarser)["remediation"]
+
+
+def test_an_input_not_in_um_is_an_error(tmp_path):
+    tiny = {k: v * 1e-6 for k, v in GOOD.items()}
+    got = _run("--log", _log(tmp_path / "f", tiny), "--coarser",
+               _log(tmp_path / "c", tiny, mesh="2e-05"))
+    assert "in um" in got["remediation"]
 
 
 def test_other_nets_and_other_files_are_errors(tmp_path, coarser):
@@ -178,9 +214,35 @@ def test_pieces_that_do_not_add_up_are_refused(tmp_path):
     assert "total C" in got["violations"][0]["msg"]
 
 
+def test_a_piece_whose_c_to_the_rails_moves_is_refused(tmp_path):
+    # with --totals too: the pieces' C to the rails are couplings
+    moved = {**CUT, ("vsubs", "a1"): -2.4, ("vsubs", "a2"): -4.0}
+    got = _run("--log", _log(tmp_path / "cut", CUT), "--totals",
+               "--coarser", _log(tmp_path / "c", moved, mesh="2e-05"),
+               "--unsplit", _log(tmp_path / "whole", GOOD),
+               "--split", "a=a1,a2", "--rails", "vsubs")
+    assert _kinds(got) == [("fieldsolve_mesh_unsteady", "a1"),
+                           ("fieldsolve_mesh_unsteady", "a2")]
+
+
+def test_a_net_of_several_labels_goes_by_one(tmp_path):
+    def named(caps):
+        return {tuple("b,b_in" if x == "b" else x for x in k): v
+                for k, v in caps.items()}
+    got = _split(tmp_path, named(CUT), whole=named(GOOD), rails="b_in, vsubs")
+    assert got["status"] == "pass"
+
+
+def test_tiny_c_to_the_rails_is_not_judged(tmp_path):
+    whole = {**GOOD, ("vsubs", "a"): -0.01}
+    cut = {**CUT, ("vsubs", "a1"): -0.01, ("vsubs", "a2"): -0.01}
+    assert _split(tmp_path, cut, whole=whole)["status"] == "pass"
+
+
 @pytest.mark.parametrize("kw", [
     {"split": "a=a1"}, {"split": "a=a1,a3"}, {"split": "a=a1,a1,a2"},
-    {"rails": "vdd"}, {"rails": "a1"}, {"mesh": "3e-05"}, {"panels": 65}])
+    {"rails": "vdd"}, {"rails": "a1"}, {"mesh": "3e-05"}, {"panels": 65},
+    {"split": "a=a1,a3", "error": GAVE_UP}])
 def test_a_split_that_does_not_match_is_an_error(tmp_path, kw):
     got = _split(tmp_path, CUT, **kw)
     assert got["status"] == "error" and got["remediation"]
@@ -205,7 +267,7 @@ def test_real_solves_of_two_plates_at_two_meshes(tmp_path):
     lst = tmp_path / "t.lst"
     lst.write_text("C a.qui 1 0 0 0\nC b.qui 1 0 0 0\n", encoding="utf-8")
     logs = {}
-    for name, mesh, tol in (("rough", 0.3, "1e-3"), ("less", 0.1, "1e-3"),
+    for name, mesh, tol in (("rough", 0.3, "1e-3"), ("less", 0.01, "1e-3"),
                             ("fine", 0.003, "1e-3"), ("finer", 0.001, "1e-3"),
                             ("capped", 0.3, "1e-16")):
         logs[name] = tmp_path / f"{name}.log"
@@ -213,7 +275,7 @@ def test_real_solves_of_two_plates_at_two_meshes(tmp_path):
             "-b", "-i", "-v", f"-m{mesh}", "-ap", "-f0.3", f"-t{tol}"])
     got = _run("--log", logs["finer"], "--coarser", logs["fine"])
     assert got["status"] == "pass", got
-    got = _run("--log", logs["less"], "--coarser", logs["rough"])
+    got = _run("--log", logs["less"], "--coarser", logs["rough"], "--totals")
     assert _kinds(got) == [("fieldsolve_mesh_unsteady", "a"),
                            ("fieldsolve_mesh_unsteady", "b")]
     got = _run("--log", logs["capped"])

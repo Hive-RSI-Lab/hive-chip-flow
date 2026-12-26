@@ -142,18 +142,23 @@ under `SOLVE_TIMEOUT` (600 s).
 A layout past the limit can still be solved by running FasterCap on its input
 directly. No gate sees that solve, and FasterCap exits 0 and writes a matrix
 when it stops at its iteration cap too. Before a figure from it is used, solve
-the same input at two meshes, keep the whole output of each, and run
+the same input (in um) at two meshes, the coarser `-m` at least 1.5 times the
+finer, keep the whole output of each (`-v`, a log per run), and run
 
     bin/eda python engine/scripts/check_fieldsolve.py \
         --log fine.log --coarser coarse.log
 
 It refuses a solve that did not converge, a matrix no layout has (the rule
-above), a missing second mesh, and a net whose self C moves more than 2 %
-between the two. Two cases need more arguments:
+above), a missing second mesh, a net whose self C moves more than 2 % between
+the two, and any pair the rule above would set aside. Two meshes that FasterCap
+refined to nearly the same number of panels are an error.
+Two cases need more arguments:
 
 - `--totals`, when only each net's total C is used. A pair's two entries may
   then differ by up to 10 % of the smaller net's self C, in place of 25 % of
-  the pair: one small coupling can be far apart and its net's total still hold.
+  the pair, and single pairs are not judged: one small coupling can be far
+  apart and its net's total still hold.
 - `--unsplit`, `--split` and `--rails`, when a net was cut into pieces to place
   its C along a wire. The pieces' C must add up to the whole net's within 5 %,
-  in total and to the rails, in a solve of the whole net at the same mesh.
+  in total and to the rails, in a solve of the whole net at the same mesh. A
+  piece's C to the rails may move up to 10 % between the two meshes.
