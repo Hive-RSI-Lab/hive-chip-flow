@@ -45,7 +45,7 @@
   "top": "r2r_dac_digital",
   "run_tag": "run",
   "resumed": false,
-  "wall_s": 78.65,
+  "wall_s": 108.72,
   "signoff_metrics": {
    "antenna__violating__nets": {
     "value": 0,
@@ -92,6 +92,17 @@
    "nets": 487,
    "undriven": [],
    "unloaded": [],
+   "lone_inout": [],
+   "pins_unconnected": [],
+   "ua_unused": [
+    "ua[1]",
+    "ua[2]",
+    "ua[3]",
+    "ua[4]",
+    "ua[5]",
+    "ua[6]",
+    "ua[7]"
+   ],
    "tt_inputs_unloaded": [
     "ena",
     "uio_in[3]",
@@ -299,12 +310,12 @@
     }
    },
    "config_sha256": "bdeb61490c86ee753764c8c89df36ac1ed0fd15e661d1561bcf86382e738ca05",
-   "resolved_sha256": "fcfee1d4dba1c1e2a9f10e4d96083f1e4dcef38f6a7bbe321c3876ba0ae52cb2",
-   "wall_s": 78.65
+   "resolved_sha256": "c7a8c60233fcc59f9c97edcf03075d3162093169f187d3e4d6ec5190038396d2",
+   "wall_s": 108.72
   },
   "qor_diff": {
    "baseline": "recorded",
-   "baseline_ts": "2026-12-23T22:45:08",
+   "baseline_ts": "2026-12-25T15:39:40",
    "summary": "no regressions in 124 compared metric(s)",
    "compared": 124,
    "regressions": [],
@@ -319,7 +330,7 @@
     "count_abs": 0
    },
    "qor_baseline": {
-    "recorded_ts": "2026-12-23T22:45:08",
+    "recorded_ts": "2026-12-25T15:39:40",
     "qor": {
      "metrics": {
       "die_area": 112783,
@@ -479,8 +490,8 @@
       }
      },
      "config_sha256": "bdeb61490c86ee753764c8c89df36ac1ed0fd15e661d1561bcf86382e738ca05",
-     "resolved_sha256": "51cb9a088121cbeb10a00b6bb0c2342e469b6f830f131e43a4d9bb9adf8a8338",
-     "wall_s": 101.22
+     "resolved_sha256": "fcfee1d4dba1c1e2a9f10e4d96083f1e4dcef38f6a7bbe321c3876ba0ae52cb2",
+     "wall_s": 78.65
     }
    }
   },
@@ -754,7 +765,7 @@
   "pdk_klayout": "dir_text:876da90e8aab65b830b36eca12bd720adfe8240a0952872419d9f2b4abda605d",
   "pdk_netgen": "dir_text:8164f65bb7d1bef6e27af4c13b1c6ede50973cec7aec482556abb23881aceb04"
  },
- "strength_at_start": 2,
- "recorded_ts": "2026-12-25T15:39:40",
- "attempts": 46
+ "strength_at_start": 3,
+ "recorded_ts": "2026-12-26T11:22:05",
+ "attempts": 47
 }
