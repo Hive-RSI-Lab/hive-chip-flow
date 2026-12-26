@@ -2228,8 +2228,8 @@ def _run(argv, partial: dict):
             "magic"))
         row.update(netlist=str(path.relative_to(ws)), nets=nets, moved=moved)
 
-    for old in work_dir.glob("*reread_*"):  # an earlier run's
-        layoutlib.fresh(old)
+    for left in ("*.pex.ordered.reread_*", "*__reread_*"):
+        layoutlib.fresh(*work_dir.glob(left))  # an earlier run's
     for other, row in zip(other_readings, other_rows):
         judge_reading(other, row)
 
