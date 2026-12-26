@@ -121,6 +121,7 @@ import argparse
 import ast
 import collections
 import fcntl
+import functools
 import hashlib
 import json
 import math
@@ -1467,6 +1468,19 @@ def included_files(text: str, folder: Path, run_dir: Path, models: Path,
     return found
 
 
+@functools.lru_cache(maxsize=None)
+def _imports(source: str) -> tuple:
+    """The modules a Python source imports. Kept by its text, so a changed
+    file is read anew."""
+    found = []
+    for n in ast.walk(ast.parse(source)):
+        if isinstance(n, ast.Import):
+            found += [a.name for a in n.names]
+        elif isinstance(n, ast.ImportFrom) and n.module:
+            found.append(n.module)
+    return tuple(found)
+
+
 def scoring_code() -> dict:
     """{module: content hash} of sim_run, which runs a deck and scores it,
     and every engine module it imports, theirs too."""
@@ -1478,11 +1492,7 @@ def scoring_code() -> dict:
         if name in found or path is None:
             continue
         found[name] = statelib.hash_artifact(path, "text_eol")
-        for n in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if isinstance(n, ast.Import):
-                todo += [a.name for a in n.names]
-            elif isinstance(n, ast.ImportFrom) and n.module:
-                todo.append(n.module)
+        todo += _imports(path.read_text(encoding="utf-8"))
     return found
 
 
