@@ -414,6 +414,8 @@ FIXER_HINTS: dict[str, str] = {
     # magic against a field solve: the same question, so not CHECK_HINTS'
     # layout-fixer, who cannot make an extractor read a layout right
     "pex_field_reference_disagree": "review",
+    # one GDS, two extractions: the extractor, not the layout
+    "pex_not_repeatable": "review",
     "measure_out_of_bounds": "layout",
     "measure_missing": "testbench",
     "pex_bench_not_corner_aware": "testbench",

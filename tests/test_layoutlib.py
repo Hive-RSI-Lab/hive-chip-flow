@@ -2048,3 +2048,12 @@ def test_run_magic_staged_reads_fixed_names_and_moves_outputs_back(
     assert sorted(p.name for p in work.iterdir()) == ["top.ext", "top.res.ext"]
     assert not seen["cwd"].exists()
     assert "ok" in log
+    # #635: check_pex_sim.py reads a GDS again from a longer path
+    name = len(seen["cwd"].name)
+    with layoutlib.stage_path_pad(150):
+        layoutlib.run_magic_staged(work, gds, tech, "top", ["extract all"],
+                                   60, "magic extraction")
+    assert len(seen["cwd"].name) == name + 150
+    layoutlib.run_magic_staged(work, gds, tech, "top", ["extract all"], 60,
+                               "magic extraction")
+    assert len(seen["cwd"].name) == name

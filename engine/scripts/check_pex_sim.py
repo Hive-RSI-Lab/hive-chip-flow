@@ -15,6 +15,18 @@ magic would name itself (a_x_y#) before extresist runs, and refuses a
 netlist in which a pair of nets still lost the coupling C magic's .ext
 gives it: an optimistic netlist is never benched.
 
+The pinned magic can read one GDS two ways, depending on how long the path
+of the folder it runs in is (#635). So the gate extracts the GDS again at
+REREAD_PADS longer paths and compares every net's R lines and C, and every
+device, with the first reading (reading_diffs). A reading that differs is
+benched too, at the same corners: `pex_not_repeatable` names the nets, as an
+error when a bounded measure moves (step_moves) or the devices or a symmetry
+verdict differ, and as a warning when nothing the gate judges moved. An extra
+reading that fails, or a bench that does not run on one, is a refusal.
+`repeatability` in the report gives the readings. Equal readings at these
+paths do not prove that every path gives the same one. Only this extraction
+is read again, not the RC corners' or the filled tile's.
+
 A second extractor checks magic's capacitance (#116, kpexlib): klayout_pex
 2.5D extracts the same GDS, and each labelled net's total C and the
 coupling C of each pair of nets the bench probes must agree within
@@ -64,8 +76,8 @@ those for a measure with a different bound per corner). A bench here should
 measure what parasitics move - a pole, a delay, a settling time - not only
 a DC point that a wire's capacitance cannot touch.
 
-Corner set. Extraction runs once; only the bench repeats, so the cost is
-one ngspice run per corner. The corners come from spec.yaml's `corners`
+Corner set. One extraction is benched at every corner, so the cost is one
+ngspice run per corner. The corners come from spec.yaml's `corners`
 through sim_run.spec_sweep, the expansion sim_pvt uses, and `pex_corners`
 picks among them:
   - absent: typical, the sweep's slow/hot/low-supply corner, and for each
@@ -256,6 +268,7 @@ import math
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -860,6 +873,123 @@ def net_parasitics(pex_text: str, nets) -> dict[str, dict]:
                     "c_to": {k: round(v, 5) for k, v in sorted(c_to[net].items())},
                     "terminals": len(dev_nodes[net])}
     return out
+
+
+# how many characters longer the path of each extra reading's folder is
+REREAD_PADS = (50, 100, 150, 200)
+# two prints of one value: six significant digits, or 1e-5 fF where the
+# netlist gives a C to five decimals
+PRINT_REL = 1e-5
+PRINT_ABS_F = 1e-20
+# how many R lines away from its two nodes an R line is told apart by
+END_ROUNDS = 12
+
+
+def wire_view(pex_text: str) -> dict[tuple, list]:
+    """An extracted netlist without its node numbers and line order, nets
+    lowercased:
+    {("r", net): sorted (ends, ohms), ("c", net, net): sorted farads,
+    ("x", net, ...): sorted "model params" of the devices on those nets, in
+    pin order}. An R line's `ends` says what hangs on its two nodes - the
+    port, device pins, other R lines - out to END_ROUNDS lines away, so two
+    values that changed places along a wire read as different."""
+    view: dict[tuple, list] = {}
+    res: list[tuple] = []
+    at_node: dict[str, list] = {}
+    for line in netlistlib.join_continuations(pex_text):
+        parts = netlistlib.strip_comment(line).split()
+        letter = parts[0][:1].lower() if parts else ""
+        if letter not in ("x", "r", "c", "m", "d", "q"):
+            continue
+        pos = [t.lower() for t in parts[1:] if "=" not in t]
+        params = sorted(t.lower() for t in parts[1:] if "=" in t)
+        if letter in "rc" and len(pos) > 2:
+            value = netlistlib.spice_number(pos[2])
+            nets = sorted({_net_of(pos[0]), _net_of(pos[1])})
+            if value is not None and letter == "c":
+                view.setdefault(("c", *nets), []).append(value)
+                continue
+            if value is not None:
+                res.append((nets, pos[0], pos[1], value))
+                continue
+            # an R given by a model, not in ohms: compared as a device
+        count = len(pos) - 1 if letter == "x" else NODE_COUNT[letter]
+        what = " ".join([*pos[count:], *params]) or letter
+        on = tuple(map(_net_of, pos[:count]))
+        view.setdefault(("x", *on), []).append(what)
+        for i, node in enumerate(pos[:count]):
+            at_node.setdefault(node, []).append((what, on, i))
+    ends = {node: hash((node == _net_of(node),
+                        tuple(sorted(at_node.get(node, [])))))
+            for _nets, *pair, _v in res for node in pair}
+    touching: dict[str, list] = {node: [] for node in ends}
+    for _nets, one, two, _v in res:
+        touching[one].append(two)
+        touching[two].append(one)
+    for _ in range(END_ROUNDS):
+        ends = {node: hash((ends[node], tuple(sorted(
+            ends[t] for t in touching[node])))) for node in ends}
+    for nets, one, two, value in res:
+        view.setdefault(("r", *nets), []).append(
+            (tuple(sorted((ends[one], ends[two]))), value))
+    return {key: sorted(vals) for key, vals in view.items()}
+
+
+def reading_diffs(first_text: str, again_text: str) -> list[dict]:
+    """Where two extractions of one GDS differ, past how a number is printed:
+    {what: "r" | "c" | "devices", nets, first, again}. A net's R lines differ
+    in number, in value or in what they join, a net pair's C in its total (one
+    C split over two nodes of a net is the same C), a device in its model,
+    size or the nets on its pins."""
+    first, again = wire_view(first_text), wire_view(again_text)
+    out = []
+    for key in sorted(set(first) | set(again)):
+        a, b = first.get(key, []), again.get(key, [])
+        if key[0] == "x":
+            if a != b:
+                out.append({"what": "devices", "nets": sorted(set(key[1:])),
+                            "first": a, "again": b})
+            continue
+        if key[0] == "r":
+            same = len(a) == len(b) and all(
+                m == n and abs(x - y) <= PRINT_REL * max(abs(x), abs(y))
+                for (m, x), (n, y) in zip(a, b))
+            a, b = [x for _m, x in a], [y for _n, y in b]
+        else:
+            lines = max(len(a), len(b))
+            same = abs(sum(a) - sum(b)) <= (
+                PRINT_REL * max(abs(sum(a)), abs(sum(b))) + PRINT_ABS_F * lines)
+        if not same:
+            out.append({"what": key[0], "nets": list(key[1:]),
+                        "first": {"lines": len(a), "sum": sum(a)},
+                        "again": {"lines": len(b), "sum": sum(b)}})
+    return out
+
+
+def reread(gds_path: Path, topcell: str, first_text: str
+           ) -> tuple[dict, list[dict]]:
+    """Extract the GDS again at each of REREAD_PADS: the report's facts, and
+    each different reading once ({path_pad, text, diffs}). A reading that
+    fails is the gate's refusal."""
+    rows, others = [], []
+    for pad in REREAD_PADS:
+        with tempfile.TemporaryDirectory(prefix="cf-reread-") as tmp, \
+                layoutlib.stage_path_pad(pad):
+            try:
+                path, _log = layoutlib.run_magic_extract(
+                    Path(tmp), gds_path.resolve(), topcell, parasitics=True)
+            except layoutlib.LayoutError as exc:
+                raise CheckError(
+                    "the first extraction worked, but reading the GDS again "
+                    f"from a folder path {pad} characters longer failed: "
+                    f"{exc}") from exc
+            text = path.read_text(encoding="utf-8", errors="replace")
+        diffs = reading_diffs(first_text, text)
+        rows.append({"path_pad": pad, "differs": bool(diffs),
+                     "parasitics": layoutlib.count_parasitics(text)})
+        if diffs and all(reading_diffs(o["text"], text) for o in others):
+            others.append({"path_pad": pad, "text": text, "diffs": diffs})
+    return {"readings": rows}, others
 
 
 def _mismatch(a: float, b: float) -> float:
@@ -1662,6 +1792,7 @@ def _run(argv, partial: dict):
             parasitics=parasitics, measured={}, symmetry=symmetry)
         return payload, args.out
 
+    sym_found = list(violations)
     crossed, crosscheck = extractor_crosscheck(
         ws, gds_path, topcell, rel_gds, ref_text, ref_pins, bench_text,
         raw_text, work_dir / f"{topcell}.ext")
@@ -1673,6 +1804,12 @@ def _run(argv, partial: dict):
     partial.update(extracted=str(extracted.relative_to(ws)),
                    parasitics=parasitics, extractor_crosscheck=crosscheck,
                    field_reference=field_ref)
+    repeatability, other_readings = reread(gds_path, topcell, raw_text)
+    repeatability["different"] = other_rows = [
+        {"path_pad": o["path_pad"], "diffs": o["diffs"],
+         "nets": sorted({n for d in o["diffs"] for n in d["nets"]})}
+        for o in other_readings]
+    partial.update(repeatability=repeatability)
 
     corner_names = [c["name"] for c in corner_list]
     rel_bounds = str(bounds_path.relative_to(ws))
@@ -1723,7 +1860,7 @@ def _run(argv, partial: dict):
             extracted=str(extracted.relative_to(ws)), parasitics=parasitics,
             measured={}, corners=corner_names, corner_source=source,
             extractor_crosscheck=crosscheck, field_reference=field_ref,
-            **corner_facts)
+            repeatability=repeatability, **corner_facts)
         return payload, args.out
 
     pad_runs: list[dict] = []
@@ -1942,6 +2079,28 @@ def _run(argv, partial: dict):
     typical = typical_corner(corner_list)["name"]
     measured = by_corner.get(typical) or next(iter(by_corner.values()))
 
+    def corner_runs(cname: str):
+        """For each pad condition with a bound scored at `cname`: the
+        condition, the values its run at the bench's own step gave, its
+        bounds, and the other corners' (values, bounds) for step_moves."""
+        def values(name: str, cond) -> dict:
+            if cond != "pad":
+                return by_corner[name]
+            return next((r["measured"] for r in pad_runs
+                         if r["run"] == name), {})
+
+        def bounds(corner: dict, cond) -> list[dict]:
+            return [b for b in scored_at(corner) if padlib.scored_in(b, cond)]
+
+        for cond in conditions:
+            mine = bounds(next(c for c in corner_list if c["name"] == cname),
+                          cond)
+            if mine:
+                yield cond, values(cname, cond), mine, [
+                    (values(o["name"], cond), bounds(o, cond))
+                    for o in corner_list
+                    if o["name"] != cname and o["name"] in by_corner]
+
     def halving_stage(cname: str) -> dict:
         """#707: the bench again at corner `cname` (the typical one it ran
         at) with its transient max step halved, in each pad condition. A
@@ -1965,15 +2124,10 @@ def _run(argv, partial: dict):
             return {**facts, "skipped": "the bench runs no transient analysis"}
         facts["tran"] = trans
         runs = []
-        scored = scored_at(corner)
-        for cond in conditions:
-            mine = [b for b in scored if padlib.scored_in(b, cond)]
-            if not mine:
-                continue
+        # the other corners ran at the same step: a move that is noise here
+        # can still carry a value near its bound there
+        for cond, first, mine, elsewhere in corner_runs(cname):
             pad = cond == "pad"
-            first = (next((r["measured"] for r in pad_runs
-                           if r["run"] == cname), {}) if pad
-                     else by_corner[cname])
             tag = ["pad"] if pad else []
             kept = len(violations)
             half = run_once(
@@ -1983,15 +2137,6 @@ def _run(argv, partial: dict):
                 rewrite=lambda t: halve_tran_step(t, bench_tpl.name)[0],
                 work=2)
             del violations[kept:]  # its bound findings are the first run's
-            # the other corners ran at the same step: a move that is noise
-            # here can still carry a value near its bound there
-            elsewhere = [
-                ((next((r["measured"] for r in pad_runs
-                        if r["run"] == other["name"]), {}) if pad
-                  else by_corner[other["name"]]),
-                 [b for b in scored_at(other) if padlib.scored_in(b, cond)])
-                for other in corner_list
-                if other["name"] != cname and other["name"] in by_corner]
             moved = step_moves(first, half, mine, elsewhere)
             for row in moved:
                 vh = row["value_half"]
@@ -2014,6 +2159,80 @@ def _run(argv, partial: dict):
     step_halving = halving_stage(typical if typical in by_corner
                                  else next(iter(by_corner)))
 
+    def judge_reading(other: dict, row: dict) -> None:
+        """#635: a second reading of the GDS that differs from the first,
+        benched at every corner the first was, in each pad condition. The
+        finding names the nets: an error when a bounded measure moves between
+        the two readings, or the devices or a symmetry verdict differ, else a
+        warning. A bench that does not run on the second reading is the
+        gate's refusal, naming the nets. The second reading's own bound
+        findings are not reported again: only the move is."""
+        pad_len, diffs = other["path_pad"], other["diffs"]
+        path = work_dir / f"{topcell}.pex.ordered.reread_{pad_len}.spice"
+        layoutlib.fresh(path)
+        path.write_text(reorder_pins(other["text"], topcell, ref_pins),
+                        encoding="utf-8")
+        # the nets whose own wires changed first, not what they couple to
+        nets = sorted(row["nets"], key=lambda n: not any(
+            d["what"] != "c" and n in d["nets"] for d in diffs))
+        kinds = {d["what"] for d in diffs}
+        moved = []
+        if "devices" in kinds:
+            moved.append("its devices differ in size or wiring")
+        again, _sym = symmetry_findings(rows, ref_text, other["text"],
+                                        topcell, rel_gds, "spec/spec.yaml")
+        if ({(v["kind"], *v["refs"]) for v in again}
+                != {(v["kind"], *v["refs"]) for v in sym_found}):
+            moved.append("a symmetric_nets verdict differs")
+        for corner in corner_list:
+            cname = corner["name"]
+            if cname not in by_corner:
+                continue
+            for cond, first, mine, elsewhere in corner_runs(cname):
+                pad = cond == "pad"
+                where = cname + " / pad" * pad
+                kept = len(violations)
+                try:
+                    second = run_once(
+                        corner, mine,
+                        f"{cname}__reread_{pad_len}" + "__pad" * pad,
+                        f"{cname} / reread {pad_len}" + " / pad" * pad,
+                        [cname, "reread"], path, pad=pad)
+                except CheckError as exc:
+                    raise CheckError(
+                        f"magic read this layout two ways: with a run folder "
+                        f"path {pad_len} characters longer, net(s) "
+                        f"{', '.join(nets[:8])} came back different, and the "
+                        "bench ran on the first reading and not on the "
+                        f"second: {exc}") from exc
+                del violations[kept:]
+                for m in step_moves(first, second, mine, elsewhere):
+                    b = m["value_half"]
+                    moved.append(
+                        f"{m['measure']} @ {where} = {m['value']:.6g} on the "
+                        "first and " + ("no value" if b is None else f"{b:.6g}")
+                        + " on the second")
+        shown = ", ".join(nets[:8]) + (
+            f" and {len(nets) - 8} more" if len(nets) > 8 else "")
+        differ = " and ".join(word for key, word in (
+            ("devices", "devices"), ("r", "R"), ("c", "C")) if key in kinds)
+        violations.append(checklib.violation(
+            "pex_sim", "error" if moved else "warning", rel_gds, topcell,
+            "pex_not_repeatable", nets[:8],
+            f"magic read this layout two ways: with a run folder path "
+            f"{pad_len} characters longer, net(s) {shown} came back with "
+            f"different {differ}. " + (
+                "The result depends on which reading is benched: "
+                + "; ".join(moved) if moved else
+                "No bounded measure moved at the corners this run benched"),
+            "magic"))
+        row.update(netlist=str(path.relative_to(ws)), nets=nets, moved=moved)
+
+    for left in ("*.pex.ordered.reread_*", "*__reread_*"):
+        layoutlib.fresh(*work_dir.glob(left))  # an earlier run's
+    for other, row in zip(other_readings, other_rows):
+        judge_reading(other, row)
+
     side = stresslib.find_sidecar(ws, block)
     stress = None if side is None else stress_stage(
         ws, side, block, work_dir, extracted, ref_text, ref_cell, topcell,
@@ -2026,7 +2245,7 @@ def _run(argv, partial: dict):
         parasitics=parasitics, measured=measured, corners=corner_names,
         corner_source=source, measured_by_corner=by_corner,
         not_scored=not_scored, extractor_crosscheck=crosscheck,
-        field_reference=field_ref,
+        field_reference=field_ref, repeatability=repeatability,
         **corner_facts,
         **({"symmetry": symmetry} if symmetry else {}),
         **({"rc_knobs": rc_runs} if rc_runs else {}),

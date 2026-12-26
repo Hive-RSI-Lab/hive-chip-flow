@@ -416,6 +416,9 @@ def test_clean_r2r_dac_pex_sim_passes(tmp_path):
     assert code == 0, out
     # 37 um, under the longest layout the field solve covers (fieldref.py)
     assert _field_pairs(out) == set()
+    # #635: this one reads the same from every folder path
+    assert [r["differs"] for r in out["repeatability"]["readings"]] == (
+        [False] * len(check_pex_sim.REREAD_PADS))
     assert {tuple(r["nets"]) for r in out["field_reference"]["terms"]} == {
         ("0", "blsb"), ("0", "bmsb"), ("0", "vout")}
     assert out["parasitics"]["c"] > 0
@@ -1206,7 +1209,8 @@ def test_variant_extracts_its_own_netlist_and_the_finding_names_it(
     monkeypatch.setattr(layoutlib, "run_ngspice", sim)
     code, out = run_json(["--workspace", str(ws)], tmp_path)
     assert code == 1, out
-    assert seen == [None, "hrhc"]
+    # the nominal reading, its rereads, then the variant
+    assert seen == [None] * (1 + len(check_pex_sim.REREAD_PADS)) + ["hrhc"]
     assert set(decks) == {"blk_pex_tb__tt.cir", "blk_pex_tb__ss.cir",
                           "blk_pex_tb__ss__hrhc.cir"}
     assert ".temp 125" in decks["blk_pex_tb__ss__hrhc.cir"]
@@ -1240,7 +1244,7 @@ def test_no_variant_asked_means_no_variant_extraction_and_no_report_field(
                         lambda bench, cwd, timeout, failed_measures: "x = 2\n")
     code, out = run_json(["--workspace", str(ws)], tmp_path)
     assert code == 0, out
-    assert seen == [None]
+    assert set(seen) == {None}
     assert "rc_variants" not in out
 
 
@@ -2414,3 +2418,239 @@ def test_a_bench_with_no_tran_runs_once(
     assert code == 0, out
     assert not any("__half_step" in n for n in names)
     assert out["step_halving"].get("skipped")
+
+
+# --- #635: one GDS read again from longer folder paths --------------------
+
+FIRST = """.subckt blk a b
+X0 a.t0 b n_1_2# vss nfet_03v3 w=1u l=1u
+R0 a.n1 a.t0 12.5
+C0 a.n1 b 0.1f
+C1 n_1_2# b 0.920441f
+.ends
+"""
+# the same wires: other node numbers and line order, last digit rounded,
+# n_1_2#'s C written in two parts
+SAME = """.subckt blk a b
+C1 n_1_2# b 0.541657f
+C7 b n_1_2# 0.378784f
+C0 b a.n4 0.10000f
+R0 a.t0 a.n4 12.5001
+X0 a.t0 b n_1_2# vss nfet_03v3 w=1u l=1u
+.ends
+"""
+SPLIT = FIRST.replace("X0 a.t0 b n_1_2#", "X0 a.t0 b n_1_2#.t0").replace(
+    ".ends", "R1 n_1_2# n_1_2#.t0 34.35\n.ends")
+REWIRED = FIRST.replace("X0 a.t0 b n_1_2#", "X0 a.t0 b b")
+
+
+def _reread_run(ws, tmp_path, monkeypatch, again, second="2"):
+    """pex_sim on a block whose readings at the paths in `again` ({pad:
+    netlist}) differ; the bench prints `second` on those netlists."""
+    import layoutlib
+
+    def extracted(work_dir, gds, cell, parasitics):
+        text = again.get(layoutlib._STAGE_PAD.get(), FIRST)
+        if text is None:
+            raise layoutlib.LayoutError("magic extraction wrote nothing")
+        p = work_dir / f"{cell}.pex.spice"
+        p.write_text(text, encoding="utf-8")
+        return p, ""
+    monkeypatch.setattr(layoutlib, "run_magic_extract", extracted)
+    _blk(ws)
+    _aware_bench(ws, {"x": {"min": 1, "max": 9}})
+    benches = []
+
+    def sim(bench, cwd, timeout, failed_measures):
+        benches.append(bench.name)
+        return f"x = {second if '__reread_' in bench.name else '2'}\n"
+    monkeypatch.setattr(layoutlib, "run_ngspice", sim)
+    return benches
+
+
+def test_the_same_wires_written_another_way_are_one_reading():
+    assert check_pex_sim.reading_diffs(FIRST, SAME) == []
+
+
+@pytest.mark.parametrize("again, what, nets", [
+    (SPLIT, "r", ["n_1_2#"]),
+    (FIRST.replace("12.5", "12.51"), "r", ["a"]),
+    (FIRST.replace("0.1f", "0.101f"), "c", ["a", "b"]),
+    # the device is at the end of the 12.5 ohm, then at the start of it
+    (FIRST.replace("R0 a.n1 a.t0 12.5", "R0 a.n1 a.n2 12.5\nR1 a a.t0 1"),
+     "r", ["a"]),
+])
+def test_a_changed_wire_is_named_by_net(again, what, nets):
+    [row] = check_pex_sim.reading_diffs(FIRST, again)
+    assert (row["what"], row["nets"]) == (what, nets)
+
+
+def test_two_ohms_that_change_places_are_a_difference():
+    near = FIRST.replace("R0 a.n1 a.t0 12.5",
+                         "R0 a a.t0 1000\nR1 a.t0 a.n1 1")
+    far = FIRST.replace("R0 a.n1 a.t0 12.5",
+                        "R0 a.t0 a.n1 1000\nR1 a a.t0 1")
+    [row] = check_pex_sim.reading_diffs(near, far)
+    assert (row["what"], row["nets"]) == ("r", ["a"])
+    assert check_pex_sim.reading_diffs(near, near) == []
+
+
+def test_two_ohms_that_change_places_between_equal_devices_are_a_difference():
+    text = (".subckt blk a b vss\nX0 b a.t0 vss vss nfet_03v3 w=1u l=1u\n"
+            "X1 vss a.t1 vss vss nfet_03v3 w=1u l=1u\n"
+            "R0 a a.t0 {}\nR1 a a.t1 {}\n.ends\n")
+    [row] = check_pex_sim.reading_diffs(text.format(1000, 1),
+                                        text.format(1, 1000))
+    assert (row["what"], row["nets"]) == ("r", ["a"])
+
+
+@pytest.mark.parametrize("line", ["R0", "R0 a", "C0 a", "R0 a b", "X9"])
+def test_a_short_line_does_not_crash_the_comparison(line):
+    text = FIRST.replace(".ends", line + "\n.ends")
+    assert check_pex_sim.reading_diffs(text, text) == []
+    assert check_pex_sim.reading_diffs(FIRST, text)
+
+
+@pytest.mark.parametrize("old, new", [
+    ("w=1u", "w=2u"), ("l=1u", "l=1u m=2"),
+    ("a.t0 b n_1_2#", "b a.t0 n_1_2#"), ("nfet_03v3", "pfet_03v3")])
+def test_a_changed_device_is_a_difference(old, new):
+    rows = check_pex_sim.reading_diffs(FIRST, FIRST.replace(old, new))
+    assert "devices" in {r["what"] for r in rows}
+
+
+def test_a_negative_c_is_equal_to_itself():
+    text = FIRST.replace("0.920441f", "-9.20441f")
+    assert check_pex_sim.reading_diffs(text, text) == []
+
+
+def test_one_reading_everywhere_passes_and_benches_once(
+        unlaunchable_eda, tmp_path, monkeypatch):
+    benches = _reread_run(unlaunchable_eda, tmp_path, monkeypatch,
+                          {100: SAME})
+    code, out = run_json(["--workspace", str(unlaunchable_eda)], tmp_path)
+    assert code == 0, out
+    assert [r["path_pad"] for r in out["repeatability"]["readings"]] == list(
+        check_pex_sim.REREAD_PADS)
+    assert out["repeatability"]["different"] == []
+    assert not any("__reread_" in b for b in benches)
+
+
+def test_a_reading_that_moves_a_measure_is_refused_by_net(
+        unlaunchable_eda, tmp_path, monkeypatch):
+    # 2.0 -> 3.0, both inside 1..9
+    benches = _reread_run(unlaunchable_eda, tmp_path, monkeypatch,
+                          {100: SPLIT, 200: SPLIT}, second="3")
+    code, out = run_json(["--workspace", str(unlaunchable_eda)], tmp_path)
+    assert code == 1, out
+    [v] = out["violations"]      # two equal readings are one finding
+    assert (v["kind"], v["severity"]) == ("pex_not_repeatable", "error")
+    assert v["refs"] == ["n_1_2#"]
+    assert "x @ tt = 2 on the first and 3 on the second" in v["msg"]
+    again = [b for b in benches if "__reread_" in b]
+    assert "blk_pex_tb__tt__reread_100.cir" in again
+    assert len(again) == len(out["corners"]) > 1
+    assert not any("reread_200" in b for b in again)
+    [row] = out["repeatability"]["different"]
+    assert "34.35" in (unlaunchable_eda / row["netlist"]).read_text(
+        encoding="utf-8")
+
+
+def test_a_reading_that_breaks_a_bound_is_one_finding(
+        unlaunchable_eda, tmp_path, monkeypatch):
+    _reread_run(unlaunchable_eda, tmp_path, monkeypatch, {50: SPLIT},
+                second="20")
+    code, out = run_json(["--workspace", str(unlaunchable_eda)], tmp_path)
+    assert code == 1, out
+    assert [(v["kind"], v["severity"]) for v in out["violations"]] == [
+        ("pex_not_repeatable", "error")]
+
+
+def test_a_reading_that_moves_no_measure_only_warns(
+        unlaunchable_eda, tmp_path, monkeypatch):
+    _reread_run(unlaunchable_eda, tmp_path, monkeypatch, {150: SPLIT})
+    _code, out = run_json(["--workspace", str(unlaunchable_eda)], tmp_path)
+    [v] = out["violations"]
+    assert (v["kind"], v["severity"], v["refs"]) == (
+        "pex_not_repeatable", "warning", ["n_1_2#"])
+
+
+def test_a_refused_bench_still_reports_the_second_reading(
+        unlaunchable_eda, tmp_path, monkeypatch):
+    benches = _reread_run(unlaunchable_eda, tmp_path, monkeypatch, {150: SPLIT})
+    [bench] = unlaunchable_eda.glob("**/blk_pex_tb.cir")
+    bench.write_text(bench.read_text(encoding="utf-8").replace(
+        "{corner}", "typical"), encoding="utf-8")
+    code, out = run_json(["--workspace", str(unlaunchable_eda)], tmp_path)
+    assert code == 1, out
+    assert {v["kind"] for v in out["violations"]} == {
+        "pex_bench_not_corner_aware"}
+    assert benches == []
+    [row] = out["repeatability"]["different"]
+    assert (row["path_pad"], row["nets"]) == (150, ["n_1_2#"])
+
+
+def test_a_measure_that_moves_only_off_typical_is_an_error(
+        unlaunchable_eda, tmp_path, monkeypatch):
+    _reread_run(unlaunchable_eda, tmp_path, monkeypatch, {150: SPLIT})
+    import layoutlib
+
+    def sim(bench, cwd, timeout, failed_measures):
+        ss = "__ss__reread_" in bench.name
+        return f"x = {'9.03' if ss else '2'}\n"
+    monkeypatch.setattr(layoutlib, "run_ngspice", sim)
+    code, out = run_json(["--workspace", str(unlaunchable_eda)], tmp_path)
+    assert code == 1, out
+    [v] = out["violations"]
+    assert (v["kind"], v["severity"]) == ("pex_not_repeatable", "error")
+    assert "x @ ss = 2 on the first and 9.03 on the second" in v["msg"]
+    assert "@ tt" not in v["msg"]
+
+
+def test_a_reading_that_wires_a_device_differently_is_an_error(
+        unlaunchable_eda, tmp_path, monkeypatch):
+    _reread_run(unlaunchable_eda, tmp_path, monkeypatch, {50: REWIRED})
+    code, out = run_json(["--workspace", str(unlaunchable_eda)], tmp_path)
+    assert code == 1, out
+    [v] = out["violations"]
+    assert (v["kind"], v["severity"]) == ("pex_not_repeatable", "error")
+    assert "devices differ in size or wiring" in v["msg"]
+
+
+def test_an_extra_reading_that_fails_is_a_refusal(
+        unlaunchable_eda, tmp_path, monkeypatch, capsys):
+    _reread_run(unlaunchable_eda, tmp_path, monkeypatch, {200: None})
+    code, out = run_err(["--workspace", str(unlaunchable_eda)], capsys)
+    assert code == 2
+    assert "200 characters longer failed" in out["error"]
+    assert "wrote nothing" in out["error"]
+
+
+def test_a_bench_that_dies_on_the_second_reading_refuses_and_names_the_net(
+        unlaunchable_eda, tmp_path, monkeypatch, capsys):
+    _reread_run(unlaunchable_eda, tmp_path, monkeypatch, {50: SPLIT})
+    import layoutlib
+    ran = layoutlib.run_ngspice
+
+    def sim(bench, cwd, timeout, failed_measures):
+        if "__reread_" in bench.name:
+            raise layoutlib.LayoutError("no convergence")
+        return ran(bench, cwd, timeout, failed_measures)
+    monkeypatch.setattr(layoutlib, "run_ngspice", sim)
+    code, out = run_err(["--workspace", str(unlaunchable_eda)], capsys)
+    assert code == 2
+    assert "n_1_2#" in out["error"] and "no convergence" in out["error"]
+
+
+def test_an_earlier_runs_second_netlist_is_removed(
+        unlaunchable_eda, tmp_path, monkeypatch):
+    again = {50: SPLIT}
+    _reread_run(unlaunchable_eda, tmp_path, monkeypatch, again)
+    args = ["--workspace", str(unlaunchable_eda)]
+    run_json(args, tmp_path)
+    logs = unlaunchable_eda / "log"
+    assert list(logs.rglob("*reread_*"))
+    again.clear()
+    code, out = run_json(args, tmp_path)
+    assert code == 0, out
+    assert not list(logs.rglob("*reread_*"))

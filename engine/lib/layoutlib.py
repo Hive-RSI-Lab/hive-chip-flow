@@ -39,6 +39,8 @@ import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 ENGINE = Path(__file__).resolve().parent.parent  # engine/lib -> engine
@@ -2310,6 +2312,22 @@ def move_mim_shadow_caps(pex_text: str, shadows: list[dict],
     return "".join(lines), moved
 
 
+# extra characters in the name of the folder run_magic_staged runs magic in
+_STAGE_PAD: ContextVar[int] = ContextVar("stage_pad", default=0)
+
+
+@contextmanager
+def stage_path_pad(chars: int):
+    """Inside this block run_magic_staged's folder name is `chars` characters
+    longer, which moves magic's heap: how check_pex_sim.py asks whether the
+    netlist of one GDS depends on it."""
+    token = _STAGE_PAD.set(chars)
+    try:
+        yield
+    finally:
+        _STAGE_PAD.reset(token)
+
+
 def run_magic_staged(work_dir, gds_path, tech, topcell: str,
                      body: list[str], timeout: float, what: str) -> str:
     """Run magic on `gds_path` (`topcell`, with `tech` loaded if given) and
@@ -2326,9 +2344,12 @@ def run_magic_staged(work_dir, gds_path, tech, topcell: str,
     same GDS then gives the same netlist every run, however long the
     caller's work paths and environment are. The temp dir, home and toolchain
     paths still reach magic, so two setups can still differ from each other;
-    only a magic with upstream's fix makes that go away too."""
+    only a magic with upstream's fix makes that go away too. stage_path_pad
+    lengthens the directory's name on purpose, to read one GDS at several
+    heap layouts."""
     work_dir = Path(work_dir)
-    with tempfile.TemporaryDirectory(prefix="cf-magic-") as tmp:
+    with tempfile.TemporaryDirectory(
+            prefix="cf-magic-" + "x" * _STAGE_PAD.get()) as tmp:
         stage = Path(tmp)
         inputs = {"in.gds"}
         (stage / "in.gds").symlink_to(Path(gds_path).resolve())
