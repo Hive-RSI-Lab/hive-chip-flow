@@ -22,6 +22,12 @@ faults:
     expect:
       status: fail
       kind: metal1_OFFGRID
+  - name: size_corner_not_drawable
+    gate: drc
+    plant: plant_drc_size_corner.py
+    expect:
+      status: fail
+      kind: sizing_corner_not_drawable
   - name: leg_sized_differently
     gate: lvs
     plant: plant_lvs_sized_differently.py

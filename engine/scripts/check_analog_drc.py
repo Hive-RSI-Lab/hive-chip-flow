@@ -49,6 +49,12 @@ integrates it. Pins are the ports of the block's .subckt when
 netlist/<block>.{cir,spice} declares one, else every label (`antenna.pins_from`
 says which); a label on an internal net is not a pin. A finding that does not
 resolve to pin nets alone stays an `error`: never downgraded on a guess.
+
+Size corners: layout_gen.sizing_corners() draws the block with each
+sizing.yaml size at its min and max. One the generator cannot draw is a
+`sizing_corner_not_drawable` error; `sizing_corners` in the report counts the
+drawn ones and names each size that was not tried. The corner drawings are
+not themselves run through DRC.
 """
 from __future__ import annotations
 
@@ -179,12 +185,15 @@ def run(argv=None):
     violations += footprint_violations
     antenna_facts, antenna_violations = antenna_check(ws, gds_path, topcell)
     violations += antenna_violations
+    corner_facts, corner_violations = layout_gen.sizing_corners(ws, args.block)
+    violations += corner_violations
 
     payload = checklib.report(SCRIPT, ws / "layout", violations,
                               topcell=topcell, gds=str(gds_path.relative_to(ws)),
                               report=str(rdb_path.relative_to(ws)),
                               decks_skipped=layoutlib.DRC_SKIPPED,
-                              antenna=antenna_facts)
+                              antenna=antenna_facts,
+                              sizing_corners=corner_facts)
     payload.update(footprint_facts)
     return payload, args.out
 

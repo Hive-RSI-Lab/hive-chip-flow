@@ -404,6 +404,10 @@ FIXER_HINTS: dict[str, str] = {
     # device_not_mutated / device_undeclared stay unmapped ("review"): the
     # fix is a spec scope call or an engine gap, not one fixer's file
 
+    # drc's size corners (layout_gen.sizing_corners): the generator draws the
+    # whole range, or sizing.yaml's bound is narrowed to what it can draw
+    "sizing_corner_not_drawable": "layout",
+
     # lvs (check_analog_lvs.py) and pex_sim (check_pex_sim.py) - a pex
     # bench that never printed a value is the bench-writer's, not the layout's
     "lvs_mismatch": "layout",

@@ -44,10 +44,12 @@ l_b2:
 # R = 350 ohm/sq * l/w; RTOP + RINT = 546 um total (191 kOhm). Raised from 540 um
 # on 09-29 so Icp at tt_pff (res_ff) sits under 25 uA: pss 15.6 / pff 25.0 were
 # lopsided around 20 uA
+# At most 795 um: from 798 um on, the vss track ends up above C1's bottom
+# plate and the generator cannot connect the two
 rb_l:
   value: 0.000366
   min: 0.0002
-  max: 0.0008
+  max: 0.000795
   grid: 5.0e-9
 # RBIAS_TOP (vref -> pad) length at 1 um width: isolates the bias loop from the
 # pad capacitance; needs gm1 * RTOP > 1 (MN_B1 gm ~50 uS -> RTOP > 20 kOhm, i.e.
@@ -138,10 +140,12 @@ l_v2i:
   max: 2e-06
   grid: 5.0e-9
 # R_V2I length at 1 um width: Kvco ~ 1/(R N C vdd); 35u -> tt f(3.0 V) ~260 MHz (MN_CL caps ff)
+# At most 155 um: from 160 um on, the vss track ends up above C1's bottom
+# plate and the generator cannot connect the two
 rv2i_l:
   value: 3.5e-05
   min: 5e-06
-  max: 0.0002
+  max: 0.000155
   grid: 5.0e-9
 # MN_FLR W: Ifloor = Ib (W/L)flr/(W/L)b1 sets fmin
 w_flr:
@@ -162,10 +166,12 @@ w_v2ip:
   max: 5e-05
   grid: 5.0e-9
 # MN_V2IM W (NMOS starve master)
+# At most 30 um: from 31 um on, the vss track ends up above C2's bottom
+# plate and the generator cannot connect the two
 w_v2in:
   value: 4e-06
   min: 1e-06
-  max: 5e-05
+  max: 3e-05
   grid: 5.0e-9
 # starve mirror masters L
 l_v2i2:

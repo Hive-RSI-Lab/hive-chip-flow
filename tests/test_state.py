@@ -546,15 +546,15 @@ ADE_GATES = ["netlist_lint", "sim_tt", "sim_pvt", "bench_strength", "mc",
 
 def test_ade_sizing_edit_stales_every_gate_that_loads_sizing(tmp_path):
     """sim_run.load_sizing() feeds netlist_lint, sim_tt, sim_pvt,
-    bench_strength, mc and lvs; a sizing-only edit must stale them by hash.
-    A generator with its sizes typed in draws the same layout, so the other
-    layout gates stay."""
+    bench_strength, mc and lvs, and drc draws the block at each of sizing's
+    bounds; a sizing-only edit must stale them by hash. A generator with its
+    sizes typed in draws the same layout, so the other layout gates stay."""
     ws = _ade_ws_with_passes(tmp_path, ADE_GATES)
     (ws / "sizing" / "sizing.yaml").write_text("w: {value: 2.0}\n",
                                                encoding="utf-8")
     assert _stale_by_hash(ws, "sizing") == {
-        "netlist_lint", "sim_tt", "sim_pvt", "bench_strength", "mc", "lvs",
-        "release"}
+        "netlist_lint", "sim_tt", "sim_pvt", "bench_strength", "mc", "drc",
+        "lvs", "release"}
     state_mod.run(["edit", "--workspace", str(ws), "--class", "sizing_edit"])
     fresh, _ = state_mod.run(["freshness", "--workspace", str(ws)])
     assert fresh["gates"]["pex_sim"]["fresh"] is False

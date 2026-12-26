@@ -65,7 +65,13 @@ You are a subagent (P5). Files are the interface. Run scripts through
    geometry.
 5. Run `$CFH/bin/eda python $CFH/engine/scripts/layout_gen.py --workspace
    <ws>` yourself once - the generator must at least run and produce a GDS
-   before the three gates each rebuild it. Do not run `drc`/`lvs`/
+   before the three gates each rebuild it. Then run it with `--corners`:
+   it draws the block at the min and max of every size in
+   `sizing/sizing.yaml` and names each one the generator cannot draw. Make
+   the generator draw it, or report the size and the limit it does draw so
+   the analog-designer narrows the bound. A size the generator types in is
+   found by its name in capitals (`w_tail` -> `W_TAIL`, in um); `not_tried`
+   lists the ones it could not change. Do not run `drc`/`lvs`/
    `pex_sim` yourself; leave those to the orchestrator's fix loop.
 
 ## Known caveat, load-bearing

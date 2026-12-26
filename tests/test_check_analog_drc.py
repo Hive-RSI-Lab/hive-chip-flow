@@ -54,6 +54,14 @@ def make_ws(tmp_path: Path, block: str) -> Path:
     return ws
 
 
+def _no_corners(monkeypatch):
+    """The fast tests stub the generator, so there is nothing to draw at the
+    size corners either."""
+    import layout_gen
+    monkeypatch.setattr(layout_gen, "sizing_corners",
+                        lambda ws, block=None: ({}, []))
+
+
 def import_plant(block: str, name: str):
     path = CORPUS / block / "faults" / name
     spec = importlib.util.spec_from_file_location(f"plant_{block}_{name}", path)
@@ -177,6 +185,7 @@ def _fake_antenna(monkeypatch, tmp_path, nets, values):
     gds = ws / "layout" / "blk.gds"
     monkeypatch.setattr(layout_gen, "build",
                         lambda ws_, block: (gds, "blk", None, None))
+    _no_corners(monkeypatch)
     monkeypatch.setattr(layoutlib, "run_klayout_drc",
                         lambda g, t, rdb: Path(rdb).write_text(
                             RDB_EMPTY, encoding="utf-8"))
@@ -191,6 +200,24 @@ def _fake_antenna(monkeypatch, tmp_path, nets, values):
     monkeypatch.setattr(layoutlib, "parse_drc_rdb", lambda p: next(calls))
     monkeypatch.setattr(layoutlib, "nets_of_polygons", lambda *a: [nets])
     return ws
+
+
+def test_a_size_corner_that_cannot_be_drawn_fails_the_gate(monkeypatch,
+                                                           tmp_path):
+    import checklib
+    import layout_gen
+    ws = _fake_antenna(monkeypatch, tmp_path, ["a"], ["[#RATIO] float: 1.0"])
+    facts = {"drawn": 3, "refused": 1, "not_tried": {}}
+    corner = checklib.violation(
+        "analog_drc", "error", "sizing/sizing.yaml", "blk",
+        "sizing_corner_not_drawable", ["c_w"], "c_w at its min", "layout_gen")
+    monkeypatch.setattr(layout_gen, "sizing_corners",
+                        lambda ws, block=None: (facts, [corner]))
+    payload, _out = check_analog_drc.run(["--workspace", str(ws)])
+    assert payload["sizing_corners"] == facts
+    assert "sizing_corner_not_drawable" in [
+        v["kind"] for v in payload["violations"]]
+    assert gate.evaluate("drc", _drc_gate_row(), payload)["status"] == "fail"
 
 
 @pytest.mark.parametrize("nets, severity", [
@@ -254,6 +281,7 @@ def test_report_names_the_skipped_decks_and_why(tmp_path, monkeypatch):
 
     monkeypatch.setattr(layout_gen, "build",
                         lambda ws_, block: (gds, "blk", None, None))
+    _no_corners(monkeypatch)
 
     def fake_drc(gds_path, topcell, rdb):
         Path(rdb).write_text(RDB_EMPTY, encoding="utf-8")
@@ -349,6 +377,7 @@ def _footprint_ws(tmp_path, monkeypatch, width, height, footprint):
     layout.write(str(gds))
     monkeypatch.setattr(layout_gen, "build",
                         lambda _ws, _block=None: (gds, "blk", None, None))
+    _no_corners(monkeypatch)
     monkeypatch.setattr(layoutlib, "run_klayout_drc", lambda *a, **k: "")
     monkeypatch.setattr(layoutlib, "parse_drc_rdb", lambda _p: [])
     return ws

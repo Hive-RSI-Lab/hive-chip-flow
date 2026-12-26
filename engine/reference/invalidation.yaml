@@ -368,9 +368,11 @@ gate_inputs:
     # spec_yaml_sans_macro_timing (#588); spec_lint and release keep the
     # whole file, so a macro_timing edit is still linted and re-attested.
     # sizing: sim_run.load_sizing()'s callers (sim_tt, sim_pvt,
-    # bench_strength, mc, lvs), the gates that regenerate the layout (drc,
-    # erc, layout_match, pex_sim, em_ir), only where the generator reads
-    # sizing/sizing.yaml (gate_inputs_when: most type sizes in as constants),
+    # bench_strength, mc, lvs), drc, which draws the block at each bound
+    # sizing.yaml gives a size (layout_gen.sizing_corners), the other gates
+    # that regenerate the layout (erc, layout_match, pex_sim, em_ir), only
+    # where the generator reads sizing/sizing.yaml (gate_inputs_when: most
+    # type sizes in as constants),
     # and release, which attests the sized design (netlist + sizing +
     # layout). pex_sim also reads the reference netlist for pins and its
     # bench from tb/ or layout_ref/.
@@ -507,7 +509,6 @@ gate_inputs:
 # workspace that starts owing them reads stale: the kind is new to its record.
 gate_inputs_when:
   ade:
-    drc:          {layout_reads_sizing: [sizing]}
     erc:          {layout_reads_sizing: [sizing]}
     layout_match: {layout_reads_sizing: [sizing]}
     pex_sim:      {layout_reads_sizing: [sizing]}
