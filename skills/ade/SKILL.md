@@ -225,6 +225,8 @@ On gate fail (exit 1, `failing` findings with `kind`/`file`/`module`):
   `tran_step_unconverged` (a measure that moves when the bench's
   transient max step is halved: a finer step, never a wider bound) and
   `pex_step_unresolved`.
+- **`pex_sim`'s `pex_not_repeatable` is magic's**, not the layout's: it read
+  one GDS two ways. Take an error to a review; never rerun until it passes.
 - **`release`'s `gate_not_ready`** is attest.py's coverage refusal, not a
   defect: read which gate is missing or stale and re-enter its phase.
 - **A topology that cannot meet the spec at any size** (optimise tops out

@@ -416,6 +416,9 @@ def test_clean_r2r_dac_pex_sim_passes(tmp_path):
     assert code == 0, out
     # 37 um, under the longest layout the field solve covers (fieldref.py)
     assert _field_pairs(out) == set()
+    # #635: this one reads the same from every folder path
+    assert [r["differs"] for r in out["repeatability"]["readings"]] == (
+        [False] * len(check_pex_sim.REREAD_PADS))
     assert {tuple(r["nets"]) for r in out["field_reference"]["terms"]} == {
         ("0", "blsb"), ("0", "bmsb"), ("0", "vout")}
     assert out["parasitics"]["c"] > 0
@@ -1206,7 +1209,8 @@ def test_variant_extracts_its_own_netlist_and_the_finding_names_it(
     monkeypatch.setattr(layoutlib, "run_ngspice", sim)
     code, out = run_json(["--workspace", str(ws)], tmp_path)
     assert code == 1, out
-    assert seen == [None, "hrhc"]
+    # the nominal reading, its rereads, then the variant
+    assert seen == [None] * (1 + len(check_pex_sim.REREAD_PADS)) + ["hrhc"]
     assert set(decks) == {"blk_pex_tb__tt.cir", "blk_pex_tb__ss.cir",
                           "blk_pex_tb__ss__hrhc.cir"}
     assert ".temp 125" in decks["blk_pex_tb__ss__hrhc.cir"]
@@ -1240,7 +1244,7 @@ def test_no_variant_asked_means_no_variant_extraction_and_no_report_field(
                         lambda bench, cwd, timeout, failed_measures: "x = 2\n")
     code, out = run_json(["--workspace", str(ws)], tmp_path)
     assert code == 0, out
-    assert seen == [None]
+    assert set(seen) == {None}
     assert "rc_variants" not in out
 
 
@@ -2414,3 +2418,132 @@ def test_a_bench_with_no_tran_runs_once(
     assert code == 0, out
     assert not any("__half_step" in n for n in names)
     assert out["step_halving"].get("skipped")
+
+
+# --- #635: one GDS read again from longer folder paths --------------------
+
+FIRST = """.subckt blk a b
+X0 a.t0 b n_1_2# vss nfet_03v3 w=1u l=1u
+R0 a.n1 a.t0 12.5
+C0 a.n1 b 0.1f
+C1 n_1_2# b 0.920441f
+.ends
+"""
+# the same wires: other node numbers and line order, last digit rounded,
+# n_1_2#'s C written in two parts
+SAME = """.subckt blk a b
+C1 n_1_2# b 0.541657f
+C7 b n_1_2# 0.378784f
+C0 b a.n4 0.10000f
+R0 a.t0 a.n4 12.5001
+X0 a.t0 b n_1_2# vss nfet_03v3 w=1u l=1u
+.ends
+"""
+SPLIT = FIRST.replace("X0 a.t0 b n_1_2#", "X0 a.t0 b n_1_2#.t0").replace(
+    ".ends", "R1 n_1_2# n_1_2#.t0 34.35\n.ends")
+REWIRED = FIRST.replace("X0 a.t0 b n_1_2#", "X0 a.t0 b b")
+
+
+def _reread_run(ws, tmp_path, monkeypatch, again, second="2"):
+    """pex_sim on a block whose readings at the paths in `again` ({pad:
+    netlist}) differ; the bench prints `second` on those netlists."""
+    import layoutlib
+
+    def extracted(work_dir, gds, cell, parasitics):
+        text = again.get(layoutlib._STAGE_PAD.get(), FIRST)
+        if text is None:
+            raise layoutlib.LayoutError("magic extraction wrote nothing")
+        p = work_dir / f"{cell}.pex.spice"
+        p.write_text(text, encoding="utf-8")
+        return p, ""
+    monkeypatch.setattr(layoutlib, "run_magic_extract", extracted)
+    _blk(ws)
+    _aware_bench(ws, {"x": {"min": 1, "max": 9}})
+    benches = []
+
+    def sim(bench, cwd, timeout, failed_measures):
+        benches.append(bench.name)
+        return f"x = {second if '__reread_' in bench.name else '2'}\n"
+    monkeypatch.setattr(layoutlib, "run_ngspice", sim)
+    return benches
+
+
+def test_the_same_wires_written_another_way_are_one_reading():
+    assert check_pex_sim.reading_diffs(FIRST, SAME) == []
+
+
+@pytest.mark.parametrize("again, what, nets", [
+    (SPLIT, "r", ["n_1_2#"]),
+    (FIRST.replace("12.5", "12.51"), "r", ["a"]),
+    (FIRST.replace("0.1f", "0.101f"), "c", ["a", "b"]),
+])
+def test_a_changed_wire_is_named_by_net(again, what, nets):
+    [row] = check_pex_sim.reading_diffs(FIRST, again)
+    assert (row["what"], row["nets"]) == (what, nets)
+
+
+def test_one_reading_everywhere_passes_and_benches_once(
+        unlaunchable_eda, tmp_path, monkeypatch):
+    benches = _reread_run(unlaunchable_eda, tmp_path, monkeypatch,
+                          {100: SAME})
+    code, out = run_json(["--workspace", str(unlaunchable_eda)], tmp_path)
+    assert code == 0, out
+    assert [r["path_pad"] for r in out["repeatability"]["readings"]] == list(
+        check_pex_sim.REREAD_PADS)
+    assert out["repeatability"]["different"] == []
+    assert not any("__reread_" in b for b in benches)
+
+
+def test_a_reading_that_moves_a_measure_is_refused_by_net(
+        unlaunchable_eda, tmp_path, monkeypatch):
+    # 2.0 -> 3.0, both inside 1..9
+    benches = _reread_run(unlaunchable_eda, tmp_path, monkeypatch,
+                          {100: SPLIT, 200: SPLIT}, second="3")
+    code, out = run_json(["--workspace", str(unlaunchable_eda)], tmp_path)
+    assert code == 1, out
+    [v] = out["violations"]      # two equal readings are one finding
+    assert (v["kind"], v["severity"]) == ("pex_not_repeatable", "error")
+    assert v["refs"] == ["n_1_2#"]
+    assert "x @ tt = 2 on the first and 3 on the second" in v["msg"]
+    assert [b for b in benches if "__reread_" in b] == [
+        "blk_pex_tb__tt__reread_100.cir"]
+    [row] = out["repeatability"]["different"]
+    assert "34.35" in (unlaunchable_eda / row["netlist"]).read_text(
+        encoding="utf-8")
+
+
+def test_a_reading_that_breaks_a_bound_is_one_finding(
+        unlaunchable_eda, tmp_path, monkeypatch):
+    _reread_run(unlaunchable_eda, tmp_path, monkeypatch, {50: SPLIT},
+                second="20")
+    code, out = run_json(["--workspace", str(unlaunchable_eda)], tmp_path)
+    assert code == 1, out
+    assert [(v["kind"], v["severity"]) for v in out["violations"]] == [
+        ("pex_not_repeatable", "error")]
+
+
+def test_a_reading_that_moves_no_measure_only_warns(
+        unlaunchable_eda, tmp_path, monkeypatch):
+    _reread_run(unlaunchable_eda, tmp_path, monkeypatch, {150: SPLIT})
+    _code, out = run_json(["--workspace", str(unlaunchable_eda)], tmp_path)
+    [v] = out["violations"]
+    assert (v["kind"], v["severity"], v["refs"]) == (
+        "pex_not_repeatable", "warning", ["n_1_2#"])
+
+
+def test_a_reading_that_wires_a_device_differently_is_an_error(
+        unlaunchable_eda, tmp_path, monkeypatch):
+    _reread_run(unlaunchable_eda, tmp_path, monkeypatch, {50: REWIRED})
+    code, out = run_json(["--workspace", str(unlaunchable_eda)], tmp_path)
+    assert code == 1, out
+    [v] = out["violations"]
+    assert (v["kind"], v["severity"]) == ("pex_not_repeatable", "error")
+    assert "devices are wired differently" in v["msg"]
+
+
+def test_an_extra_reading_that_fails_is_a_refusal(
+        unlaunchable_eda, tmp_path, monkeypatch, capsys):
+    _reread_run(unlaunchable_eda, tmp_path, monkeypatch, {200: None})
+    code, out = run_err(["--workspace", str(unlaunchable_eda)], capsys)
+    assert code == 2
+    assert "wrote nothing" in out["error"]
