@@ -33,7 +33,8 @@ Findings, all errors:
   fieldsolve_pair_unsteady   without --totals: couplings the gate would set
                              aside (fieldref.unsteady). With --split always: a
                              C to the rails whose two directions differ by over
-                             fieldref.MAX_MISMATCH
+                             fieldref.MAX_MISMATCH (MAX_PAIR_GAP where the
+                             substrate is one of the rails)
   fieldsolve_split_sum       the pieces' C, summed, is over MAX_SPLIT_OFF from
                              the whole net's: its total, or its C to the rails
 
@@ -271,15 +272,19 @@ def check_split(cut: Solve, whole: Solve, split: dict[str, list[str]],
             "--split and --rails do not turn the cut solve's nets into the "
             f"whole one's: {missing or 'a net is named twice'}")
     out = []
-    # with --totals too: these couplings are what the pieces are compared on
+    # with --totals too: these couplings are what the pieces are compared on.
+    # Good solves have the substrate's two directions further apart
+    # (fieldref.unsteady leaves it out), so it gets judge's limit
+    limit = (fieldref.MAX_PAIR_GAP if fieldref.SUBSTRATE in rails
+             else fieldref.MAX_MISMATCH)
     for solve, nets, to in ((cut, pieces, rails), (whole, split, to_rails)):
         for net in nets:
-            if (gap := solve.apart(net, to)) > fieldref.MAX_MISMATCH:
+            if (gap := solve.apart(net, to)) > limit:
                 out.append(_finding(
                     solve, "fieldsolve_pair_unsteady",
                     f"{net}'s C to the rails is not known: its row and its "
                     f"column are {gap:.1%} apart (over "
-                    f"{fieldref.MAX_MISMATCH:.0%}). Solve again on a finer "
+                    f"{limit:.0%}). Solve again on a finer "
                     "mesh", net, apart=round(gap, 4)))
     for net, parts in split.items():
         for what, got, want in (

@@ -235,14 +235,17 @@ def test_a_piece_whose_c_to_the_rails_moves_is_refused(tmp_path):
                            ("fieldsolve_mesh_unsteady", "a2")]
 
 
-def test_a_piece_whose_c_to_the_rails_is_not_known_is_refused(tmp_path):
-    # 20 % apart, under a tenth of a1's self C: --totals alone lets it by
-    lop = {"vsubs_a1": CUT["vsubs", "a1"] * 0.8}
+@pytest.mark.parametrize("rail, share, known", [
+    ("vsubs", 0.7, False), ("vsubs", 0.86, True),  # good solves: up to 14 %
+    ("b", 0.86, False), ("b", 0.95, True)])
+def test_a_piece_s_c_to_the_rails_must_be_known(tmp_path, rail, share, known):
+    lop = {f"{rail}_a1": CUT.get((rail, "a1"), CUT.get(("a1", rail))) * share}
     got = _run("--log", _log(tmp_path / "cut", CUT, **lop), "--totals",
                "--coarser", _log(tmp_path / "c", CUT, mesh="2e-05", **lop),
                "--unsplit", _log(tmp_path / "whole", GOOD),
-               "--split", "a=a1,a2", "--rails", "vsubs")
-    assert ("fieldsolve_pair_unsteady", "a1") in _kinds(got)
+               "--split", "a=a1,a2", "--rails", rail)
+    assert (("fieldsolve_pair_unsteady", "a1") not in _kinds(got)) is known
+    assert (got["status"] == "pass") is known
 
 
 def test_a_net_named_in_full_wins_over_a_label(tmp_path):
