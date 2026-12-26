@@ -7,11 +7,12 @@ between the parts, or not. The finding names the nets that came back
 different, and `repeatability.different` in the report has each one's R and
 C in both readings, with the path of the second netlist.
 
-The second netlist is benched too, at the typical corner. The finding is an
-error when a bounded measure moves between the two, or when the devices are
-wired differently or a `symmetric_nets` verdict changes. It is a warning when
-none of that happened. The other corners are not benched on the second
-netlist. Routes to `review`.
+The second netlist is benched too, at the same corners. The finding is an
+error when a bounded measure moves between the two, when the bench does not
+run on the second, or when a device's size or wiring or a `symmetric_nets`
+verdict changes. It is a warning when none of that happened. No finding does
+not prove the extraction repeatable: it says five paths gave one netlist. The
+scaled R and C runs and the filled tile are not read again. Routes to `review`.
 
 **Fix:** on an error, open both netlists at the named nets and decide from
 the layout which reading is right. A wider or shorter wire, or a label on

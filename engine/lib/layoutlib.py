@@ -2320,8 +2320,7 @@ _STAGE_PAD: ContextVar[int] = ContextVar("stage_pad", default=0)
 def stage_path_pad(chars: int):
     """Inside this block run_magic_staged's folder name is `chars` characters
     longer, which moves magic's heap: how check_pex_sim.py asks whether the
-    netlist of one GDS depends on it. Set per thread, so readings at
-    different lengths can run side by side."""
+    netlist of one GDS depends on it."""
     token = _STAGE_PAD.set(chars)
     try:
         yield
