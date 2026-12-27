@@ -33,10 +33,13 @@ It cannot count these:
 - a jump out of a case item that names two states (`RUN, DONE:`), when a flush
   before the `case`, another item of a `case` around it, or a reset of the
   kind above goes to the same state. Give each state its own item
-- in a two-block machine, a next state set under an `if` before the `case`.
+- in a two-block machine, a next state set under an `if` or by a `?:` before
+  the `case`.
   Set it after the `case`, or in the clocked block. After the `case` it still
   fails when its condition is a function call, arithmetic, or a value that
   block computes itself: move it to the clocked block
+- a two-block machine in a module whose copies differ only in a `real`
+  parameter. Use an integer parameter
 - inside a generate block: a two-block machine, a case item that names two
   states, an assignment that a later one replaces, and a machine with an
   assignment after its `case`, or a branch between `// verilator coverage_off`

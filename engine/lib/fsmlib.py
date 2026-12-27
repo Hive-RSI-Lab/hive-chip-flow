@@ -82,6 +82,12 @@ def _var(node: dict) -> str | None:
     return node.get("name") if node.get("type") == "VARREF" else None
 
 
+def _bare(rhs: dict) -> dict:
+    """A register widened to fit unsized states, as itself."""
+    x = _one(rhs, "lhsp") if rhs.get("type") == "EXTEND" else rhs
+    return x if _var(x) else rhs
+
+
 def _chosen(case: dict) -> dict:
     """What a case chooses on, less the widening unsized labels cause."""
     x = _one(case, "exprp")
@@ -139,7 +145,7 @@ def _choices(rhs: dict, on: tuple = ()) -> list[tuple]:
     if rhs.get("type") == "EXPRSTMT":
         rhs = _one(rhs, "resultp")
     if rhs.get("type") != "COND":
-        return [(rhs, on)]
+        return [(_bare(rhs), on)]
     c = _one(rhs, "condp")
     return [x for k, side in (("thenp", True), ("elsep", False))
             for x in _choices(_one(rhs, k), (*on, (c, side)))]
@@ -414,7 +420,8 @@ class _Module:
     def _given(self, stmts, var: str, hidden: set[str]) -> list[tuple]:
         """Every assignment to var in a list: (target, the (condition, side)
         pairs it hangs on, can each `if` of those be written down). The side
-        is None for the labels of a case, any of which may be the one."""
+        is None for what a case chooses on and for its labels, any of which
+        may be the one."""
         out = []
         for s in self._flat(stmts or []):
             if not self.writes(s, var):
@@ -430,8 +437,9 @@ class _Module:
                         for k, side in (("thensp", True), ("elsesp", False))
                         for t, on, ok in self._given(s.get(k), var, hidden)]
             elif kind == "CASE":
-                c = tuple((n, None) for i in s.get("itemsp") or []
-                          for n in i.get("condsp") or [])
+                c = ((_one(s, "exprp"), None),
+                     *((n, None) for i in s.get("itemsp") or []
+                       for n in i.get("condsp") or []))
                 out += [(t, (*c, *on), False) for x in _lists(s)
                         for t, on, _ in self._given(x, var, hidden)]
             else:
@@ -510,7 +518,7 @@ class _Module:
                     x = _one(x, "resultp")
                 out += self._value_leaves(x, k, at)
             return out
-        return [(rhs, key, False)]
+        return [(_bare(rhs), key, False)]
 
     def _consts(self, case: dict, var: str) -> list[dict]:
         """The constants that are states: the case's labels, then every
@@ -890,8 +898,11 @@ def bind_source(fsms: list[dict]) -> str:
     """SystemVerilog that watches the jumps of these FSMs: a cover is hit
     when the register went F->T on a clock edge that acted on the case, with
     no asynchronous reset on. In a two-block FSM the next state must have been
-    T as well."""
-    out = []
+    T as well. Each copy's condition is compiled into every copy, where a
+    register may have another width, so those warnings are off."""
+    out = ["/* verilator lint_off WIDTH */\n"
+           "/* verilator lint_off CMPCONST */\n"
+           "/* verilator lint_off UNSIGNED */\n"] if fsms else []
     for f in fsms:
         name = _safe(f"{ARC_PREFIX}_{f['module']}_{f['var']}")
         edge = {"POS": "posedge", "NEG": "negedge"}[f["clock"][0]]

@@ -697,14 +697,16 @@ endmodule
 module top (input wire clk, input wire rst, input wire go, input wire stop,
             input wire x, output reg [1:0] h, output reg [1:0] a,
             output reg [1:0] b, output reg [1:0] c, output reg [1:0] d,
-            output wire [3:0] k);
+            output reg [1:0] e, output wire [3:0] k);
   localparam IDLE = 2'd0, RUN = 2'd1, DONE = 2'd2, HOLD = 2'd3;
 """ + _step("h", after="if (h == RUN && x) h <= h;") \
     + _step("a", after="case (1'b1) a == RUN && x: a <= IDLE; "
                        "default: ; endcase") \
     + _step("b", after="if (x) b <= (b == RUN) ? IDLE : b;") \
     + _step("c", before="c <= (c == RUN && x) ? IDLE : c;") \
-    + _step("d", after="if (d != IDLE && d[1] && x) d <= IDLE;") + """\
+    + _step("d", after="if (d != IDLE && d[1] && x) d <= IDLE;") \
+    + _step("e", after="case ({e, x}) {RUN, 1'b1}: e <= IDLE; "
+                       "default: ; endcase") + """\
   kid #(.DIV(2)) u0 (.clk(clk), .rst(rst), .go(go), .stop(stop), .s(k[1:0]));
   kid #(.DIV(3)) u1 (.clk(clk), .rst(rst), .go(go), .stop(stop), .s(k[3:2]));
 endmodule
@@ -731,15 +733,78 @@ def test_a_write_outside_the_case_is_named_and_a_divider_or_hold_is_not(
     _, out, status = _cover(tmp_path, capsys, RTL_FSM_OUTSIDE, TB_FSM_OUTSIDE)
     blind = {v["fsm"]: v["states"] for v in out["violations"]
              if v["kind"] == "fsm_arcs_not_seen"}
-    # which states a and d mean is not known, so all but their target are named
+    # which states a, d and e mean is not known: all but the target are named
     assert blind == {"top.a": ["DONE", "HOLD", "RUN"], "top.b": ["RUN"],
-                     "top.c": ["RUN"], "top.d": ["DONE", "HOLD", "RUN"]}, out
+                     "top.c": ["RUN"], "top.d": ["DONE", "HOLD", "RUN"],
+                     "top.e": ["DONE", "HOLD", "RUN"]}, out
     assert not [v for v in out["violations"]
                 if v["kind"] == "fsm_arc_not_covered"], out
-    # 28 states, and the jumps out of the states not named above: 4 in h,
-    # 1 in a and in d, 3 in b and in c, 5 in each copy of kid
-    assert out["fsm_covered"] == out["fsm_total"] == 28 + 22
+    # Verilator knows h, a, b, d and e: 4 states, a reset and 2 jumps each, and
+    # 2 more jumps are counted here. Of c it knows nothing, nor of kid: 4 jumps
+    # and 5 in each copy. A named state keeps the jumps that could be counted.
+    assert out["fsm_covered"] == out["fsm_total"] == 5 * 9 + 4 + 2 * 5
     assert status == "fail"
+
+
+RTL_FSM_WIDTHS = """\
+module kid #(parameter DIV = 2) (input wire clk, input wire rst,
+             input wire go, input wire stop, input wire x,
+             output reg [1:0] s);
+  localparam IDLE = 0, RUN = 1, DONE = 2, HOLD = 3;
+  localparam CW = $clog2(DIV);
+  reg [CW-1:0] cnt;
+  always @(posedge clk) if (rst) begin s <= IDLE; cnt <= 0; end
+    else if (cnt == CW'(DIV - 1)) begin
+      cnt <= 0;
+      case (s)
+        IDLE: if (go) s <= RUN;
+        RUN: if (stop) s <= IDLE; else if (go) s <= DONE;
+        DONE: s <= HOLD;
+        HOLD: s <= IDLE;
+      endcase
+      if (x) s <= (s == IDLE) ? s : IDLE;
+    end else cnt <= cnt + 1'b1;
+endmodule
+module mode #(parameter MODE = "FAST", parameter DIV = 2) (input wire clk,
+              input wire rst, input wire go, input wire stop,
+              output reg [1:0] s);
+  localparam IDLE = 2'd0, RUN = 2'd1, DONE = 2'd2, HOLD = 2'd3;
+  reg [3:0] cnt;
+  reg [1:0] n;
+  always @(posedge clk) if (rst || cnt == 4'(DIV - 1)) cnt <= 0;
+    else cnt <= cnt + 4'd1;
+  always @(posedge clk) if (rst) s <= IDLE;
+    else if (MODE == "FAST" || cnt == 4'(DIV - 1)) s <= n;
+  always @* begin
+    n = s;
+    case (s)
+      IDLE: if (go) n = RUN;
+      RUN: if (stop) n = IDLE; else if (go) n = DONE;
+      DONE: n = HOLD;
+      HOLD: n = IDLE;
+    endcase
+  end
+endmodule
+module top (input wire clk, input wire rst, input wire go, input wire stop,
+            input wire x, output wire [7:0] k);
+  kid #(.DIV(2)) u0 (.clk(clk), .rst(rst), .go(go), .stop(stop), .x(x),
+                     .s(k[1:0]));
+  kid #(.DIV(5)) u1 (.clk(clk), .rst(rst), .go(go), .stop(stop), .x(x),
+                     .s(k[3:2]));
+  mode #(.MODE("FAST")) u2 (.clk(clk), .rst(rst), .go(go), .stop(stop),
+                            .s(k[5:4]));
+  mode #(.MODE("SLOWER"), .DIV(4'd5)) u3 (.clk(clk), .rst(rst), .go(go),
+                                          .stop(stop), .s(k[7:6]));
+endmodule
+"""
+
+
+@pytest.mark.slow
+def test_copies_whose_widths_differ_are_counted(tmp_path, capsys):
+    _, out, status = _cover(tmp_path, capsys, RTL_FSM_WIDTHS, TB_FSM_OUTSIDE)
+    assert not [v for v in out["violations"]
+                if v["kind"].startswith("fsm_")], out
+    assert out["fsm_covered"] == out["fsm_total"] > 0
 
 
 @pytest.mark.slow
