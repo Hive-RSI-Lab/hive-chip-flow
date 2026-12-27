@@ -434,6 +434,9 @@ SIGNED = ("%Warning-X: rtl/top.v:3:3: conversion from 'logic[7:0]' to "
     (ESCAPED, {"file": "top.v", "signal": "a+b"}, None),
     (ESCAPED, {"file": "top.v", "signal": "\\a+b"}, None),
     (STATIC, {"file": "top.v", "signal": "static"}, "lint_broad_waiver"),
+    (STATIC, {"file": "top.v", "signal": "\\static"}, "lint_broad_waiver"),
+    (SIGNED, {"file": "top.v", "signal": "\\logic[7:0]"},
+     "lint_broad_waiver"),
 ])
 def test_which_waivers_are_narrow(warning, scope, kind):
     """Hermetic: a file plus a signal's name or a line is narrow. Quoted
@@ -448,7 +451,8 @@ def test_which_waivers_are_narrow(warning, scope, kind):
 @pytest.mark.parametrize("name,ok", [
     ("always_on", True), ("int_en", True), ("bit_cnt", True),
     ("u_a.g[2].q", True), ("q[3:0]", True), ("\\a+b", True),
-    ("top.u_s.a+b", True), ("static", False), ("casex", False),
+    ("top.u_s.a+b", True), ("reg-x", True), ("logic$x", True),
+    ("logic$[0:3]", False), ("static", False), ("casex", False),
     ("always_ff", False), ("always", False), ("logic[7:0]", False),
     ("logic signed[7:0]", False), ("<=", False),
 ])

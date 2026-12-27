@@ -159,7 +159,7 @@ within wor xnor xor
 # operators ('=', '<=') and keywords or types ('static', 'logic[7:0]'), the
 # same text for every finding of the rule.
 NAME_RE = re.compile(
-    r"(?!(?:" + "|".join(SV_KEYWORDS) + r")(?![\w$.+]))\S*[A-Za-z_]\S*")
+    r"(?!(?:" + "|".join(SV_KEYWORDS) + r")(?!\$?[\w.+-]))\S*[A-Za-z_]\S*")
 
 
 class Allowlist:
@@ -217,7 +217,8 @@ class Allowlist:
     def _narrow(e):
         return e.get("file") is not None and (
             e.get("line") is not None
-            or bool(NAME_RE.fullmatch(e.get("signal") or "")))
+            or bool(NAME_RE.fullmatch(
+                (e.get("signal") or "").removeprefix("\\"))))
 
     def findings(self):
         out = []
