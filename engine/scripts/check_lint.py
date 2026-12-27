@@ -18,13 +18,14 @@ Pass criteria (gates.yaml `lint` row): no errors; warnings only from an
 allowlist with reasons. The allowlist is `rtl/lint_allow.yaml` (optional; a
 list of `{rule, reason, file, signal or line}`) - it lives inside rtl/ on
 purpose, not as a separate artifact kind, so the existing `rtl` dir_text
-hash already covers an allowlist edit (docs/design.md 1.6). A warning whose rule is not on the
-list is reported at severity "error" (gates.yaml's fail_severities is
-`[error]` for every M1-registered row, so an unlisted warning must be
-elevated to fail, not merely surfaced at "warning"); an allowlisted warning
-is downgraded to "info" (visible in the report, never counted). Fault this
-gate must catch: "an always @* missing an else (latch)" - verilator's own
-LATCH rule, live under plain -Wall, with no reason to allowlist it.
+hash already covers an allowlist edit (docs/design.md 1.6). A warning whose
+rule is not on the list is reported at severity "error" (gates.yaml's
+fail_severities is `[error]` for every M1-registered row, so an unlisted
+warning must be elevated to fail, not merely surfaced at "warning"); an
+allowlisted warning is downgraded to "info" (visible in the report, never
+counted). Fault this gate must catch: "an always @* missing an else
+(latch)" - verilator's own LATCH rule, live under plain -Wall, with no
+reason to allowlist it.
 
 Waivers are narrow and go stale (#92a). An entry's `file` (the finding's
 path, e.g. `rtl/top.v`, or just its basename), `signal` (a name the warning
@@ -124,13 +125,41 @@ LINE_RE = re.compile(
 ALLOW_KEYS = {"rule", "reason", "file", "signal", "line"}
 # not the apostrophe in "Assign RHS's VARREF 'a'" or in "8'h3"
 QUOTED_RE = re.compile(r"(?<!\w)'([^']+)'")
-# A signal's name, plain or hierarchical, or an escaped identifier. Messages
-# also quote operators ('=', '<=') and types ('logic[7:0]'), the same text
-# for every finding of the rule.
+# IEEE 1800-2017 Annex B: the reserved words, none of which names a signal
+SV_KEYWORDS = """
+accept_on alias always always_comb always_ff always_latch and assert assign
+assume automatic before begin bind bins binsof bit break buf bufif0 bufif1
+byte case casex casez cell chandle checker class clocking cmos config const
+constraint context continue cover covergroup coverpoint cross deassign default
+defparam design disable dist do edge else end endcase endchecker endclass
+endclocking endconfig endfunction endgenerate endgroup endinterface endmodule
+endpackage endprimitive endprogram endproperty endsequence endspecify endtable
+endtask enum event eventually expect export extends extern final first_match
+for force foreach forever fork forkjoin function generate genvar global highz0
+highz1 if iff ifnone ignore_bins illegal_bins implements implies import incdir
+include initial inout input inside instance int integer interconnect interface
+intersect join join_any join_none large let liblist library local localparam
+logic longint macromodule matches medium modport module nand negedge nettype
+new nexttime nmos nor noshowcancelled not notif0 notif1 null or output package
+packed parameter pmos posedge primitive priority program property protected
+pull0 pull1 pulldown pullup pulsestyle_ondetect pulsestyle_onevent pure rand
+randc randcase randsequence rcmos real realtime ref reg reject_on release
+repeat restrict return rnmos rpmos rtran rtranif0 rtranif1 s_always
+s_eventually s_nexttime s_until s_until_with scalared sequence shortint
+shortreal showcancelled signed small soft solve specify specparam static
+string strong strong0 strong1 struct super supply0 supply1 sync_accept_on
+sync_reject_on table tagged task this throughout time timeprecision timeunit
+tran tranif0 tranif1 tri tri0 tri1 triand trior trireg type typedef union
+unique unique0 unsigned until until_with untyped use uwire var vectored
+virtual void wait wait_order wand weak weak0 weak1 while wildcard wire with
+within wor xnor xor
+""".split()
+# A signal's name as a tool prints it: plain, hierarchical, or an escaped
+# identifier (verilator drops the backslash: 'top.a+b'). Messages also quote
+# operators ('=', '<=') and keywords or types ('static', 'logic[7:0]'), the
+# same text for every finding of the rule.
 NAME_RE = re.compile(
-    r"(?!(?:logic|bit|reg|wire|int|integer|byte|shortint|longint|real|"
-    r"signed|unsigned|enum|struct|union|always\w*|initial|assign|default)\b)"
-    r"[A-Za-z_][\w$.\[\]:]*|\\\S+")
+    r"(?!(?:" + "|".join(SV_KEYWORDS) + r")(?![\w$.+]))\S*[A-Za-z_]\S*")
 
 
 class Allowlist:
@@ -164,6 +193,7 @@ class Allowlist:
     def _signal_ok(want, msg):
         if want is None:
             return True
+        want = want.removeprefix("\\")
         for name in QUOTED_RE.findall(msg or ""):
             if name == want or name.rsplit(".", 1)[-1] == want:
                 return True

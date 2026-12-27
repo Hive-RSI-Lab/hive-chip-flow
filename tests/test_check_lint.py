@@ -413,6 +413,9 @@ WIDTH = ("%Warning-WIDTHTRUNC: rtl/top.v:2:14: Operator ASSIGNW expects 4 "
          "bits on the Assign RHS, but Assign RHS's VARREF 'a' generates 8 "
          "bits.")
 LATCH = "%Warning-LATCH: rtl/top.v:3:3: Latch inferred for signal 'top.y'"
+ESCAPED = "%Warning-UNUSEDSIGNAL: rtl/top.v:3:3: Signal is not used: 'a+b'"
+STATIC = ("%Warning-S: rtl/top.v:3:3: initializing a static variable requires "
+          "an explicit 'static' keyword")
 SIGNED = ("%Warning-X: rtl/top.v:3:3: conversion from 'logic[7:0]' to "
           "'logic signed[7:0]'")
 
@@ -428,6 +431,9 @@ SIGNED = ("%Warning-X: rtl/top.v:3:3: conversion from 'logic[7:0]' to "
     (WIDTH, {"line": 2}, "lint_broad_waiver"),
     (LATCH, {"file": "top.v", "signal": "y"}, None),
     (LATCH, {"file": "top.v", "signal": "top.y"}, None),
+    (ESCAPED, {"file": "top.v", "signal": "a+b"}, None),
+    (ESCAPED, {"file": "top.v", "signal": "\\a+b"}, None),
+    (STATIC, {"file": "top.v", "signal": "static"}, "lint_broad_waiver"),
 ])
 def test_which_waivers_are_narrow(warning, scope, kind):
     """Hermetic: a file plus a signal's name or a line is narrow. Quoted
@@ -437,6 +443,18 @@ def test_which_waivers_are_narrow(warning, scope, kind):
     vs = check_lint.parse_violations(warning + "\n", al)
     assert [v["severity"] for v in vs] == ["info"]
     assert [v["kind"] for v in al.findings()] == ([kind] if kind else [])
+
+
+@pytest.mark.parametrize("name,ok", [
+    ("always_on", True), ("int_en", True), ("bit_cnt", True),
+    ("u_a.g[2].q", True), ("q[3:0]", True), ("\\a+b", True),
+    ("top.u_s.a+b", True), ("static", False), ("casex", False),
+    ("always_ff", False), ("always", False), ("logic[7:0]", False),
+    ("logic signed[7:0]", False), ("<=", False),
+])
+def test_what_counts_as_a_signal_name(name, ok):
+    """Hermetic: a name that only begins like a keyword is still a name."""
+    assert bool(check_lint.NAME_RE.fullmatch(name)) is ok
 
 
 # #92b: issue 92's probe - four sim/synth mismatches that verilator -Wall,
