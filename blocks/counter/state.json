@@ -4,7 +4,7 @@
  "block": "counter",
  "workspace": "blocks/counter",
  "created": "2026-10-29T09:54:57",
- "updated": "2026-12-27T06:06:17",
+ "updated": "2026-12-27T06:11:22",
  "phase": "P0",
  "toolchain": null,
  "gates": {
@@ -70,9 +70,9 @@
   "lint": {
    "phase": "P4",
    "status": "pass",
-   "attempts": 4,
+   "attempts": 5,
    "last": {
-    "ts": "2026-12-27T06:01:28",
+    "ts": "2026-12-27T06:11:20",
     "status": "pass",
     "failing_count": 0,
     "total": 0,
@@ -83,8 +83,8 @@
     "strength": 1,
     "job": null,
     "engine": {
-     "commit": "3b678d27f25e",
-     "tree": "549a410d0eb5",
+     "commit": "6991cd7a762e",
+     "tree": "ae02be2404f3",
      "dirty": []
     }
    },
@@ -136,6 +136,23 @@
      "engine": {
       "commit": "3b678d27f25e",
       "tree": "549a410d0eb5",
+      "dirty": []
+     }
+    },
+    {
+     "ts": "2026-12-27T06:11:20",
+     "status": "pass",
+     "failing_count": 0,
+     "total": 0,
+     "inputs": {
+      "rtl": "dir_text:aa4436b381bcec7f90468678cdd7f947f043ff26c9e6434a4f318d1428e1b97f",
+      "spec_yaml_sans_formal": "json_canonical_sans_formal:ec426c58dd9f2334b09759284010f4068e5638e331ac28be8742ab3fee1e7b69"
+     },
+     "strength": 1,
+     "job": null,
+     "engine": {
+      "commit": "6991cd7a762e",
+      "tree": "ae02be2404f3",
       "dirty": []
      }
     }
@@ -6182,9 +6199,9 @@
   "release": {
    "phase": "P8",
    "status": "pass",
-   "attempts": 45,
+   "attempts": 46,
    "last": {
-    "ts": "2026-12-27T06:06:17",
+    "ts": "2026-12-27T06:11:22",
     "status": "pass",
     "failing_count": 0,
     "total": 0,
@@ -6200,8 +6217,8 @@
     "strength": 0,
     "job": null,
     "engine": {
-     "commit": "9409c67a52bb",
-     "tree": "549a410d0eb5",
+     "commit": "6991cd7a762e",
+     "tree": "ae02be2404f3",
      "dirty": []
     }
    },
@@ -6862,6 +6879,28 @@
       "tree": "549a410d0eb5",
       "dirty": []
      }
+    },
+    {
+     "ts": "2026-12-27T06:11:22",
+     "status": "pass",
+     "failing_count": 0,
+     "total": 0,
+     "inputs": {
+      "rtl": "dir_text:aa4436b381bcec7f90468678cdd7f947f043ff26c9e6434a4f318d1428e1b97f",
+      "harden": "harden_signoff:3958ab3acd423e48b85f9be3ec09899216731c517f476a8c7b9e4752a7a21a8b",
+      "spec_yaml": "json_canonical:eae9fd7872690eb0e514d474efcdeebb394a182b69d63409517f672e0da2e2d9",
+      "tb": "dir_text:1a9e6faab6600130823e4ed8154e094fed3d16ebb98f4d6a474351cd134dddff",
+      "docs_info": null,
+      "license_file": null,
+      "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2"
+     },
+     "strength": 0,
+     "job": null,
+     "engine": {
+      "commit": "6991cd7a762e",
+      "tree": "ae02be2404f3",
+      "dirty": []
+     }
     }
    ]
   },
@@ -7496,25 +7535,25 @@
    "path": "spec/spec.yaml",
    "kind": "spec_yaml",
    "sha256": "json_canonical:eae9fd7872690eb0e514d474efcdeebb394a182b69d63409517f672e0da2e2d9",
-   "hashed": "2026-12-27T06:06:17"
+   "hashed": "2026-12-27T06:11:22"
   },
   "rtl": {
    "path": "rtl",
    "kind": "rtl",
    "sha256": "dir_text:aa4436b381bcec7f90468678cdd7f947f043ff26c9e6434a4f318d1428e1b97f",
-   "hashed": "2026-12-27T06:06:17"
+   "hashed": "2026-12-27T06:11:22"
   },
   "spec_yaml_sans_formal": {
    "path": "spec/spec.yaml",
    "kind": "spec_yaml_sans_formal",
    "sha256": "json_canonical_sans_formal:ec426c58dd9f2334b09759284010f4068e5638e331ac28be8742ab3fee1e7b69",
-   "hashed": "2026-12-27T06:01:28"
+   "hashed": "2026-12-27T06:11:20"
   },
   "tb": {
    "path": "tb",
    "kind": "tb",
    "sha256": "dir_text:1a9e6faab6600130823e4ed8154e094fed3d16ebb98f4d6a474351cd134dddff",
-   "hashed": "2026-12-27T06:06:17"
+   "hashed": "2026-12-27T06:11:22"
   },
   "holdout": {
    "path": "holdout",
@@ -7562,7 +7601,7 @@
    "path": "harden",
    "kind": "harden",
    "sha256": "harden_signoff:3958ab3acd423e48b85f9be3ec09899216731c517f476a8c7b9e4752a7a21a8b",
-   "hashed": "2026-12-27T06:06:17"
+   "hashed": "2026-12-27T06:11:22"
   },
   "cdc_waivers": {
    "path": "spec/cdc.yaml",
@@ -7574,7 +7613,7 @@
    "path": "${PDK_ROOT}/SOURCES",
    "kind": "pdk_version",
    "sha256": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
-   "hashed": "2026-12-27T06:06:17"
+   "hashed": "2026-12-27T06:11:22"
   },
   "pdk_liberty": {
    "path": "${PDK_ROOT}/libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib",
@@ -7628,13 +7667,13 @@
    "path": "docs/info.md",
    "kind": "docs_info",
    "sha256": null,
-   "hashed": "2026-12-27T06:06:17"
+   "hashed": "2026-12-27T06:11:22"
   },
   "license_file": {
    "path": "LICENSE",
    "kind": "license_file",
    "sha256": null,
-   "hashed": "2026-12-27T06:06:17"
+   "hashed": "2026-12-27T06:11:22"
   },
   "spec_yaml_sans_doc": {
    "path": "spec/spec.yaml",
@@ -9898,6 +9937,22 @@
    "gate": "release",
    "status": "pass",
    "attempt": 45,
+   "failing_count": 0
+  },
+  {
+   "ts": "2026-12-27T06:11:20",
+   "event": "gate",
+   "gate": "lint",
+   "status": "pass",
+   "attempt": 5,
+   "failing_count": 0
+  },
+  {
+   "ts": "2026-12-27T06:11:22",
+   "event": "gate",
+   "gate": "release",
+   "status": "pass",
+   "attempt": 46,
    "failing_count": 0
   }
  ]
