@@ -21,7 +21,7 @@
  "violations": [],
  "facts": {
   "attestation": "reports/checks.json",
-  "attestation_sha256": "3a4d8f7ce76a6d7e9d2630dbe714b8c062aad4e19d163856d89950620bf3388b",
+  "attestation_sha256": "ffb774d51ec72fbc03808ce6b0f899f9ace83c09363fcd8067c2cbecb8e6c376",
   "disposition": "gates-green",
   "waived": [],
   "tt_submission": {
@@ -56,7 +56,7 @@
     "librelane_pdk": "f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7",
     "tt_support_tools": "a329b99ef7e38e8c7953c06e2a02fb94bf67dbdd",
     "gds": "harden/runs/run/final/gds/tt_um_r2r_dac_digital.gds",
-    "gds_sha256": "435f8c78534d53e05a1304a5540fc06e00849abcda5581bb2e6e7cc6da2d50b7",
+    "gds_sha256": "1e0999db7a7e9cad6202df88195a6a227bf4d5d048f67e429b278cb8f10a5b1a",
     "lef": "harden/runs/run/final/lef/tt_um_r2r_dac_digital.lef",
     "lef_sha256": "56505371c45c847ad16c07e9ceb3008eafdaa7c96452368d110d630865f59024",
     "gl": "harden/runs/run/final/pnl/tt_um_r2r_dac_digital.pnl.v",
@@ -72,7 +72,7 @@
      "top_module": "tt_um_r2r_dac_digital",
      "pdk": "gf180mcuD",
      "gds_path": "gds/tt_um_r2r_dac_digital.gds",
-     "gds_sha256": "435f8c78534d53e05a1304a5540fc06e00849abcda5581bb2e6e7cc6da2d50b7",
+     "gds_sha256": "1e0999db7a7e9cad6202df88195a6a227bf4d5d048f67e429b278cb8f10a5b1a",
      "lef_path": "lef/tt_um_r2r_dac_digital.lef",
      "lef_sha256": "56505371c45c847ad16c07e9ceb3008eafdaa7c96452368d110d630865f59024",
      "verilog_path": "gl/tt_um_r2r_dac_digital.v",
@@ -85,7 +85,7 @@
     "pin": "a329b99ef7e38e8c7953c06e2a02fb94bf67dbdd",
     "upstream_ref": "main",
     "head": "18d837117bb87eb958fb0bd8702b498aed1652f7",
-    "generated_at": "2026-12-27T09:50:13+00:00",
+    "generated_at": "2026-12-27T11:02:16+00:00",
     "report": "reports/precheck_drift.json"
    },
    "signoff_tools": {
@@ -114,12 +114,12 @@
    {
     "kind": "engine_mixed",
     "file": "state.json",
-    "msg": "the gates ran on different engine code: 6894769a53d5 (commit f29d2e52b7b6): this release, cover; a9024b35c19a (commit d7156d758111): glsim"
+    "msg": "the gates ran on different engine code: 549a410d0eb5 (commit 9409c67a52bb): this release, lint; 6894769a53d5 (commit 56cd062f97f6): cover; a9024b35c19a (commit d7156d758111): glsim"
    },
    {
     "kind": "engine_unrecorded",
     "file": "state.json",
-    "msg": "these records don't name the engine code they ran on: cdc, drc, formal, harden, holdout, lec, lint, lvs, mutate, precheck, reset_indep, sim, spec_lint, synth, timing, xprop"
+    "msg": "these records don't name the engine code they ran on: cdc, drc, formal, harden, holdout, lec, lvs, mutate, precheck, reset_indep, sim, spec_lint, synth, timing, xprop"
    }
   ]
  },
@@ -134,10 +134,10 @@
  },
  "strength_at_start": 0,
  "engine": {
-  "commit": "f29d2e52b7b6",
-  "tree": "6894769a53d5",
+  "commit": "9409c67a52bb",
+  "tree": "549a410d0eb5",
   "dirty": []
  },
- "recorded_ts": "2026-12-27T04:51:35",
- "attempts": 42
+ "recorded_ts": "2026-12-27T06:06:18",
+ "attempts": 43
 }
