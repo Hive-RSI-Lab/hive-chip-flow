@@ -804,7 +804,7 @@ def test_copies_whose_widths_differ_are_counted(tmp_path, capsys):
     _, out, status = _cover(tmp_path, capsys, RTL_FSM_WIDTHS, TB_FSM_OUTSIDE)
     assert not [v for v in out["violations"]
                 if v["kind"].startswith("fsm_")], out
-    assert out["fsm_covered"] == out["fsm_total"] > 0
+    assert out["fsm_covered"] == out["fsm_total"] == 25
 
 
 @pytest.mark.slow
