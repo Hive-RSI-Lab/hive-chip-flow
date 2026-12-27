@@ -12,6 +12,9 @@ both gates. Routes to `review`.
 they find in the generator, and run `pex_sim` again. If a gate reads stale
 right after it passed, look at the changed input the finding names.
 
+A waiver in `reports/waivers.json` counts in place of a pass on the terms
+release uses. One that no longer holds is named in the finding.
+
 **Trap:** `--no-signoff` is for a harness that scores this gate alone on a
 scratch copy. Never use it to get a number for a layout you will keep:
-`gate.py` does not pass it, so such a run is not recorded.
+`gate.py` does not pass it, and `state.py record-gate` refuses such a result.

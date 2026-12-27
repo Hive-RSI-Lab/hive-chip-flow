@@ -9,11 +9,12 @@ Regenerates the GDS fresh (layout_gen.build(), same discipline as
 check_analog_drc.py/check_analog_lvs.py). A layout with an open gate or a
 short still extracts and still gives numbers, so before magic runs the
 workspace's state.json must hold a drc pass and an lvs pass that are fresh for
-this layout (signoff_gaps, release's own freshness rule); else the one finding
-is `pex_without_signoff`, naming each gate and what is wrong with its record.
-`--no-signoff` skips that for a harness that asks what this gate alone catches
-(faults.py, bench.py); gate.py never passes it, so a recorded result always
-has both. The report's `signoff` says which it was.
+this layout, or a waiver release would take in a pass's place (signoff_state,
+release's own rules); else the one finding is `pex_without_signoff`, naming
+each gate and what is wrong with its record. `--no-signoff` skips that for a
+harness that asks what this gate alone catches (faults.py, bench.py); gate.py
+never passes it and state.py refuses to record such a result, so a recorded
+result always has both. The report's `signoff` says which it was.
 
 Then it extracts the GDS with magic including
 parasitics - every capacitor down to 0 fF, and the wire resistance of
@@ -288,6 +289,7 @@ SCRIPTS = Path(__file__).resolve().parent
 ENGINE = SCRIPTS.parent
 sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(ENGINE / "lib"))
+import attest  # noqa: E402
 import checklib  # noqa: E402
 import corners as corners_mod  # noqa: E402
 import fieldref  # noqa: E402
@@ -1175,17 +1177,24 @@ def worst_by_measure(sweep: list[dict], bounds: list[dict],
 SIGNOFF_GATES = ("drc", "lvs")
 
 
-def signoff_gaps(ws: Path, block: str) -> dict[str, str]:
-    """What keeps the drc and lvs records in state.json from vouching for the
-    layout as it is now, by gate: empty when both are fresh passes. Read
-    after the rebuild, so the GDS hashed is the one about to be extracted."""
+def signoff_state(ws: Path, block: str) -> tuple[dict, dict]:
+    """(gaps, states). gaps: what keeps the drc and lvs records in state.json
+    from vouching for the layout as it is now, by gate; empty when each is a
+    fresh pass or carries a waiver a release would take. states: one line
+    per gate for the report. Read after the rebuild, so the GDS hashed is the
+    one about to be extracted."""
     path = ws / "state.json"
     data = checklib.load_json(path, "state.json") if path.is_file() else {}
     gates = {}
     # the gates run on state.json's own block, whatever --block says here
     if data.get("gates") and data.get("block") == block:
         gates = statelib.freshness_report(data, ws)["gates"]
-    gaps = {}
+    try:
+        waivers = attest.load_waivers(ws)
+    except ValueError as exc:
+        raise CheckError(str(exc)) from exc
+    gaps: dict[str, str] = {}
+    states: dict[str, str] = {}
     for name in SIGNOFF_GATES:
         got = gates.get(name)
         if got is None:
@@ -1201,7 +1210,22 @@ def signoff_gaps(ws: Path, block: str) -> dict[str, str]:
                 why.append("marked stale")
             gaps[name] = ("passed, but not on this layout and its inputs as "
                           f"they are now ({'; '.join(why) or 'no inputs'})")
-    return gaps
+        if name in gaps and got is not None:
+            # exactly what release takes in place of a pass, and why not
+            refused = []
+            for w in waivers:
+                if w.get("gate") != name:
+                    continue
+                refused = attest.waiver_problems(
+                    w, name, data["gates"][name], got)
+                if not refused:
+                    states[name] = f"waived: {w['reason']}"
+                    del gaps[name]
+                    break
+            if refused:
+                gaps[name] += "; " + "; ".join(refused)
+        states.setdefault(name, gaps.get(name, "fresh pass"))
+    return gaps, states
 
 
 def fresh_sim_pvt_results(ws: Path) -> list[dict] | None:
@@ -1728,8 +1752,8 @@ def _run(argv, partial: dict, signoff: dict):
 
     signoff["required"] = not args.no_signoff
     if not args.no_signoff:
-        gaps = signoff_gaps(ws, block)
-        signoff.update({g: gaps.get(g, "fresh pass") for g in SIGNOFF_GATES})
+        gaps, states = signoff_state(ws, block)
+        signoff.update(states)
         if gaps:
             rel = str(gds_path.relative_to(ws))
             return checklib.report(

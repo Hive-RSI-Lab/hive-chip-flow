@@ -198,6 +198,9 @@ On gate fail (exit 1, `failing` findings with `kind`/`file`/`module`):
    block (#588).
 
 6. Re-run the gate that failed with `--workspace` - every attempt records.
+   When that gate is pex_sim and the fix touched the layout, the netlist or
+   the sizing, run drc and lvs first: pex_sim refuses a layout with no fresh
+   pass of both (`pex_without_signoff`).
 7. A fixer that regressed: `state.py restore --workspace <ws> --label
    pre-fix-<gate>-a<attempt>`, mark the issue `escalated`, continue.
 8. Gate passes -> `--commit`, close the loop, proceed.

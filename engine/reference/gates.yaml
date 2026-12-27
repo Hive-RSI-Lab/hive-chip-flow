@@ -523,8 +523,10 @@ gates:
       # first). No block's spec used the knobs when this was added, so neither
       # row's strength changed.
       # A layout with no fresh drc and lvs pass in state.json is not extracted
-      # (pex_without_signoff). Release already needs both passes fresh, so no
-      # recorded pass a release can use turns into a fail: strength is unchanged.
+      # (pex_without_signoff), unless reports/waivers.json covers the gate and
+      # release would take that waiver. Release needs the same of both gates, so
+      # no recorded pass a release can use turns into a fail: strength is
+      # unchanged.
       phase: P5
       tool: pex_sim
       strength: 0

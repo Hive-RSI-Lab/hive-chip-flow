@@ -20,6 +20,7 @@ sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(ENGINE / "lib"))
 
 import check_pex_sim  # noqa: E402
+import checklib  # noqa: E402
 import gate  # noqa: E402
 import yaml as _yaml  # noqa: E402
 from checklib import CheckError  # noqa: E402
@@ -195,6 +196,60 @@ def test_a_layout_with_both_fresh_passes_is_extracted(signoff_ws):
     _record(signoff_ws, drc="pass", lvs="pass")
     with pytest.raises(_Extracted):
         check_pex_sim.run(["--workspace", str(signoff_ws)])
+
+
+def _waive(ws, name, **edits):
+    """A waiver for `name`'s last result, on the inputs as they are now."""
+    import attest
+    import statelib
+    data = json.loads((ws / "state.json").read_text(encoding="utf-8"))
+    current = statelib.freshness_report(data, ws)["gates"][name]
+    waiver = {"gate": name, "reason": "a known false error",
+              "approved_by": "rev",
+              "inputs_sha256": attest.waiver_inputs_sha256(
+                  current["current_inputs"]),
+              "checker_version": checklib.CHECKER_VERSION, **edits}
+    (ws / "reports").mkdir(exist_ok=True)
+    (ws / attest.WAIVERS_PATH).write_text(json.dumps([waiver]),
+                                          encoding="utf-8")
+
+
+def test_a_failing_drc_under_a_waiver_release_takes_is_extracted(signoff_ws):
+    _record(signoff_ws, drc="fail", lvs="pass")
+    _waive(signoff_ws, "drc")
+    assert check_pex_sim.signoff_state(signoff_ws, "mirror") == (
+        {}, {"drc": "waived: a known false error", "lvs": "fresh pass"})
+    with pytest.raises(_Extracted):
+        check_pex_sim.run(["--workspace", str(signoff_ws)])
+
+
+@pytest.mark.parametrize("edits, after, says", [
+    ({"approved_by": ""}, None, "missing approved_by"),
+    ({"expires": "2020-01-01"}, None, "expire"),
+    ({}, _edit_generator, "inputs changed"),
+])
+def test_a_waiver_release_refuses_does_not_let_pex_sim_run(
+        signoff_ws, tmp_path, edits, after, says):
+    _record(signoff_ws, drc="fail", lvs="pass")
+    _waive(signoff_ws, "drc", **edits)
+    if after:
+        after(signoff_ws)
+    code, payload = run_json(["--workspace", str(signoff_ws)], tmp_path,
+                             extra=())
+    assert code == 1
+    (v,) = payload["violations"]
+    assert v["kind"] == "pex_without_signoff" and "drc" in v["refs"]
+    assert says in v["msg"]
+
+
+def test_a_no_signoff_result_cannot_be_recorded(signoff_ws):
+    import state as state_mod
+    st = state_mod.State.load(signoff_ws / "state.json")
+    result = {"status": "pass", "facts": {"signoff": {"required": False}}}
+    with pytest.raises(CheckError, match="--no-signoff"):
+        st.record_gate("pex_sim", result)
+    result["facts"]["signoff"]["required"] = True
+    assert st.record_gate("pex_sim", result)
 
 
 def test_no_signoff_extracts_without_the_records(signoff_ws):
