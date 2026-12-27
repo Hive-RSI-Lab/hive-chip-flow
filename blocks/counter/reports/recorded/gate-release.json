@@ -21,7 +21,7 @@
  "violations": [],
  "facts": {
   "attestation": "reports/checks.json",
-  "attestation_sha256": "bc1bde058334305573e63c6f74904521af7bdc73bd79c9626304e834c2bf05b6",
+  "attestation_sha256": "d7af5f4393a98476c28be9b21b119af6b098dba618ac96917ca030c6d7ea7469",
   "disposition": "gates-green",
   "waived": [],
   "tt_submission": {
@@ -55,7 +55,7 @@
     "librelane_pdk": "f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7",
     "tt_support_tools": "a329b99ef7e38e8c7953c06e2a02fb94bf67dbdd",
     "gds": "harden/runs/run/final/gds/tt_um_ece298a_counter.gds",
-    "gds_sha256": "cf41f70d3a3e20c377e613c07c2d9b99f1719c97d855ffce6500524aa0ca1a77",
+    "gds_sha256": "5b3b6ba77c192ec6222cbef4954a5ce05c5f9dc91ebfe4bfb36ab2cb9ad0b53e",
     "lef": "harden/runs/run/final/lef/tt_um_ece298a_counter.lef",
     "lef_sha256": "0e02af726f19109d54f7e795d768f49e5e6ce57382d05816cc08dd3bc70f3855",
     "gl": "harden/runs/run/final/pnl/tt_um_ece298a_counter.pnl.v",
@@ -71,7 +71,7 @@
      "top_module": "tt_um_ece298a_counter",
      "pdk": "gf180mcuD",
      "gds_path": "gds/tt_um_ece298a_counter.gds",
-     "gds_sha256": "cf41f70d3a3e20c377e613c07c2d9b99f1719c97d855ffce6500524aa0ca1a77",
+     "gds_sha256": "5b3b6ba77c192ec6222cbef4954a5ce05c5f9dc91ebfe4bfb36ab2cb9ad0b53e",
      "lef_path": "lef/tt_um_ece298a_counter.lef",
      "lef_sha256": "0e02af726f19109d54f7e795d768f49e5e6ce57382d05816cc08dd3bc70f3855",
      "verilog_path": "gl/tt_um_ece298a_counter.v",
@@ -84,7 +84,7 @@
     "pin": "a329b99ef7e38e8c7953c06e2a02fb94bf67dbdd",
     "upstream_ref": "main",
     "head": "18d837117bb87eb958fb0bd8702b498aed1652f7",
-    "generated_at": "2026-12-27T04:12:17+00:00",
+    "generated_at": "2026-12-27T09:50:07+00:00",
     "report": "reports/precheck_drift.json"
    },
    "signoff_tools": {
@@ -111,9 +111,14 @@
   },
   "warnings": [
    {
+    "kind": "engine_mixed",
+    "file": "state.json",
+    "msg": "the gates ran on different engine code: 6894769a53d5 (commit f29d2e52b7b6): this release, cover; a9024b35c19a (commit d7156d758111): glsim"
+   },
+   {
     "kind": "engine_unrecorded",
     "file": "state.json",
-    "msg": "these records don't name the engine code they ran on: cdc, cover, drc, formal, fpga, harden, holdout, lec, lint, lvs, mutate, precheck, reset_indep, sim, spec_lint, synth, timing, xprop"
+    "msg": "these records don't name the engine code they ran on: cdc, drc, formal, fpga, harden, holdout, lec, lint, lvs, mutate, precheck, reset_indep, sim, spec_lint, synth, timing, xprop"
    }
   ]
  },
@@ -128,10 +133,10 @@
  },
  "strength_at_start": 0,
  "engine": {
-  "commit": "28d780f53a7e",
-  "tree": "a9024b35c19a",
+  "commit": "f29d2e52b7b6",
+  "tree": "6894769a53d5",
   "dirty": []
  },
- "recorded_ts": "2026-12-26T23:12:31",
- "attempts": 40
+ "recorded_ts": "2026-12-27T04:51:34",
+ "attempts": 44
 }

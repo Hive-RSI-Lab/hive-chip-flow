@@ -16,3 +16,8 @@ toggle in other states. Only the fsm count sees the abort arc.
 
 A transition no test can take (a guard the design makes unreachable) goes
 in `rtl/cover_exclude.yaml` with the label from the finding and a reason.
+
+**Several copies of one module** (an instance array, a generate loop) are
+counted together, as lines and conditions are: a transition only one copy
+takes counts for all of them. If the copies are driven differently, assert
+each copy's transitions in the tb.

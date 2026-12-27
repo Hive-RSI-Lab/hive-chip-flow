@@ -248,8 +248,8 @@ def test_fsm_skipped_transition_fails_naming_it(tmp_path, capsys):
 
 
 # #524: one 4-state machine. Written as an else-if chain per state
-# Verilator extracts no arc at all; as one ?: per state it extracts every
-# one.
+# Verilator extracts no arc at all (fsmlib counts them); as one ?: per
+# state it extracts every one.
 _FSM_HEAD = """\
 module top (input wire clk, input wire rst, input wire go, input wire stop,
             output reg [1:0] state);
@@ -296,32 +296,515 @@ async def test_takes_every_transition(dut):
 """
 
 
-@pytest.mark.slow
-def test_else_if_fsm_names_its_blind_states(tmp_path, capsys):
-    ws = make_ws(tmp_path, RTL_FSM_ELSE_IF)
-    (ws / "tb" / "test_top.py").write_text(TB_FSM_ALL_ARCS, encoding="utf-8")
-    check_cover.main(["--workspace", str(ws)])
-    out = json.loads(capsys.readouterr().out)
-    errors, infos = _errors_and_infos(out)
-    assert errors == {}, errors
-    assert out["fsm_pct"] == 100.0
-    assert gate.evaluate("cover", _cover_gate_row(), out)["status"] == "pass"
-    blind = [v for v in infos if v["kind"] == "fsm_arcs_not_seen"]
-    assert [v["states"] for v in blind] == [["DONE", "HOLD", "IDLE", "RUN"]]
+# the same suite without the one stop in RUN: RUN->IDLE is never taken
+TB_FSM_NO_ABORT = TB_FSM_ALL_ARCS.replace("(0, 1, 0), (1, 0, 1),", "")
 
-    # three states excluded with reasons: only RUN is still named
-    line = blind[0]["line"]
-    (ws / "rtl" / "cover_exclude.yaml").write_text("".join(
-        f"- file: top.v\n  line: {line}\n  label: {s}\n"
-        "  reason: arcs checked by assertions in tb\n"
-        for s in ("DONE", "HOLD", "IDLE")), encoding="utf-8")
+# `if (!stop)`: Verilator turns it round after it placed the two counters
+RTL_FSM_NEGATED = _FSM_HEAD + """\
+      IDLE: if (go) state <= RUN;
+      RUN: if (!stop) state <= DONE; else state <= IDLE;
+      DONE: if (!stop) state <= HOLD; else state <= HOLD;
+      HOLD: state <= IDLE;
+""" + _FSM_TAIL
+
+RTL_FSM_TWO_BLOCK = """\
+module top (input wire clk, input wire rst, input wire go, input wire stop,
+            output reg [1:0] state);
+  localparam IDLE = 2'd0, RUN = 2'd1, DONE = 2'd2, HOLD = 2'd3;
+  reg [1:0] nxt;
+  always @(posedge clk) if (rst) state <= IDLE; else state <= nxt;
+  always @* begin
+    nxt = state;
+    case (state)
+      IDLE: if (go) nxt = RUN;
+      RUN: if (stop) nxt = IDLE; else if (go) nxt = DONE; else nxt = DONE;
+      DONE: nxt = HOLD;
+      HOLD: nxt = IDLE;
+    endcase
+  end
+endmodule
+"""
+
+# RUN's other exit is computed, so nothing can count it
+RTL_FSM_COMPUTED = _FSM_HEAD + """\
+      IDLE: if (go) state <= RUN;
+      RUN: if (stop) state <= IDLE; else state <= state + 2'd1;
+      DONE: state <= HOLD;
+      HOLD: state <= IDLE;
+""" + _FSM_TAIL
+
+
+def _cover(tmp_path, capsys, rtl, tb):
+    ws = make_ws(tmp_path, rtl)
+    (ws / "tb" / "test_top.py").write_text(tb, encoding="utf-8")
     check_cover.main(["--workspace", str(ws)])
     out = json.loads(capsys.readouterr().out)
+    return ws, out, gate.evaluate("cover", _cover_gate_row(), out)["status"]
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("rtl", [
+    RTL_FSM_ELSE_IF, RTL_FSM_NEGATED, RTL_FSM_TWO_BLOCK],
+    ids=["else_if", "negated", "two_block"])
+def test_hidden_transition_never_taken_fails_naming_it(tmp_path, capsys, rtl):
+    # Verilator's own fsm coverage reads 100% on both suites
+    _, out, status = _cover(tmp_path / "all", capsys, rtl, TB_FSM_ALL_ARCS)
+    kinds = {v["kind"] for v in out["violations"]}
+    assert not {k for k in kinds if k.startswith("fsm_")}, out
+    # 4 states, the reset, and the 5 transitions out of them
+    assert (out["fsm_covered"], out["fsm_total"]) == (10, 10)
+    assert status == "pass", out
+
+    _, out, status = _cover(tmp_path / "skip", capsys, rtl, TB_FSM_NO_ABORT)
     errors, infos = _errors_and_infos(out)
-    assert errors == {}, errors
-    assert [(v["kind"], v["states"]) for v in infos] == [
-        ("fsm_arcs_not_seen", ["RUN"])]
+    assert "fsm_coverage_below_threshold" in errors, errors
+    assert [v["label"] for v in infos if v["kind"] == "fsm_arc_not_covered"] \
+        == ["top.state::RUN->IDLE"]
+    assert (out["fsm_covered"], out["fsm_total"]) == (9, 10)
+    assert status == "fail"
+
+
+@pytest.mark.slow
+def test_uncountable_transition_fails_until_excluded_with_a_reason(
+        tmp_path, capsys):
+    ws, out, status = _cover(tmp_path, capsys, RTL_FSM_COMPUTED,
+                             TB_FSM_ALL_ARCS)
+    errors, _ = _errors_and_infos(out)
+    assert set(errors) == {"fsm_arcs_not_seen"}, errors
+    blind = errors["fsm_arcs_not_seen"]
+    assert blind["states"] == ["RUN"]
+    assert status == "fail"
+
+    (ws / "rtl" / "cover_exclude.yaml").write_text(
+        f"- file: top.v\n  line: {blind['line']}\n  label: RUN\n"
+        "  reason: the computed exit has its own assertion in tb\n",
+        encoding="utf-8")
+    check_cover.main(["--workspace", str(ws)])
+    out = json.loads(capsys.readouterr().out)
+    assert _errors_and_infos(out)[0] == {}, out
     assert gate.evaluate("cover", _cover_gate_row(), out)["status"] == "pass"
+
+
+# four ways a jump can look taken, or be left out, when it is not. The suite
+# never raises stop, and raises go halfway.
+RTL_FSM_FOUR = """\
+module top (input wire clk, input wire rst, input wire go, input wire stop,
+            output reg [1:0] a, output reg [1:0] b, output reg [1:0] c,
+            output reg [1:0] d, output reg [1:0] n);
+  localparam IDLE = 2'd0, RUN = 2'd1, DONE = 2'd2, HOLD = 2'd3;
+  localparam [1:0] STEP = 2'd1;
+  localparam WAIT = 0, WORK = 1, OVER = 2;
+  always @(posedge clk)
+    if (rst) a <= IDLE;
+    else case (a)
+      IDLE: a <= RUN;
+      RUN: a <= DONE;
+      DONE, HOLD: if (go) a <= IDLE;
+    endcase
+  always @(posedge clk)
+    if (rst) b <= IDLE;
+    else begin
+      case (b)
+        IDLE: b <= RUN;
+        RUN: b <= DONE;
+        DONE: if (go) b <= HOLD; else b <= IDLE;
+        HOLD: b <= IDLE;
+      endcase
+      if (b == DONE && go) b <= IDLE;
+    end
+  task leave(input [1:0] s); c <= s; endtask
+  always @(posedge clk)
+    if (rst) c <= IDLE;
+    else case (c)
+      IDLE: c <= RUN;
+      RUN: if (stop) leave(IDLE); else leave(DONE);
+      DONE: c <= IDLE;
+      default: ;
+    endcase
+  always @(posedge clk)
+    if (rst) begin d <= WAIT; n <= 0; end
+    else case (d)
+      WAIT: begin n <= STEP; d <= WORK; end
+      WORK: if (stop) d <= WAIT; else begin n <= n + STEP; d <= OVER; end
+      OVER: d <= WAIT;
+      default: ;
+    endcase
+endmodule
+"""
+TB_FSM_FOUR = """\
+import cocotb
+from cocotb.clock import Clock
+from cocotb.triggers import ClockCycles
+
+@cocotb.test()
+async def test_runs(dut):
+    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
+    dut.go.value, dut.stop.value, dut.rst.value = 0, 0, 1
+    await ClockCycles(dut.clk, 2)
+    dut.rst.value = 0
+    await ClockCycles(dut.clk, 12)
+    dut.go.value = 1
+    await ClockCycles(dut.clk, 12)
+"""
+
+
+@pytest.mark.slow
+def test_a_jump_only_the_source_text_made_is_not_counted(tmp_path, capsys):
+    _, out, status = _cover(tmp_path, capsys, RTL_FSM_FOUR, TB_FSM_FOUR)
+    missed = {v["label"] for v in out["violations"]
+              if v["kind"] == "fsm_arc_not_covered"}
+    assert {
+        "top.a::HOLD->IDLE",      # DONE's branch, shared with HOLD
+        "top.b::DONE->HOLD",      # the write after the case wins
+        "top.d::WORK->WAIT",      # unsized names: Verilator finds no fsm
+    } <= missed, out
+    assert not any("STEP" in x for x in missed), missed
+    blind = {v["fsm"]: v["states"] for v in out["violations"]
+             if v["kind"] == "fsm_arcs_not_seen"}
+    # b's write after the case is for DONE alone
+    assert blind == {"top.b": ["DONE"], "top.c": ["RUN"]}
+    assert status == "fail"
+
+
+# forms an ordinary design uses, each machine with every transition taken but
+# one: a asks for RUN->IDLE only while the reset is on
+RTL_FSM_FORMS = """\
+module fsm__core (input wire clk, input wire rst, input wire go,
+                  input wire stop, output reg [1:0] state);
+  localparam IDLE = 2'd0, RUN = 2'd1, DONE = 2'd2, HOLD = 2'd3;
+  reg [1:0] state__n;
+  always @(posedge clk) if (rst) state <= IDLE; else state <= state__n;
+  always @* begin
+    state__n = state;
+    case (state)
+      IDLE: if (go) state__n = RUN;
+      RUN: if (stop) state__n = IDLE; else if (go) state__n = DONE;
+           else state__n = DONE;
+      DONE: state__n = HOLD;
+      HOLD: state__n = IDLE;
+    endcase
+  end
+endmodule
+module top (input wire clk, input wire rst, input wire go, input wire stop,
+            input wire halt, output reg [1:0] a, output reg [1:0] b,
+            output reg [1:0] c, output wire [1:0] d);
+  localparam IDLE = 2'd0, RUN = 2'd1, DONE = 2'd2, HOLD = 2'd3;
+  reg [1:0] a_n, c_n;
+  always @(posedge clk) if (rst) a <= IDLE; else a <= a_n;
+  always @* begin
+    a_n = a;
+    case (a)
+      IDLE: if (go) a_n = RUN;
+      RUN: if (halt) a_n = IDLE; else if (go) a_n = DONE; else a_n = DONE;
+      DONE: a_n = HOLD;
+      HOLD: a_n = IDLE;
+    endcase
+  end
+  always @(posedge clk)
+    if (rst) b <= IDLE;
+    else case (b)
+      IDLE: if (go) b <= RUN;
+      RUN: begin b <= DONE; if (stop) b <= IDLE; end
+      DONE: b <= HOLD;
+      HOLD: b <= IDLE;
+    endcase
+  always @(posedge clk or posedge rst) if (rst) c <= IDLE; else c <= c_n;
+  always @* begin
+    c_n = 2'bxx;
+    case (c)
+      IDLE: c_n = go ? RUN : IDLE;
+      RUN: case ({go, stop})
+             2'd0: c_n = DONE;
+             2'd1: c_n = IDLE;
+             2'd2: c_n = DONE;
+             2'd3: c_n = IDLE;
+           endcase
+      DONE: c_n = HOLD;
+      HOLD: c_n = IDLE;
+      default: c_n = 2'bxx;
+    endcase
+  end
+  fsm__core u (.clk(clk), .rst(rst), .go(go), .stop(stop), .state(d));
+endmodule
+"""
+TB_FSM_FORMS = """\
+import cocotb
+from cocotb.clock import Clock
+from cocotb.triggers import FallingEdge
+
+@cocotb.test()
+async def test_runs(dut):
+    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
+    for rst, go, stop, halt in [
+            (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 0),
+            (0, 0, 0, 0), (0, 1, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0),
+            (0, 0, 0, 0), (0, 1, 0, 0), (1, 0, 0, 1), (0, 0, 0, 0)]:
+        dut.rst.value, dut.go.value = rst, go
+        dut.stop.value, dut.halt.value = stop, halt
+        await FallingEdge(dut.clk)
+"""
+
+
+@pytest.mark.slow
+def test_ordinary_forms_count_and_a_reset_does_not_pass_for_a_jump(
+        tmp_path, capsys):
+    _, out, status = _cover(tmp_path, capsys, RTL_FSM_FORMS, TB_FSM_FORMS)
+    kinds = [(v["kind"], v.get("label")) for v in out["violations"]
+             if v["kind"].startswith("fsm_a")]
+    assert kinds == [("fsm_arc_not_covered", "top.a::RUN->IDLE")], out
+    # 4 machines of 4 states, a reset and 5 jumps, and c's IDLE->IDLE
+    assert (out["fsm_covered"], out["fsm_total"]) == (40, 41)
+    assert status == "fail"
+
+
+# in each, a flush or a reset lands on IDLE from DONE and the stop that would
+# take DONE there is never raised: r's flush reads a bit of a vector, u1's is
+# built into one variant only, f's comes before the case, so nothing tells it
+# from the jump. s leaves RUN from outside the case. e is 400 branches deep.
+_CHAIN = " else ".join(f"if (n == 9'd{i}) e <= DONE;" for i in range(400))
+RTL_FSM_FLUSHED = """\
+module kid #(parameter FL = 0) (input wire clk, input wire rst, input wire x,
+             input wire go, input wire stop, output reg [1:0] s);
+  localparam IDLE = 2'd0, RUN = 2'd1, DONE = 2'd2, HOLD = 2'd3;
+  always @(posedge clk) if (rst || (FL != 0 && x)) s <= IDLE;
+    else case (s)
+      IDLE: if (go) s <= RUN;
+      RUN, DONE: if (stop) s <= IDLE;
+                 else if (go) s <= (s == RUN) ? DONE : HOLD;
+      HOLD: s <= IDLE;
+    endcase
+endmodule
+module top (input wire clk, input wire rst, input wire go, input wire stop,
+            input wire x, output reg [1:0] r, output reg [1:0] f,
+            output reg [1:0] s, output reg [1:0] e, output reg [8:0] n,
+            output wire [3:0] k);
+  localparam IDLE = 2'd0, RUN = 2'd1, DONE = 2'd2, HOLD = 2'd3;
+  wire [1:0] ctl = {1'b0, x};
+  always @(posedge clk) if (rst) r <= IDLE; else if (ctl[0]) r <= IDLE;
+    else case (r)
+      IDLE: if (go) r <= RUN;
+      RUN, DONE: if (stop) r <= IDLE;
+                 else if (go) r <= (r == RUN) ? DONE : HOLD;
+      HOLD: r <= IDLE;
+    endcase
+  always @(posedge clk) if (rst) f <= IDLE;
+    else begin
+      if (x) f <= IDLE;
+      case (f)
+        IDLE: if (go) f <= RUN;
+        RUN, DONE: if (stop) f <= IDLE;
+                   else if (go) f <= (f == RUN) ? DONE : HOLD;
+        HOLD: f <= IDLE;
+      endcase
+    end
+  always @(posedge clk) if (rst) s <= IDLE;
+    else begin
+      case (s)
+        IDLE: if (go) s <= RUN;
+        RUN: if (go) s <= DONE;
+        DONE: s <= HOLD;
+        HOLD: s <= IDLE;
+      endcase
+      if (s == RUN && stop) s <= IDLE;
+    end
+  always @(posedge clk) if (rst) n <= 0; else n <= n + 9'd1;
+  always @(posedge clk) if (rst) e <= IDLE;
+    else case (e)
+      IDLE: e <= RUN;
+      RUN: CHAIN
+      DONE: if (stop) e <= HOLD; else e <= IDLE;
+      HOLD: e <= IDLE;
+    endcase
+  kid #(.FL(0)) u0 (.clk(clk), .rst(rst), .x(x), .go(go), .stop(stop),
+                    .s(k[1:0]));
+  kid #(.FL(1)) u1 (.clk(clk), .rst(rst), .x(x), .go(go), .stop(stop),
+                    .s(k[3:2]));
+endmodule
+""".replace("CHAIN", _CHAIN)
+TB_FSM_FLUSHED = """\
+import cocotb
+from cocotb.clock import Clock
+from cocotb.triggers import FallingEdge
+
+@cocotb.test()
+async def test_runs(dut):
+    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
+    for rst, go, stop, x in [
+            (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 1, 0, 0),
+            (0, 1, 0, 0), (0, 1, 0, 0), (0, 0, 0, 0), (0, 1, 0, 0),
+            (0, 1, 0, 0), (0, 0, 0, 1), (1, 0, 0, 0), (0, 0, 0, 0)]:
+        dut.rst.value, dut.go.value = rst, go
+        dut.stop.value, dut.x.value = stop, x
+        await FallingEdge(dut.clk)
+"""
+
+
+@pytest.mark.slow
+def test_a_flush_does_not_pass_for_a_jump_never_taken(tmp_path, capsys):
+    _, out, status = _cover(tmp_path, capsys, RTL_FSM_FLUSHED,
+                            TB_FSM_FLUSHED)
+    missed = {v["label"] for v in out["violations"]
+              if v["kind"] == "fsm_arc_not_covered"}
+    assert {f"top.{m}::DONE->IDLE" for m in ("r", "u0.s", "u1.s")} \
+        | {"top.e::DONE->HOLD", "top.e::HOLD->IDLE"} == missed, out
+    blind = {v["fsm"]: v["states"] for v in out["violations"]
+             if v["kind"] == "fsm_arcs_not_seen"}
+    assert blind == {"top.f": ["DONE", "RUN"], "top.s": ["RUN"]}
+    assert status == "fail"
+
+
+# u0 and u1 step on a divider of their own; h holds in RUN from outside the
+# case, which is no jump. a, b, c and d leave a state from outside the case.
+_FOUR = """\
+      case (S)
+        IDLE: if (go) S <= RUN;
+        RUN: if (go) S <= DONE;
+        DONE: S <= HOLD;
+        HOLD: S <= IDLE;
+      endcase"""
+_STEP = """\
+  always @(posedge clk) if (rst) S <= IDLE;
+    else begin
+      BEFORE
+CASE
+      AFTER
+    end
+"""
+
+
+def _step(name, before="", after=""):
+    return _STEP.replace("CASE", _FOUR).replace("BEFORE", before) \
+        .replace("AFTER", after).replace("S <=", f"{name} <=") \
+        .replace("(S)", f"({name})")
+
+
+RTL_FSM_OUTSIDE = """\
+module kid #(parameter DIV = 2) (input wire clk, input wire rst,
+             input wire go, input wire stop, output reg [1:0] s);
+  localparam IDLE = 2'd0, RUN = 2'd1, DONE = 2'd2, HOLD = 2'd3;
+  reg [3:0] cnt;
+  always @(posedge clk) if (rst) begin s <= IDLE; cnt <= 0; end
+    else if (cnt == DIV - 1) begin
+      cnt <= 0;
+      case (s)
+        IDLE: if (go) s <= RUN;
+        RUN: if (stop) s <= IDLE; else if (go) s <= DONE;
+        DONE: s <= HOLD;
+        HOLD: s <= IDLE;
+      endcase
+    end else cnt <= cnt + 4'd1;
+endmodule
+module top (input wire clk, input wire rst, input wire go, input wire stop,
+            input wire x, output reg [1:0] h, output reg [1:0] a,
+            output reg [1:0] b, output reg [1:0] c, output reg [1:0] d,
+            output reg [1:0] e, output wire [3:0] k);
+  localparam IDLE = 2'd0, RUN = 2'd1, DONE = 2'd2, HOLD = 2'd3;
+""" + _step("h", after="if (h == RUN && x) h <= h;") \
+    + _step("a", after="case (1'b1) a == RUN && x: a <= IDLE; "
+                       "default: ; endcase") \
+    + _step("b", after="if (x) b <= (b == RUN) ? IDLE : b;") \
+    + _step("c", before="c <= (c == RUN && x) ? IDLE : c;") \
+    + _step("d", after="if (d != IDLE && d[1] && x) d <= IDLE;") \
+    + _step("e", after="case ({e, x}) {RUN, 1'b1}: e <= IDLE; "
+                       "default: ; endcase") + """\
+  kid #(.DIV(2)) u0 (.clk(clk), .rst(rst), .go(go), .stop(stop), .s(k[1:0]));
+  kid #(.DIV(3)) u1 (.clk(clk), .rst(rst), .go(go), .stop(stop), .s(k[3:2]));
+endmodule
+"""
+TB_FSM_OUTSIDE = """\
+import cocotb
+from cocotb.clock import Clock
+from cocotb.triggers import FallingEdge
+
+@cocotb.test()
+async def test_runs(dut):
+    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
+    for rst, go, stop, clocks in [(1, 0, 0, 2), (0, 1, 0, 30), (0, 1, 1, 30)]:
+        dut.rst.value, dut.go.value = rst, go
+        dut.stop.value, dut.x.value = stop, 0
+        for _ in range(clocks):
+            await FallingEdge(dut.clk)
+"""
+
+
+@pytest.mark.slow
+def test_a_write_outside_the_case_is_named_and_a_divider_or_hold_is_not(
+        tmp_path, capsys):
+    _, out, status = _cover(tmp_path, capsys, RTL_FSM_OUTSIDE, TB_FSM_OUTSIDE)
+    blind = {v["fsm"]: v["states"] for v in out["violations"]
+             if v["kind"] == "fsm_arcs_not_seen"}
+    # which states a, d and e mean is not known: all but the target are named
+    assert blind == {"top.a": ["DONE", "HOLD", "RUN"], "top.b": ["RUN"],
+                     "top.c": ["RUN"], "top.d": ["DONE", "HOLD", "RUN"],
+                     "top.e": ["DONE", "HOLD", "RUN"]}, out
+    assert not [v for v in out["violations"]
+                if v["kind"] == "fsm_arc_not_covered"], out
+    # Verilator knows h, a, b, d and e: 4 states, a reset and 2 jumps each, and
+    # 2 more jumps are counted here. Of c it knows nothing, nor of kid: 4 jumps
+    # and 5 in each copy. A named state keeps the jumps that could be counted.
+    assert out["fsm_covered"] == out["fsm_total"] == 5 * 9 + 4 + 2 * 5
+    assert status == "fail"
+
+
+RTL_FSM_WIDTHS = """\
+module kid #(parameter DIV = 2) (input wire clk, input wire rst,
+             input wire go, input wire stop, input wire x,
+             output reg [1:0] s);
+  localparam IDLE = 0, RUN = 1, DONE = 2, HOLD = 3;
+  localparam CW = $clog2(DIV);
+  reg [CW-1:0] cnt;
+  always @(posedge clk) if (rst) begin s <= IDLE; cnt <= 0; end
+    else if (cnt == CW'(DIV - 1)) begin
+      cnt <= 0;
+      case (s)
+        IDLE: if (go) s <= RUN;
+        RUN: if (stop) s <= IDLE; else if (go) s <= DONE;
+        DONE: s <= HOLD;
+        HOLD: s <= IDLE;
+      endcase
+      if (x) s <= (s == IDLE) ? s : IDLE;
+    end else cnt <= cnt + 1'b1;
+endmodule
+module mode #(parameter MODE = "FAST", parameter DIV = 2) (input wire clk,
+              input wire rst, input wire go, input wire stop,
+              output reg [1:0] s);
+  localparam IDLE = 2'd0, RUN = 2'd1, DONE = 2'd2, HOLD = 2'd3;
+  reg [3:0] cnt;
+  reg [1:0] n;
+  always @(posedge clk) if (rst || cnt == 4'(DIV - 1)) cnt <= 0;
+    else cnt <= cnt + 4'd1;
+  always @(posedge clk) if (rst) s <= IDLE;
+    else if (MODE == "FAST" || cnt == 4'(DIV - 1)) s <= n;
+  always @* begin
+    n = s;
+    case (s)
+      IDLE: if (go) n = RUN;
+      RUN: if (stop) n = IDLE; else if (go) n = DONE;
+      DONE: n = HOLD;
+      HOLD: n = IDLE;
+    endcase
+  end
+endmodule
+module top (input wire clk, input wire rst, input wire go, input wire stop,
+            input wire x, output wire [7:0] k);
+  kid #(.DIV(2)) u0 (.clk(clk), .rst(rst), .go(go), .stop(stop), .x(x),
+                     .s(k[1:0]));
+  kid #(.DIV(5)) u1 (.clk(clk), .rst(rst), .go(go), .stop(stop), .x(x),
+                     .s(k[3:2]));
+  mode #(.MODE("FAST")) u2 (.clk(clk), .rst(rst), .go(go), .stop(stop),
+                            .s(k[5:4]));
+  mode #(.MODE("SLOWER"), .DIV(4'd5)) u3 (.clk(clk), .rst(rst), .go(go),
+                                          .stop(stop), .s(k[7:6]));
+endmodule
+"""
+
+
+@pytest.mark.slow
+def test_copies_whose_widths_differ_are_counted(tmp_path, capsys):
+    _, out, status = _cover(tmp_path, capsys, RTL_FSM_WIDTHS, TB_FSM_OUTSIDE)
+    assert not [v for v in out["violations"]
+                if v["kind"].startswith("fsm_")], out
+    assert out["fsm_covered"] == out["fsm_total"] == 25
 
 
 @pytest.mark.slow
@@ -432,7 +915,110 @@ def test_state_with_no_extracted_transition_is_named():
            _pt("fsm_arc", "top.s::A->B", 1, var="top.s", frm="A", to="B")]
     v, _ = check_cover.count_fsm_expr(pts, {"top.v"}, NO_EXCLUDES, 100.0, 90.0)
     assert [(x["kind"], x["severity"], x["states"]) for x in v] == [
-        ("fsm_arcs_not_seen", "info", ["B"])]
+        ("fsm_arcs_not_seen", "error", ["B"])]
+
+
+def test_only_an_uncountable_state_is_blind_once_the_tree_is_read():
+    pts = _blind_fsm(4)
+    every = {("top.s", x) for x in "ABCD"}
+    v, _ = check_cover.count_fsm_expr(pts, {"top.v"}, NO_EXCLUDES, 100.0,
+                                      90.0, every, {})
+    assert v == []
+    v, _ = check_cover.count_fsm_expr(pts, {"top.v"}, NO_EXCLUDES, 100.0,
+                                      90.0, every,
+                                      {("top.s", "C"): ("top.v", 3)})
+    assert [(x["kind"], x["severity"], x["states"]) for x in v] == [
+        ("fsm_arcs_not_seen", "error", ["C"])]
+
+
+def test_parse_branches_sums_line_and_branch_points_per_module(tmp_path):
+    dat = tmp_path / "coverage.dat"
+    dat.write_text(
+        "# SystemC::Coverage-3\n"
+        + _dat_line(3, f="rtl/top.v", l=7, n=9, page="v_branch/kid", o="if")
+        + _dat_line(2, f="rtl/top.v", l=7, n=9, page="v_branch/kid", o="if")
+        + _dat_line(4, f="rtl/top.v", l=8, n=9, page="v_line/kid__W2")
+        + _dat_line(5, f="rtl/top.v", l=9, n=9, page="v_toggle/kid"),
+        encoding="utf-8")
+    assert check_cover.parse_branches(dat) == {
+        ("kid", "top.v", 7, 9): 5, ("kid__W2", "top.v", 8, 9): 4}
+
+
+def test_a_jump_is_counted_on_its_own_side_and_no_more_than_was_seen():
+    import fsmlib
+    n = {("m", "t.v", 7, 9): 6, ("m", "t.v", 7, 10): 2,  # an if and its else
+         ("m", "t.v", 8, 5): 1}                          # an if alone
+    taken, other = ("t.v", 7, 9, 0), ("t.v", 7, 9, 1)
+    lone = ("t.v", 8, 5, 0)
+    own = {"after": False, "shared": set(), "loose": set()}
+
+    def count(ways, watched=99, **f):
+        return fsmlib._taken({**own, **f}, 0, ways, n, "m", watched)
+    assert count([({}, taken, False)]) == 6
+    assert count([({}, other, False)]) == 2
+    assert count([({}, taken, False), ({}, lone, False)]) == 7
+    # the branch ran, but the register never made the jump, or made it less
+    assert count([({}, taken, False)], 0) == 0
+    assert count([({}, taken, True)], 4) == 4
+    # no counter, or one the run did not write: what the register did
+    assert count([({}, None, False)], 3) == 3
+    assert count([({}, ("t.v", 99, 1, 0), False)], 3) == 3
+    # unless a write outside the case may go to the same state
+    assert count([({}, None, False)], 3, loose={None}) is None
+    assert count([({}, taken, False)], 4, loose={None}) == 4
+    assert count([({}, taken, False)], 4, loose={None}, shared={0}) is None
+
+
+def test_a_condition_that_cannot_be_written_down_is_none():
+    import fsmlib
+    ref = {"type": "VARREF", "name": "ck"}
+    mod = fsmlib._Module.__new__(fsmlib._Module)
+    mod.vars = {"ck": {}}
+    assert mod._render({"type": "NOT", "lhsp": [ref]}, set()) == "(~ck)"
+    assert mod._render({"type": "NOT", "lhsp": [ref]}, {"ck"}) is None
+    # a bit select, and a node with no operand at all
+    assert mod._render({"type": "SEL", "fromp": [ref]}, set()) is None
+    assert mod._render({}, set()) is None
+
+
+def test_each_parameterised_copy_keeps_its_own_condition():
+    import fsmlib
+    two, three = {"ran": "cnt == 1", "live": "1"}, {"ran": "cnt == 2",
+                                                    "live": "1"}
+    assert fsmlib._per_copy([({"W": "2"}, two), ({"W": "3"}, two)]) == two
+    got = fsmlib._per_copy([({"DIV": "2"}, two), ({"DIV": "3"}, three)])
+    assert got["ran"].count("DIV == ") == 2 and "||" in got["ran"]
+    # two copies the parameters do not tell apart: not known
+    assert fsmlib._per_copy([({"W": "2"}, two), ({"W": "2"}, three)]) == {}
+    assert fsmlib._per_copy([({}, two), ({}, three)]) == {}
+
+
+def test_a_condition_reads_the_register_in_a_way_that_is_known_or_not():
+    import fsmlib
+    s = {"type": "VARREF", "name": "s"}
+    idle = {"type": "NEQ", "lhsp": [s],
+            "rhsp": [{"type": "CONST", "name": "2'h0"}]}
+    bit = {"type": "SEL", "fromp": [s]}
+    assert not fsmlib._unread(idle, "s")
+    # false in state 0 by itself, and still unknown in the others
+    assert fsmlib._unread({"type": "LOGAND", "lhsp": [idle], "rhsp": [bit]},
+                          "s")
+
+
+def test_an_unwatched_jump_counts_only_from_a_branch_of_its_own():
+    import fsmlib
+    n, key = {("m", "t.v", 7, 9): 6}, ("t.v", 7, 9, 0)
+    own = {"after": False, "shared": set(), "loose": set()}
+
+    def count(f, *way):
+        return fsmlib._taken(f, 0, [({}, *way)], n, "m", None)
+    assert count(own, key, False) == 6
+    # unknown, never zero: a shared case item, a write after the case, a
+    # replaced assignment, no counter
+    assert count({**own, "shared": {0}}, key, False) is None
+    assert count({**own, "after": True}, key, False) is None
+    assert count(own, key, True) is None
+    assert count(own, None, False) is None
 
 
 def _blind_fsm(n_blind):
@@ -449,13 +1035,13 @@ def _blind_fsm(n_blind):
     return pts
 
 
-def test_blind_fsm_stays_info_and_excludes_by_state():
-    # #524: even a wholly blind machine stays info (the riscv reference's
-    # control FSM is), and adds nothing to the fsm tally
+def test_blind_fsm_fails_and_excludes_by_state():
+    # states whose transitions nothing accounts for add nothing to the fsm
+    # tally, so the finding itself has to fail the gate
     v, c = check_cover.count_fsm_expr(_blind_fsm(4), {"top.v"}, NO_EXCLUDES,
                                       100.0, 90.0)
     assert [(x["kind"], x["severity"], x["states"]) for x in v] == [
-        ("fsm_arcs_not_seen", "info", ["A", "B", "C", "D"])]
+        ("fsm_arcs_not_seen", "error", ["A", "B", "C", "D"])]
     assert c["fsm_pct"] == 100.0
 
     # a reasoned exclusion (line of the state, label the bare state) takes
@@ -465,7 +1051,7 @@ def test_blind_fsm_stays_info_and_excludes_by_state():
     v, c = check_cover.count_fsm_expr(_blind_fsm(3), {"top.v"}, ex,
                                       100.0, 90.0)
     assert [(x["kind"], x["severity"], x["states"]) for x in v] == [
-        ("fsm_arcs_not_seen", "info", ["B"])]
+        ("fsm_arcs_not_seen", "error", ["B"])]
     assert c["fsm_pct"] == 100.0
 
     # every blind state excluded: nothing to say
@@ -480,9 +1066,12 @@ def test_new_cover_kinds_route_to_testbench_with_a_remediation():
     rem = REPO / "skills" / "vde" / "reference" / "remediations"
     for kind in ("fsm_coverage_below_threshold", "expr_coverage_below_threshold",
                  "fsm_arc_not_covered", "fsm_state_not_covered",
-                 "expr_not_covered", "fsm_arcs_not_seen"):
+                 "expr_not_covered"):
         assert cluster_violations.FIXER_HINTS[kind] == "testbench", kind
         assert (rem / f"{kind}.md").is_file(), kind
+    # a transition nothing can count is fixed in the rtl, not the tests
+    assert cluster_violations.FIXER_HINTS["fsm_arcs_not_seen"] == "rtl"
+    assert (rem / "fsm_arcs_not_seen.md").is_file()
 
     for kind in ("requirement_cover_not_hit", "requirement_cover_label_missing",
                  "cover_point_not_hit"):

@@ -1,7 +1,7 @@
 {
  "skill": "vde",
  "block": "counter",
- "ts": "2026-12-26T23:12:29",
+ "ts": "2026-12-27T04:51:33",
  "pdk": {
   "name": "gf180mcuD",
   "open_pdks": "1689ac3f2dc763876eaf967227c7dfe831b031ae",
@@ -35,14 +35,14 @@
    "tool": "cover",
    "version": 1,
    "status": "pass",
-   "attempts": 6,
-   "ts": "2026-11-19T17:04:04",
+   "attempts": 10,
+   "ts": "2026-12-27T04:49:50",
    "inputs": {
     "rtl": "dir_text:aa4436b381bcec7f90468678cdd7f947f043ff26c9e6434a4f318d1428e1b97f",
     "tb": "dir_text:1a9e6faab6600130823e4ed8154e094fed3d16ebb98f4d6a474351cd134dddff",
     "holdout": "dir_text:fb8d89cdea7e2d1106319346a2079912521ca1f89a8834fa0b96f638b704cc21",
     "cover_points": null,
-    "spec_yaml": "json_canonical:eae9fd7872690eb0e514d474efcdeebb394a182b69d63409517f672e0da2e2d9"
+    "spec_yaml_sans_doc": "json_canonical_sans_doc:eae9fd7872690eb0e514d474efcdeebb394a182b69d63409517f672e0da2e2d9"
    },
    "reason": null
   },
@@ -389,7 +389,7 @@
    "librelane_pdk": "f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7",
    "tt_support_tools": "a329b99ef7e38e8c7953c06e2a02fb94bf67dbdd",
    "gds": "harden/runs/run/final/gds/tt_um_ece298a_counter.gds",
-   "gds_sha256": "cf41f70d3a3e20c377e613c07c2d9b99f1719c97d855ffce6500524aa0ca1a77",
+   "gds_sha256": "5b3b6ba77c192ec6222cbef4954a5ce05c5f9dc91ebfe4bfb36ab2cb9ad0b53e",
    "lef": "harden/runs/run/final/lef/tt_um_ece298a_counter.lef",
    "lef_sha256": "0e02af726f19109d54f7e795d768f49e5e6ce57382d05816cc08dd3bc70f3855",
    "gl": "harden/runs/run/final/pnl/tt_um_ece298a_counter.pnl.v",
@@ -405,7 +405,7 @@
     "top_module": "tt_um_ece298a_counter",
     "pdk": "gf180mcuD",
     "gds_path": "gds/tt_um_ece298a_counter.gds",
-    "gds_sha256": "cf41f70d3a3e20c377e613c07c2d9b99f1719c97d855ffce6500524aa0ca1a77",
+    "gds_sha256": "5b3b6ba77c192ec6222cbef4954a5ce05c5f9dc91ebfe4bfb36ab2cb9ad0b53e",
     "lef_path": "lef/tt_um_ece298a_counter.lef",
     "lef_sha256": "0e02af726f19109d54f7e795d768f49e5e6ce57382d05816cc08dd3bc70f3855",
     "verilog_path": "gl/tt_um_ece298a_counter.v",
@@ -418,7 +418,7 @@
    "pin": "a329b99ef7e38e8c7953c06e2a02fb94bf67dbdd",
    "upstream_ref": "main",
    "head": "18d837117bb87eb958fb0bd8702b498aed1652f7",
-   "generated_at": "2026-12-27T04:12:17+00:00",
+   "generated_at": "2026-12-27T09:50:07+00:00",
    "report": "reports/precheck_drift.json"
   },
   "signoff_tools": {
@@ -434,7 +434,7 @@
    }
   },
   "manifest": "release/manifest.json",
-  "manifest_sha256": "f3fac3e07a8c18a2088540ed8ab29e6365dff7186ce0ddb39714d04aed9c9402"
+  "manifest_sha256": "179638ae45fce81782af278d41639d93235fa12ee12f3906dad4e7e83e7a27a8"
  },
- "attestation_sha256": "bc1bde058334305573e63c6f74904521af7bdc73bd79c9626304e834c2bf05b6"
+ "attestation_sha256": "d7af5f4393a98476c28be9b21b119af6b098dba618ac96917ca030c6d7ea7469"
 }

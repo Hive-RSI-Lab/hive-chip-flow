@@ -133,17 +133,19 @@ gates:
     cover:
       phase: P4
       tool: cover
-      strength: 0
+      strength: 1
       fail_severities: [error]
       max_count: 0
       fault: "an unreachable state"
       description: >-
-        Line at or above 95%, toggle at or above 90%, every state machine
-        state and transition Verilator extracts (100%), and expression terms
-        at or above 90% on the DUT; exclusions carry reasons. Every SV
-        cover point a spec.yaml requirement names (cover: [LABEL]) is hit
-        by the visible tests. When holdout/ has tests, the tb+holdout
-        merged percentages are reported too, never judged.
+        Line at or above 95%, toggle at or above 90%, every state and
+        transition (100%) of a state machine that Verilator finds or that is
+        one `case` on its register with constant next states, and expression
+        terms at or above 90% on the DUT; exclusions carry reasons. A state of
+        these whose transitions cannot be counted fails until it is excluded
+        with one. Every SV cover point a spec.yaml requirement names (cover:
+        [LABEL]) is hit by the visible tests. When holdout/ has tests, the
+        tb+holdout merged percentages are reported too, never judged.
     reset_indep:
       phase: P4
       tool: reset_indep

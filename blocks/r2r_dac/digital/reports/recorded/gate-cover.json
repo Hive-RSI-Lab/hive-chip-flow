@@ -283,7 +283,7 @@
     "test_hold_keeps_captured_code": {
      "icarus": {
       "result": "pass",
-      "wall_s": 0.0
+      "wall_s": 0.001
      },
      "verilator": {
       "result": "pass",
@@ -293,7 +293,7 @@
     "test_ramp_all_codes_and_wrap": {
      "icarus": {
       "result": "pass",
-      "wall_s": 0.004
+      "wall_s": 0.009
      },
      "verilator": {
       "result": "pass",
@@ -303,11 +303,11 @@
     "test_random_mode_switching_against_model": {
      "icarus": {
       "result": "pass",
-      "wall_s": 0.07
+      "wall_s": 0.148
      },
      "verilator": {
       "result": "pass",
-      "wall_s": 0.039
+      "wall_s": 0.067
      }
     },
     "test_register_capture": {
@@ -337,38 +337,38 @@
      },
      "verilator": {
       "result": "pass",
-      "wall_s": 0.0
+      "wall_s": 0.001
      }
     },
     "test_sine_table_all_entries": {
      "icarus": {
       "result": "pass",
-      "wall_s": 0.004
+      "wall_s": 0.007
      },
      "verilator": {
       "result": "pass",
-      "wall_s": 0.001
+      "wall_s": 0.002
      }
     },
     "test_slow_prescale": {
      "icarus": {
       "result": "pass",
-      "wall_s": 0.009
+      "wall_s": 0.017
      },
      "verilator": {
       "result": "pass",
-      "wall_s": 0.004
+      "wall_s": 0.006
      }
     }
    },
    "runs": {
     "icarus": {
-     "wall_s": 0.8668,
-     "cpu_s": 0.864
+     "wall_s": 1.6768,
+     "cpu_s": 1.4528
     },
     "verilator": {
-     "wall_s": 5.5288,
-     "cpu_s": 12.0242
+     "wall_s": 3.0596,
+     "cpu_s": 2.5362
     }
    }
   }
@@ -378,9 +378,14 @@
   "tb": "dir_text:04af66bc6eb7fca3a2248c8ba77586ee3233d41be6fc978dfde7a7fb936be615",
   "holdout": "dir_text:f65967855cfae892ca16aceed451dd4323f7ed8ab336a3bc796d08c755f77a96",
   "cover_points": null,
-  "spec_yaml": "json_canonical:735b21a65d8c17b04ed8d5ffdcdff6568e85a93e4897d269f32f745cff7a2090"
+  "spec_yaml_sans_doc": "json_canonical_sans_doc:735b21a65d8c17b04ed8d5ffdcdff6568e85a93e4897d269f32f745cff7a2090"
  },
- "strength_at_start": 0,
- "recorded_ts": "2026-11-30T15:49:14",
- "attempts": 11
+ "strength_at_start": 1,
+ "engine": {
+  "commit": "56cd062f97f6",
+  "tree": "6894769a53d5",
+  "dirty": []
+ },
+ "recorded_ts": "2026-12-27T04:49:58",
+ "attempts": 15
 }
