@@ -28,6 +28,19 @@ import yamlio  # noqa: E402
 REAL_GATES = ENGINE / "reference" / "gates.yaml"
 
 
+@pytest.fixture(autouse=True)
+def every_gate_starts_at_zero(tmp_path, monkeypatch):
+    """These tests bump a gate from 0 and read what goes stale. The shipped
+    strengths move, so each test starts from the real table with them at 0."""
+    data = yamlio.safe_load(REAL_GATES.read_text(encoding="utf-8"))
+    for rows in data["gates"].values():
+        for row in rows.values():
+            row["strength"] = 0
+    p = tmp_path / "gates-at-zero.yaml"
+    p.write_text(yaml.safe_dump(data), encoding="utf-8")
+    monkeypatch.setattr(statelib, "DEFAULT_GATES", p)
+
+
 def make_ws(tmp_path: Path, skill="vde", block="counter8") -> Path:
     ws = tmp_path / "ws"
     state_mod.State.init(ws, skill, block)
@@ -43,8 +56,9 @@ def pass_every_gate(ws: Path, skill="vde", fail: str | None = None) -> None:
 
 
 def gates_with(tmp_path: Path, name: str, skill: str, gate: str, value) -> Path:
-    """A copy of the real gates.yaml with one row's strength set."""
-    data = yamlio.safe_load(REAL_GATES.read_text(encoding="utf-8"))
+    """A copy of the table in force with one row's strength set."""
+    data = yamlio.safe_load(
+        Path(statelib.DEFAULT_GATES).read_text(encoding="utf-8"))
     data["gates"][skill][gate]["strength"] = value
     p = tmp_path / name
     p.write_text(yaml.safe_dump(data), encoding="utf-8")
@@ -227,7 +241,8 @@ def test_an_engine_change_with_no_bump_leaves_it_fresh(tmp_path, monkeypatch):
     ws = make_ws(tmp_path)
     pass_every_gate(ws)
     before = freshness(ws)["gates"]
-    data = yamlio.safe_load(REAL_GATES.read_text(encoding="utf-8"))
+    data = yamlio.safe_load(
+        Path(statelib.DEFAULT_GATES).read_text(encoding="utf-8"))
     data["gates"]["vde"]["lint"]["fail_severities"] = ["error", "warning"]
     edited = tmp_path / "edited.yaml"
     edited.write_text(yaml.safe_dump(data), encoding="utf-8")

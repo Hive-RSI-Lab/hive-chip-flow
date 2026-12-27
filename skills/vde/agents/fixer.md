@@ -31,7 +31,7 @@ JSON out, exit 0/1/2. Keep output ASCII. **No web tools.**
 
 | domain | files you may edit | never |
 |---|---|---|
-| rtl | `rtl/*` (and `rtl/lint_allow.yaml` when a warning genuinely needs allowlisting, with a real reason) | `tb/*`, `formal/*`, `holdout/*` |
+| rtl | `rtl/*` (and `rtl/lint_allow.yaml` when a warning genuinely needs allowlisting, with a real reason, its `file`, and the `signal` it names or its `line`) | `tb/*`, `formal/*`, `holdout/*` |
 | testbench | `tb/*` | `rtl/*`, `formal/*`, `holdout/*` |
 | synth | `rtl/*` (a synth finding is almost always an RTL defect surfacing late - fix the source, never hand-edit a netlist) | the netlist itself |
 | harden | `harden/config.override.json` (a JSON object of LibreLane keys, merged last; CLOCK_PERIOD, tile/PDK and template DO-NOT-CHANGE keys are refused), or `rtl/*` per the finding | `harden/config.json` and `harden/info.yaml` (regenerated every run - an edit is lost), the GDS/netlist LibreLane produced |

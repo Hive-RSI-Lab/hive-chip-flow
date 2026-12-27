@@ -16,27 +16,30 @@ error (a bad literal `%Error:` line with no rule, never allowlist-able).
 
 Pass criteria (gates.yaml `lint` row): no errors; warnings only from an
 allowlist with reasons. The allowlist is `rtl/lint_allow.yaml` (optional; a
-list of `{rule, reason, file?, signal?, line?}`) - it lives inside rtl/ on purpose, not as a
-separate artifact kind, so the existing `rtl` dir_text hash already covers
-an allowlist edit (docs/design.md 1.6). A warning whose rule is not on the
-list is reported at severity "error" (gates.yaml's fail_severities is
-`[error]` for every M1-registered row, so an unlisted warning must be
-elevated to fail, not merely surfaced at "warning"); an allowlisted warning
-is downgraded to "info" (visible in the report, never counted). Fault this
-gate must catch: "an always @* missing an else (latch)" - verilator's own
-LATCH rule, live under plain -Wall, with no reason to allowlist it.
+list of `{rule, reason, file, signal or line}`) - it lives inside rtl/ on
+purpose, not as a separate artifact kind, so the existing `rtl` dir_text
+hash already covers an allowlist edit (docs/design.md 1.6). A warning whose
+rule is not on the list is reported at severity "error" (gates.yaml's
+fail_severities is `[error]` for every M1-registered row, so an unlisted
+warning must be elevated to fail, not merely surfaced at "warning"); an
+allowlisted warning is downgraded to "info" (visible in the report, never
+counted). Fault this gate must catch: "an always @* missing an else
+(latch)" - verilator's own LATCH rule, live under plain -Wall, with no
+reason to allowlist it.
 
-Waivers are narrow and go stale (#92a). An entry's optional `file` (the
-finding's path, e.g. `rtl/top.v`, or just its basename), `signal` (a name
-the warning quotes, e.g. verilator's "Signal is not used: 'x'") and `line`
-narrow it to the findings that match all of them as well as `rule`. A
-rule-only entry still works, but it waives that rule everywhere, so each
-one is reported as a `lint_broad_waiver` finding at "info" (visible, never
-counted). An entry that matched no finding at all is a `lint_stale_waiver`
-error: the warning it was written for is gone (or the entry never matched
-what it was meant to), and a stale waiver would silently cover the next,
-unrelated warning of that rule. An unknown key (a typo such as `singal`)
-is refused rather than read as a broader waiver.
+Waivers are narrow and go stale (#92a). An entry's `file` (the finding's
+path, e.g. `rtl/top.v`, or just its basename), `signal` (a name the warning
+quotes, e.g. verilator's "Signal is not used: 'x'") and `line` narrow it to
+the findings that match all of them as well as `rule`. An entry with no
+`file`, or with neither a `signal` nor a `line`, would also cover the next
+warning of that rule, which nobody has read, so it is a `lint_broad_waiver`
+error. So is one whose `signal` is quoted text that names nothing: the '='
+in every BLKSEQ message, or a type.
+An entry that matched no finding at all is a `lint_stale_waiver` error: the
+warning it was written for is gone (or the entry never matched what it was
+meant to), and a stale waiver would silently cover the next, unrelated
+warning of that rule. An unknown key (a typo such as `singal`) is refused
+rather than read as a broader waiver.
 
 Two more parsers read the same files after verilator (#91), because
 verilator alone lets through SystemVerilog the rest of the flow cannot use:
@@ -120,15 +123,51 @@ LINE_RE = re.compile(
 
 
 ALLOW_KEYS = {"rule", "reason", "file", "signal", "line"}
-QUOTED_RE = re.compile(r"'([^']+)'")
+# not the apostrophe in "Assign RHS's VARREF 'a'" or in "8'h3"
+QUOTED_RE = re.compile(r"(?<!\w)'([^']+)'")
+# IEEE 1800-2017 Annex B: the reserved words, none of which names a signal
+SV_KEYWORDS = """
+accept_on alias always always_comb always_ff always_latch and assert assign
+assume automatic before begin bind bins binsof bit break buf bufif0 bufif1
+byte case casex casez cell chandle checker class clocking cmos config const
+constraint context continue cover covergroup coverpoint cross deassign default
+defparam design disable dist do edge else end endcase endchecker endclass
+endclocking endconfig endfunction endgenerate endgroup endinterface endmodule
+endpackage endprimitive endprogram endproperty endsequence endspecify endtable
+endtask enum event eventually expect export extends extern final first_match
+for force foreach forever fork forkjoin function generate genvar global highz0
+highz1 if iff ifnone ignore_bins illegal_bins implements implies import incdir
+include initial inout input inside instance int integer interconnect interface
+intersect join join_any join_none large let liblist library local localparam
+logic longint macromodule matches medium modport module nand negedge nettype
+new nexttime nmos nor noshowcancelled not notif0 notif1 null or output package
+packed parameter pmos posedge primitive priority program property protected
+pull0 pull1 pulldown pullup pulsestyle_ondetect pulsestyle_onevent pure rand
+randc randcase randsequence rcmos real realtime ref reg reject_on release
+repeat restrict return rnmos rpmos rtran rtranif0 rtranif1 s_always
+s_eventually s_nexttime s_until s_until_with scalared sequence shortint
+shortreal showcancelled signed small soft solve specify specparam static
+string strong strong0 strong1 struct super supply0 supply1 sync_accept_on
+sync_reject_on table tagged task this throughout time timeprecision timeunit
+tran tranif0 tranif1 tri tri0 tri1 triand trior trireg type typedef union
+unique unique0 unsigned until until_with untyped use uwire var vectored
+virtual void wait wait_order wand weak weak0 weak1 while wildcard wire with
+within wor xnor xor
+""".split()
+# A signal's name as a tool prints it: plain, hierarchical, or an escaped
+# identifier (verilator drops the backslash: 'top.a+b'). Messages also quote
+# operators ('=', '<=') and keywords or types ('static', 'logic[7:0]'), the
+# same text for every finding of the rule.
+NAME_RE = re.compile(
+    r"(?!(?:" + "|".join(SV_KEYWORDS) + r")(?!\$?[\w.+-]))\S*[A-Za-z_]\S*")
 
 
 class Allowlist:
     """rtl/lint_allow.yaml's entries, each counting the findings it waived.
 
     `match` returns the waiving entry's reason (or None); `findings` then
-    reports the broad (rule-only) entries at info and the ones that matched
-    nothing at error. A plain `{rule: reason}` dict is accepted too (every
+    reports, as errors, the entries that are too broad and the ones that
+    matched nothing. A plain `{rule: reason}` dict is accepted too (every
     entry rule-only) for callers and tests that build one by hand.
     """
 
@@ -154,6 +193,7 @@ class Allowlist:
     def _signal_ok(want, msg):
         if want is None:
             return True
+        want = want.removeprefix("\\")
         for name in QUOTED_RE.findall(msg or ""):
             if name == want or name.rsplit(".", 1)[-1] == want:
                 return True
@@ -173,6 +213,13 @@ class Allowlist:
             return e["reason"]
         return None
 
+    @staticmethod
+    def _narrow(e):
+        return e.get("file") is not None and (
+            e.get("line") is not None
+            or bool(NAME_RE.fullmatch(
+                (e.get("signal") or "").removeprefix("\\"))))
+
     def findings(self):
         out = []
         for i, e in enumerate(self.entries):
@@ -186,12 +233,13 @@ class Allowlist:
                     f"{label} matches no lint finding: the warning it waived "
                     "is gone (or the entry never matched it); delete or "
                     "narrow it", "check_lint", line=None))
-            elif not where:
+            elif not self._narrow(e):
                 out.append(checklib.violation(
-                    "lint", "info", ALLOW_REL, None, "lint_broad_waiver", [],
-                    f"{label} waives every {e['rule']} warning in the design "
-                    f"({e['hits']} now); give it a file and signal (or line) "
-                    "so a new one is not silently covered", "check_lint",
+                    "lint", "error", ALLOW_REL, None, "lint_broad_waiver", [],
+                    f"{label} is too broad: it waives {e['hits']} "
+                    f"{e['rule']} warning(s) now and would hide a new one "
+                    "too; write one entry per warning, with its file and the "
+                    "signal it names (or its line)", "check_lint",
                     line=None))
         return out
 

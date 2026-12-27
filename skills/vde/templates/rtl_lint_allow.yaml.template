@@ -3,11 +3,11 @@
 # for this file on a LATCH finding specifically - allowlisting one is
 # almost never the right call). Every entry needs `rule` and `reason`;
 # check_lint.py refuses an entry missing either, it does not silently drop
-# it. Narrow it with `file` and `signal` (or `line`): a rule-only entry
-# waives that rule everywhere and is reported as `lint_broad_waiver`, and an
-# entry that matches no warning fails lint as `lint_stale_waiver`.
+# it. It also needs `file` and `signal` (or `line` when the warning names no
+# signal): an entry without them fails lint as `lint_broad_waiver`, and one
+# that matches no warning fails it as `lint_stale_waiver`.
 
 - rule: <VERILATOR_RULE_NAME>
   file: rtl/<file>.v
-  signal: <the name the warning quotes>
+  signal: <the signal the warning names>
   reason: <why this specific warning is not a defect here>

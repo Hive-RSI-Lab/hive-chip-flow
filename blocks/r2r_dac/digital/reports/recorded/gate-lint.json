@@ -29,7 +29,12 @@
   "rtl": "dir_text:860c50b565f75723f1b0e83db10b1d3a1344384904f2517c97529b5b50baee13",
   "spec_yaml_sans_formal": "json_canonical_sans_formal:9e9f14b5081707356099aa8748b81b20b2ff8b7da4f932d97d0083f497e6c127"
  },
- "strength_at_start": 0,
- "recorded_ts": "2026-11-30T15:39:03",
- "attempts": 12
+ "strength_at_start": 1,
+ "engine": {
+  "commit": "6991cd7a762e",
+  "tree": "ae02be2404f3",
+  "dirty": []
+ },
+ "recorded_ts": "2026-12-27T06:11:19",
+ "attempts": 14
 }

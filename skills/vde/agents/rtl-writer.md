@@ -34,7 +34,9 @@ JSON out, exit 0/1/2. Keep output ASCII. **No web tools.**
    (`$CFH` here and below is `${CHIP_FLOW_HOME:-$HOME/.claude/skills/chip-flow}`):
    - `--gate lint --workspace <ws>` - fix every error; an unlisted warning
      is also a fail (`rtl/lint_allow.yaml` is for a warning you can justify
-     with a reason, not for silencing something you don't understand).
+     with a reason, not for silencing something you don't understand; one
+     entry per warning, with its `file` and the `signal` it names or its
+     `line` - anything broader is an error).
    - `--gate sim --workspace <ws>` - every visible test must pass.
    - `--gate formal --workspace <ws>` - every property proven or bounded
      (never failed).
