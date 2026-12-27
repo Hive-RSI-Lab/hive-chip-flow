@@ -44,12 +44,20 @@ rather than read as a broader waiver.
 The list is the only place for a waiver. A directive in the RTL that tells a
 parser to keep quiet hides the warning before this script can read it, so
 nobody gives a reason and nothing goes stale. Each one is a
-`lint_off_comment` error, never allowlist-able, in the design files and in
-every file they include: verilator's `// verilator lint_off RULE` (either
-comment form) and a `lint_off` in a `` `verilator_config `` block, slang's
-`// slang lint_off NAME` (`default` hides even its errors) and
-`` `pragma diagnostic ignore=/warn= ``. The text is read as written, so a
-comment in a macro or in an `ifdef` branch no view builds counts too.
+`lint_off_comment` error, never allowlist-able, in the design files, in
+every other source or header under rtl/ and in every file they include:
+
+- verilator's `// verilator lint_off RULE` (either comment form), its
+  `public` comments (they hide UNUSEDSIGNAL) and any `` `verilator_config ``
+  block, which can do the same from a distance;
+- a `full_case` comment (`synopsys`, `verilator`, `cadence`, `pragma`): it
+  hides CASEINCOMPLETE, and synthesis then builds what simulation does not;
+- slang's `// slang lint_off NAME` (`default` hides even its errors) and
+  `` `pragma diagnostic `` with anything but `error=`, `fatal=`, push or pop.
+
+The text is read as written, so a comment in a macro or in an `ifdef` branch
+no view builds counts too. A signal with `unused` in its name also escapes
+UNUSEDSIGNAL; that is verilator's own convention and is left alone.
 
 Two more parsers read the same files after verilator (#91), because
 verilator alone lets through SystemVerilog the rest of the flow cannot use:
@@ -303,19 +311,24 @@ def collect_sources(ws: Path) -> list[Path]:
 TOKEN_RE = re.compile(
     r'"""(?:\\.|[^\\])*?"""|"(?:\\.|[^"\\\n])*"'
     r"|//[^\n]*|/\*.*?(?:\*/|\Z)|\\[^\s]+", re.S)
-# What verilator 5.052 and slang 11.0 obey: the tool's name opens the comment.
+# What verilator 5.052 and slang 11.0 obey, by experiment. The tool's name opens
+# the comment, and verilator needs no space after it. `full_case` hides
+# CASEINCOMPLETE and `public` hides UNUSEDSIGNAL; yosys obeys `full_case` too.
 OFF_COMMENT_RE = re.compile(
-    r"/[/*]\s*(?P<tool>verilator|slang)\s+lint_off\b(?P<what>[^*]*)", re.I)
+    r"/[/*]\s*(?:verilator\s*(?:lint_off|public)|slang\s+lint_off"
+    r"|(?:verilator|synopsys|cadence|pragma|ambit\s+synthesis)\s*full_case\b)",
+    re.I)
 CONFIG_RE = re.compile(r"`verilator_config\b")
-CONFIG_OFF_RE = re.compile(r"(?<![\w$`.])lint_off\b[^\n;]*")
+PRAGMA_RE = re.compile(r"`pragma\b(?P<rest>[^\n]*)")
 # `error=`/`fatal=` make slang stricter and push/pop change nothing alone.
-PRAGMA_OFF_RE = re.compile(r"`pragma\b[^\n]*?\b(?:ignore|warn)\s*=[^\n]*")
+PRAGMA_STRICT = {"diagnostic", "error", "fatal", "push", "pop"}
 ANGLE_INCLUDE_RE = re.compile(r"`include\s*<([^>\n]+)>")
+RTL_SUFFIXES = {".v", ".sv", ".vh", ".svh"}
 
 
 def _included(ws: Path, path: Path, names) -> list[Path]:
-    """The files among `names` that exist, looked up where the parsers look:
-    the workspace they run in, then beside the including file."""
+    """The files among `names` that exist in the workspace the parsers run in
+    or beside the including file: both, as verilator and slang may differ."""
     found = []
     for name in names:
         for base in (ws, path.parent):
@@ -323,49 +336,57 @@ def _included(ws: Path, path: Path, names) -> list[Path]:
                 hit = (base / name).resolve()
                 if hit.is_file():
                     found.append(hit)
-                    break
             except (OSError, ValueError):   # a string that is no path
                 continue
     return found
 
 
+def _pragma_hides(rest: str) -> bool:
+    """Whether a `pragma line (strings blanked) can lower slang's findings.
+    A word it does not know may be a macro's argument, so it counts."""
+    words = re.findall(r"\w+", rest)
+    if "`" in rest:
+        return True
+    if not words or words[0] == "protect":
+        return False
+    return (words[0] == "diagnostic" and not PRAGMA_STRICT.issuperset(words)
+            or not {"ignore", "warn"}.isdisjoint(words))
+
+
 def lint_off_findings(ws: Path, files: list[Path]) -> list[dict]:
-    """One `lint_off_comment` per directive in `files`, and in what they
-    include, that hides a parser's finding. Any string that names an existing
-    file counts as an include, because a macro can hold the name."""
+    """One `lint_off_comment` per directive that hides a parser's finding, in
+    `files`, in every other source or header under rtl/, and in what they
+    include. Any string that names an existing file counts as an include,
+    because a macro can hold the name."""
     root = ws.resolve()
-    queue = [f.resolve() for f in files]
-    seen, texts = set(queue), []
+    queue = list(dict.fromkeys(
+        f.resolve() for f in [*files, *sorted(
+            p for p in (root / "rtl").rglob("*")
+            if p.suffix in RTL_SUFFIXES and p.is_file())]))
+    seen, violations = set(queue), []
     for path in queue:                      # grows while it is walked
-        text = path.read_text(encoding="utf-8", errors="replace")
-        texts.append((path, text))
-        names = [t.strip('"') for t in TOKEN_RE.findall(text)
-                 if t.startswith('"')] + ANGLE_INCLUDE_RE.findall(text)
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:                     # the parsers can't read it either
+            continue
+        tokens = list(TOKEN_RE.finditer(text))
+        names = [t.group().strip('"`') for t in tokens
+                 if t.group().startswith('"')] + ANGLE_INCLUDE_RE.findall(text)
         for hit in _included(root, path, names):
             if hit not in seen:
                 seen.add(hit)
                 queue.append(hit)
 
-    # comments and strings blanked, every offset and line kept
-    code = {path: TOKEN_RE.sub(
-        lambda m: re.sub(r"[^\n]", " ", m.group()), text)
-        for path, text in texts}
-    config = any(CONFIG_RE.search(c) for c in code.values())
-    violations = []
-    for path, text in texts:
-        hits = []
-        for m in TOKEN_RE.finditer(text):
-            off = OFF_COMMENT_RE.match(m.group())
-            if off:
-                what = " ".join(off["what"].split())
-                hits.append((m.start(), f"a '{off['tool'].lower()} lint_off"
-                             f"{' ' + what if what else ''}' comment"))
-        hits += [(m.start(), "a `pragma diagnostic that lowers slang's "
-                  "findings") for m in PRAGMA_OFF_RE.finditer(code[path])]
-        if config:
-            hits += [(m.start(), f"'{' '.join(text[m.start():m.end()].split())}"
-                      "' in a `verilator_config block")
-                     for m in CONFIG_OFF_RE.finditer(code[path])]
+        # comments and strings blanked, every offset and line kept
+        code = TOKEN_RE.sub(
+            lambda m: re.sub(r"[^\n]", " ", m.group()), text)
+        hits = [(t.start(), f"the comment '{' '.join(t.group().split())[:80]}'")
+                for t in tokens if OFF_COMMENT_RE.match(t.group())]
+        hits += [(m.start(), "a `pragma that can lower slang's findings")
+                 for m in PRAGMA_RE.finditer(code)
+                 if _pragma_hides(m["rest"])]
+        hits += [(m.start(), "a `verilator_config block")
+                 for m in CONFIG_RE.finditer(code)]
         name = Path(os.path.relpath(path, root)).as_posix()
         violations += [checklib.violation(
             "lint", "error", name, None, "lint_off_comment", [],
