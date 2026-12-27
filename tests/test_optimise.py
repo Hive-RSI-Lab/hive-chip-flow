@@ -28,7 +28,6 @@ sys.path.insert(0, str(ENGINE / "lib"))
 
 import optimise  # noqa: E402
 import sim_run  # noqa: E402
-import checklib  # noqa: E402
 from checklib import CheckError  # noqa: E402
 
 import pytest  # noqa: E402
@@ -369,31 +368,91 @@ def test_no_full_corner_pass_writes_nothing(tmp_path, monkeypatch):
     assert last[-1] == "on disk, full corner set" and last[-2] == "False"
 
 
-def test_bench_text_violation_says_no_sizing_can_clear_it():
-    # issue #561: the comparator bench's tran_step_coarse warning, read from
-    # the bench text, failed sim_pvt for every sizing, and the remediation
-    # said to search harder. With only bench-text violations left it must
-    # say no sizing can clear them; mixed with a measure, it keeps "search
-    # harder" and still names the bench-text ones.
-    coarse = checklib.violation("sim_pvt", "warning", "tb/cmp_tb.cir", None,
-                                "tran_step_coarse", [], "coarse", "sim_run")
-    measure = checklib.violation("sim_pvt", "error", "tb/cmp_tb.cir", None,
-                                 "bound_violated", ["ss"], "low", "sim_run")
-    only = optimise.no_pass_remediation([coarse, dict(coarse)], ["tt", "ss"],
-                                        "sizing/sizing.yaml")
-    assert only["sizing_cannot_clear"] == ["tb/cmp_tb.cir: tran_step_coarse"]
-    assert "no sizing can pass" in only["remediation"]
-    assert "Search harder" not in only["remediation"]
-    mixed = optimise.no_pass_remediation([coarse, measure], ["tt", "ss"],
-                                         "sizing/sizing.yaml")
-    assert mixed["sizing_cannot_clear"] == ["tb/cmp_tb.cir: tran_step_coarse"]
-    assert "Search harder" in mixed["remediation"]
-    assert "tb/cmp_tb.cir: tran_step_coarse" in mixed["remediation"]
-    plain = optimise.no_pass_remediation([measure], ["tt"], "s.yaml")
-    assert "sizing_cannot_clear" not in plain
-    assert "Search harder" in plain["remediation"]
-    assert set(sim_run.BENCH_TEXT_KINDS) >= {"tran_step_coarse",
-                                             "passive_corner_unselected"}
+def _tran_ws(tmp_path: Path, tran: str, measure: str = "") -> Path:
+    """make_ws's bench with a 100 ps source edge and the given tran line."""
+    ws = make_ws(tmp_path)
+    (ws / "tb" / "widget_tb.cir").write_text(BENCH_TEMPLATE.replace(
+        ".control\nop\n",
+        "vclk clk 0 pulse(0 3.3 5n 100p 100p 5n 20n)\n"
+        f".control\n{tran}\n{measure}"), encoding="utf-8")
+    return ws
+
+
+@pytest.mark.parametrize("measure, severity", [
+    ("", "warning"), ("meas tran y MAX v(clk)\n", "error")])
+def test_coarse_bench_is_refused_before_the_first_simulation(
+        tmp_path, monkeypatch, capsys, measure, severity):
+    # issue #561: a bench's tran_step_coarse finding failed sim_pvt for
+    # every sizing, and the search ran to its end to write no winner.
+    ws = _tran_ws(tmp_path, "tran 1n 100n", measure)
+    optimise.run_start(["--workspace", str(ws), "--target", "sizing/sizing.yaml"])
+    decks = tmp_path / "decks.log"
+    monkeypatch.setattr(sim_run, "EDA_BIN",
+                        make_identity_fake_eda(tmp_path, log=decks))
+    sizing = (ws / "sizing" / "sizing.yaml").read_bytes()
+    kept = ws / "log" / "sim" / "earlier.log"
+    kept.parent.mkdir(parents=True)
+    kept.write_text("the gate's own last run", encoding="utf-8")
+
+    rc = optimise.main(["numeric", "--workspace", str(ws), "--seed", "1"])
+    payload = json.loads(capsys.readouterr().out)
+
+    assert rc == 1 and payload["status"] == "violations"
+    assert payload["refused"] == "sizing_cannot_clear"
+    assert payload["sizing_cannot_clear"] == [
+        "tb/widget_tb.cir: tran_step_coarse"]
+    assert [v["severity"] for v in payload["full_corner_violations"]] == [severity]
+    assert payload["trials"] == 0 and payload["written"] is False
+    assert "Search harder" not in payload["remediation"]
+    assert not decks.exists()  # no deck was ever handed to ngspice
+    assert (ws / optimise.TSV_PATH).read_text().splitlines() == [
+        "\t".join(optimise.TSV_FIELDS)]
+    assert (ws / "sizing" / "sizing.yaml").read_bytes() == sizing
+    assert kept.exists()
+
+
+def test_the_same_bench_with_a_fine_step_writes_a_winner(tmp_path, monkeypatch):
+    ws = _tran_ws(tmp_path, "tran 1n 100n 0 2p", "meas tran y MAX v(clk)\n")
+    optimise.run_start(["--workspace", str(ws), "--target", "sizing/sizing.yaml"])
+    monkeypatch.setattr(sim_run, "EDA_BIN", make_identity_fake_eda(tmp_path))
+    payload, _ = optimise.run_numeric(
+        ["--workspace", str(ws), "--popsize", "8", "--maxiter", "20",
+         "--seed", "1"])
+    assert payload["status"] == "pass", payload
+    assert payload["written"] is True and "refused" not in payload
+    assert 0.9 <= _x_on_disk(ws) <= 1.1
+
+
+def test_no_shipped_bench_is_refused_before_simulating(tmp_path):
+    """Every analog block and corpus rung with a sizing file. Only the
+    comparator is refused: its offset bench keeps a coarse step on purpose
+    (the bench's comment says why)."""
+    import check_sim_pvt
+    eda = make_identity_fake_eda(tmp_path)
+    found, seen = {}, []
+    for sizing in sorted([*REPO.glob("blocks/*/analog/sizing/sizing.yaml"),
+                          *REPO.glob("corpus/ade/*/sizing/sizing.yaml")]):
+        src = sizing.parents[1]
+        name = str(src.relative_to(REPO))
+        ws = tmp_path / name.replace("/", "_")
+        for sub in ("netlist", "tb", "sizing"):
+            shutil.copytree(src / sub, ws / sub)
+        (ws / "spec").mkdir()
+        spec = src / "spec" / "spec.yaml"
+        shutil.copy2(spec if spec.exists() else src / "spec.yaml",
+                     ws / "spec" / "spec.yaml")
+        if (src / "state.json").exists():
+            shutil.copy2(src / "state.json", ws / "state.json")
+        result, _ = check_sim_pvt.sweep(ws, eda_bin=eda, simulate=False)
+        assert result["results"] == [] and not (ws / "log").exists()
+        seen.append(name)
+        if result["violations"]:
+            found[name] = [(v["file"], v["kind"], v["severity"])
+                           for v in result["violations"]]
+    assert {"blocks/pll/analog", "blocks/r2r_dac/analog",
+            "corpus/ade/comparator"} <= set(seen)
+    assert found == {"corpus/ade/comparator": [
+        ("tb/comparator_offset_tb.cir", "tran_step_coarse", "warning")]}
 
 
 def test_every_kth_kept_trial_runs_the_full_corner_set(tmp_path, monkeypatch):

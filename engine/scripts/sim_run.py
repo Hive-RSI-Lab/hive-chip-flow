@@ -96,11 +96,6 @@ SCRIPT = "sim_run"
 EDA_BIN = REPO / "bin" / "eda"
 DEFAULT_TIMEOUT = 60.0
 MAX_BENCH_TIMEOUT = 3600.0
-# Violation kinds read from a bench's text or the spec's scoping, never
-# from a simulated measure: no sizing can clear one (optimise.py says so
-# rather than telling the agent to search harder - issue #561).
-BENCH_TEXT_KINDS = frozenset({"passive_corner_unselected", "tran_step_coarse",
-                              "sim_bench_not_run", "sim_bound_not_swept"})
 BENCH_TIMEOUT_RE = re.compile(r"^\*\s*sim_timeout_s\s*[:=]\s*(\S+)", re.M | re.I)
 STATIC_RAMP_RE = re.compile(r"^\*\s*static_ramp_codes\s*[:=]\s*(\d+)\b", re.M | re.I)
 TONE_RE = re.compile(r"^\*\s*tone\s*:(.*)$", re.M | re.I)
@@ -477,7 +472,8 @@ def run_workspace_benches(ws: Path, eda_bin: Path | None = None,
                           refuse_unswept: bool = False,
                           sizing: dict | None = None,
                           pool=None, threads: int | None = None,
-                          t_root: Path | None = None) -> dict:
+                          t_root: Path | None = None,
+                          simulate: bool = True) -> dict:
     """Run every tb/*.cir with a bounds sidecar at every requested corner
     (default: corners.py's default_corners()) - `corners` passes the corner
     dicts themselves (a spec's grid has names corners.yaml never lists),
@@ -498,7 +494,10 @@ def run_workspace_benches(ws: Path, eda_bin: Path | None = None,
     simulations and returns fn's results in task order (default: one after
     another), `threads` is each one's OpenMP limit, `t_root` eda_bin's
     toolchain root when a caller that runs this hundreds of times has asked
-    for it once (default: asked here). Returns {top,
+    for it once (default: asked here). simulate=False stops before the
+    first simulation: `results` is empty, nothing in `out_subdir` is
+    touched, and `violations` holds what was read from the benches, the
+    netlist and the spec alone, which no sizing changes. Returns {top,
     corners, results: [run_bench_at_corner() dicts], not_scored: [{bench,
     corner, reason}], out_of_scope: [{bench, scored_at}], violations:
     [flattened]}."""
@@ -523,7 +522,8 @@ def run_workspace_benches(ws: Path, eda_bin: Path | None = None,
         corner_list = corners_mod.default_corners(corners_data)
 
     out_dir = ws / out_subdir
-    shutil.rmtree(out_dir, ignore_errors=True)
+    if simulate:
+        shutil.rmtree(out_dir, ignore_errors=True)
     passives = corners_mod.passive_devices(
         netlist_path.read_text(encoding="utf-8", errors="replace"))
 
@@ -683,14 +683,17 @@ def run_workspace_benches(ws: Path, eda_bin: Path | None = None,
                 f"spec's corner set",
                 "sim_run"))
 
-    def simulate(sim: tuple) -> dict:
+    def run_one(sim: tuple) -> dict:
         name, text, bounds, subs, corner, condition = sim
         return run_bench_at_corner(
             eda_bin, name, text, bounds, subs, corner, out_dir, timeout,
             check=check, condition=condition, threads=threads)
 
-    results = pool(sims, simulate) if pool else [simulate(s) for s in sims]
-    if not results and not not_run:
+    if not simulate:
+        results = []
+    else:
+        results = pool(sims, run_one) if pool else [run_one(s) for s in sims]
+    if not sims and not not_run:
         # every bench is out of scope here: the gate scored nothing
         not_run.append(checklib.violation(
             check, "error", "tb/", None, "sim_bench_not_run", [],

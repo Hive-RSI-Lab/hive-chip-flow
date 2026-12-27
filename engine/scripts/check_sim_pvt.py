@@ -62,11 +62,14 @@ DEFAULT_TIMEOUT = 60.0
 
 def sweep(ws: Path, timeout: float | None = None,
           sizing: dict | None = None, eda_bin: Path | None = None,
-          out_subdir: str = "log/sim") -> tuple[dict, list[dict]]:
+          out_subdir: str = "log/sim",
+          simulate: bool = True) -> tuple[dict, list[dict]]:
     """The gate's own run: every bench over the spec's sweep, as
     (sim_run.run_workspace_benches result, recorded scope-outs). optimise.py
     gates a sizing search's winner through this same call, with `sizing` a
-    candidate it has not written yet (default: sizing/sizing.yaml)."""
+    candidate it has not written yet (default: sizing/sizing.yaml), and asks
+    with simulate=False for what this gate would report without running
+    ngspice at all."""
     corner_list, scoped_out = sim_run.spec_sweep(ws)
     timeout = speclib.sim_timeout(
         speclib.load_spec(ws / "spec" / "spec.yaml"), "sim_pvt", timeout,
@@ -74,7 +77,7 @@ def sweep(ws: Path, timeout: float | None = None,
     result = sim_run.run_workspace_benches(
         ws, eda_bin=eda_bin, corners=corner_list, timeout=timeout,
         check="sim_pvt", refuse_unswept=True, sizing=sizing,
-        out_subdir=out_subdir)
+        out_subdir=out_subdir, simulate=simulate)
     return result, scoped_out
 
 

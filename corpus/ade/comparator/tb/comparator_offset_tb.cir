@@ -44,8 +44,8 @@ vhalf vid vmid 0.5m
 * CI's cap. At 2 ps (edge/25) vin_offset moved under 1.3 uV at tt, ss and ff
 * (-240.1, -139.6, -301.9 uV against -241.0, -140.2, -303.2 at 10 ps) for
 * 5x the run time (2026-11-28, #561). So sim_run warns tran_step_coarse
-* here, xsim is what settles it, and optimise.py reports the warning as
-* one no sizing can clear.
+* here, xsim is what settles it, and optimise.py stops at the warning before
+* it simulates, as one no sizing can clear: search with a 2 ps max step.
 .tran 20p 644n 0 10p
 .measure tran vin_offset FIND v(vmid) WHEN v(outn)=1.4 FALL=1
 

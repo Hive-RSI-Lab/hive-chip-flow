@@ -114,6 +114,12 @@ CORNER-AWARE SEARCH (section 4: "Every K-th kept trial and the winner run
 the full corner set"; issue #103). The full corner set is
 check_sim_pvt.sweep - the very run the sim_pvt gate makes, same corners,
 same pad conditions, same pass rule (no violation at any severity).
+0. The benches, the netlist and the spec are read as that run reads them,
+   with no simulation. A finding there (a transient step coarser than the
+   bench's edges, a passive corner no bench selects, a bound no corner
+   scores) is there for every sizing, a warning included, so none could
+   pass and the search ends at once: `refused: sizing_cannot_clear`,
+   exit 1, trials 0 (#561).
 1. Trial 0 runs the starting sizing through it. The search corners are the
    typical corner plus the --bounding (default 3) corners with the least
    margin in that run, worst first.
@@ -495,6 +501,14 @@ def run_numeric(argv=None):
         benches.append((bench_path, bench_path.read_text(encoding="utf-8"),
                        simlib.load_bounds(bounds_path)))
 
+    # what sim_pvt reports before it simulates anything, it reports for
+    # every sizing
+    faults = check_sim_pvt.sweep(ws, sizing=start_sizing, eda_bin=eda_bin,
+                                 simulate=False)[0]["violations"]
+    if faults:
+        return (bench_fault_refusal(faults, start_sizing, target_rel),
+                args.out)
+
     out_root = ws / "log" / "optimise"
     import shutil
     shutil.rmtree(out_root, ignore_errors=True)
@@ -705,41 +719,44 @@ def run_numeric(argv=None):
         "tsv": str(tsv_path), "scipy_message": message,
     }
     if not on_disk["pass"]:
-        payload.update(no_pass_remediation(
-            on_disk["result"]["violations"],
-            [c["name"] for c in sweep], target_rel))
+        payload["remediation"] = no_pass_remediation(
+            [c["name"] for c in sweep], target_rel)
     return payload, args.out
 
 
-def no_pass_remediation(violations: list[dict], corners: list[str],
+def bench_fault_refusal(violations: list[dict], start_sizing: dict,
                         target_rel: str) -> dict:
-    """The remediation (and sizing_cannot_clear, when any) for a search
-    whose sizing on disk still fails sim_pvt. A violation read from the
-    bench or spec text (sim_run.BENCH_TEXT_KINDS: a tran_step_coarse
-    finding, say) fails every sizing alike, so when nothing else is left
-    the agent is told to fix the text, not to search harder (#561)."""
-    keys = sorted({f"{v['file']}: {v['kind']}" for v in violations})
-    bench_text = sorted({f"{v['file']}: {v['kind']}" for v in violations
-                         if v["kind"] in sim_run.BENCH_TEXT_KINDS})
-    out = {"sizing_cannot_clear": bench_text} if bench_text else {}
-    if bench_text and bench_text == keys:
-        out["remediation"] = (
-            f"every violation left is in the bench or spec text, not in a "
-            f"measure ({'; '.join(bench_text)}), so no sizing can pass "
-            f"sim_pvt and {target_rel} is left as it was. Fix those (each "
-            f"one's msg in full_corner_violations says how), then run "
-            f"optimise again - searching harder cannot clear them")
-        return out
-    out["remediation"] = (
+    """The payload of a search refused before its first simulation:
+    `violations` are sim_pvt's findings on the benches, the netlist and the
+    spec alone (check_sim_pvt.sweep with simulate=False). sim_pvt reports
+    them for every sizing alike, and a sizing with any violation is never
+    written, so the search could only end with nothing (#561)."""
+    found = sorted({f"{v['file']}: {v['kind']}" for v in violations})
+    return {
+        "script": SCRIPT, "status": "violations",
+        "refused": "sizing_cannot_clear", "sizing_cannot_clear": found,
+        "trials": 0, "improved": False, "written": False,
+        "kept_sizing": start_sizing, "full_corner_pass": False,
+        "full_corner_violations": violations,
+        "remediation": (
+            f"nothing was simulated. Found in the bench, the netlist or the "
+            f"spec: {'; '.join(found)}. sim_pvt reports this for every "
+            f"sizing, so no search could write a winner. {target_rel}, "
+            f"trials.tsv and log/ are left as they were, from any earlier "
+            f"run. Fix each one (its msg in "
+            f"full_corner_violations says how), run `optimise.py start` "
+            f"again (it freezes tb/), then `numeric`")}
+
+
+def no_pass_remediation(corners: list[str], target_rel: str) -> str:
+    """What to do after a search whose sizing on disk still fails sim_pvt."""
+    return (
         f"no sizing the search found passes sim_pvt at every corner of "
         f"the spec's sweep ({', '.join(corners)}), so {target_rel} is left "
         "as it was. The rounds field lists the corners each search scored; "
         "the worst violations are in full_corner_violations. Search harder "
         "(--rounds, --maxiter, --popsize, a wider sizing range) or change "
-        "the design - never the bounds"
-        + (f". Searching cannot clear these, which are in the bench or "
-           f"spec text: {'; '.join(bench_text)}" if bench_text else ""))
-    return out
+        "the design - never the bounds")
 
 
 # ------------------------------------------------------------ RTL half (M7)

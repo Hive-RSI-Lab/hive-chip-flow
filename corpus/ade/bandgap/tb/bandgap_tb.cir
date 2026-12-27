@@ -15,7 +15,8 @@
 .include '{{NETLIST}}'
 .param r2_length=1.02e-4
 {{SIZING}}
-vdd_src vdd 0 PWL(0 0 10u {{VDD}} 30u {{VDD}} 31u 2.97 40u 2.97 60u 3.63 65u 3.63)
+* the 3 us step down keeps the 100n .tran step under edge/25 (tran_step_coarse)
+vdd_src vdd 0 PWL(0 0 10u {{VDD}} 30u {{VDD}} 33u 2.97 40u 2.97 60u 3.63 65u 3.63)
 xbg vref vdd 0 bandgap r2_length={r2_length}
 .tran 100n 65u
 .measure tran vref FIND v(vref) AT=30u
