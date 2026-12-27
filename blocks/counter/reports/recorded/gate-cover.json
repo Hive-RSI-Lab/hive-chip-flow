@@ -140,7 +140,7 @@
     "test_async_reset": {
      "icarus": {
       "result": "pass",
-      "wall_s": 0.001
+      "wall_s": 0.002
      },
      "verilator": {
       "result": "pass",
@@ -240,12 +240,12 @@
    },
    "runs": {
     "icarus": {
-     "wall_s": 1.1752,
-     "cpu_s": 1.1599
+     "wall_s": 1.2963,
+     "cpu_s": 1.2257
     },
     "verilator": {
-     "wall_s": 3.4158,
-     "cpu_s": 2.7433
+     "wall_s": 7.8584,
+     "cpu_s": 14.0769
     }
    }
   }
@@ -257,12 +257,12 @@
   "cover_points": null,
   "spec_yaml_sans_doc": "json_canonical_sans_doc:eae9fd7872690eb0e514d474efcdeebb394a182b69d63409517f672e0da2e2d9"
  },
- "strength_at_start": 1,
+ "strength_at_start": 2,
  "engine": {
-  "commit": "56cd062f97f6",
-  "tree": "6894769a53d5",
+  "commit": "8784699a2ea1",
+  "tree": "1c6f65b1b615",
   "dirty": []
  },
- "recorded_ts": "2026-12-27T04:49:50",
- "attempts": 10
+ "recorded_ts": "2026-12-27T08:52:41",
+ "attempts": 11
 }
