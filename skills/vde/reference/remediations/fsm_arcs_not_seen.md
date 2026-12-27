@@ -9,8 +9,11 @@ The gate counts every constant assignment to the state register inside one
 nested `case`, `?:`, and blocks that also assign other registers. It counts
 both the one-block style (`state <= RUN;`) and the two-block style
 (`state <= nxt;` with `nxt` chosen in a combinational block). A jump counts
-only when the register itself made it, so one that a later assignment
-replaced, or that another state of the same case item made, does not.
+only when the register itself made it, so one that a later assignment or a
+reset replaced, or that another state of the same case item made, does not.
+One reset still passes for the jump: one whose condition is a function call,
+arithmetic, or a value the block itself computes, when it lands on the state
+the jump asked for in that cycle.
 
 It cannot count these:
 
@@ -20,9 +23,10 @@ It cannot count these:
   inside a task
 - a machine with no `case` on its register (a bare `if (state == RUN)`
   chain), or with more than one
+- a `casez` with `?` in its labels
 - inside a generate block: a two-block machine, a case item that names two
-  states, and a machine with an assignment after its `case`. Move it into a
-  module of its own
+  states, an assignment that a later one replaces, and a machine with an
+  assignment after its `case`. Move it into a module of its own
 - a branch between `// verilator coverage_off` and `coverage_on`
 
 The gate says nothing at all, not even this finding, about a machine that

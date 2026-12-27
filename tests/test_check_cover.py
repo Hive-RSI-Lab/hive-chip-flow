@@ -465,6 +465,97 @@ def test_a_jump_only_the_source_text_made_is_not_counted(tmp_path, capsys):
     assert status == "fail"
 
 
+# forms an ordinary design uses, each machine with every transition taken but
+# one: a asks for RUN->IDLE only while the reset is on
+RTL_FSM_FORMS = """\
+module fsm__core (input wire clk, input wire rst, input wire go,
+                  input wire stop, output reg [1:0] state);
+  localparam IDLE = 2'd0, RUN = 2'd1, DONE = 2'd2, HOLD = 2'd3;
+  reg [1:0] state__n;
+  always @(posedge clk) if (rst) state <= IDLE; else state <= state__n;
+  always @* begin
+    state__n = state;
+    case (state)
+      IDLE: if (go) state__n = RUN;
+      RUN: if (stop) state__n = IDLE; else if (go) state__n = DONE;
+           else state__n = DONE;
+      DONE: state__n = HOLD;
+      HOLD: state__n = IDLE;
+    endcase
+  end
+endmodule
+module top (input wire clk, input wire rst, input wire go, input wire stop,
+            input wire halt, output reg [1:0] a, output reg [1:0] b,
+            output reg [1:0] c, output wire [1:0] d);
+  localparam IDLE = 2'd0, RUN = 2'd1, DONE = 2'd2, HOLD = 2'd3;
+  reg [1:0] a_n, c_n;
+  always @(posedge clk) if (rst) a <= IDLE; else a <= a_n;
+  always @* begin
+    a_n = a;
+    case (a)
+      IDLE: if (go) a_n = RUN;
+      RUN: if (halt) a_n = IDLE; else if (go) a_n = DONE; else a_n = DONE;
+      DONE: a_n = HOLD;
+      HOLD: a_n = IDLE;
+    endcase
+  end
+  always @(posedge clk)
+    if (rst) b <= IDLE;
+    else case (b)
+      IDLE: if (go) b <= RUN;
+      RUN: begin b <= DONE; if (stop) b <= IDLE; end
+      DONE: b <= HOLD;
+      HOLD: b <= IDLE;
+    endcase
+  always @(posedge clk or posedge rst) if (rst) c <= IDLE; else c <= c_n;
+  always @* begin
+    c_n = 2'bxx;
+    case (c)
+      IDLE: c_n = go ? RUN : IDLE;
+      RUN: case ({go, stop})
+             2'd0: c_n = DONE;
+             2'd1: c_n = IDLE;
+             2'd2: c_n = DONE;
+             2'd3: c_n = IDLE;
+           endcase
+      DONE: c_n = HOLD;
+      HOLD: c_n = IDLE;
+      default: c_n = 2'bxx;
+    endcase
+  end
+  fsm__core u (.clk(clk), .rst(rst), .go(go), .stop(stop), .state(d));
+endmodule
+"""
+TB_FSM_FORMS = """\
+import cocotb
+from cocotb.clock import Clock
+from cocotb.triggers import FallingEdge
+
+@cocotb.test()
+async def test_runs(dut):
+    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
+    for rst, go, stop, halt in [
+            (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 0),
+            (0, 0, 0, 0), (0, 1, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0),
+            (0, 0, 0, 0), (0, 1, 0, 0), (1, 0, 0, 1), (0, 0, 0, 0)]:
+        dut.rst.value, dut.go.value = rst, go
+        dut.stop.value, dut.halt.value = stop, halt
+        await FallingEdge(dut.clk)
+"""
+
+
+@pytest.mark.slow
+def test_ordinary_forms_count_and_a_reset_does_not_pass_for_a_jump(
+        tmp_path, capsys):
+    _, out, status = _cover(tmp_path, capsys, RTL_FSM_FORMS, TB_FSM_FORMS)
+    kinds = [(v["kind"], v.get("label")) for v in out["violations"]
+             if v["kind"].startswith("fsm_a")]
+    assert kinds == [("fsm_arc_not_covered", "top.a::RUN->IDLE")], out
+    # 4 machines of 4 states, a reset and 5 jumps, and c's IDLE->IDLE
+    assert (out["fsm_covered"], out["fsm_total"]) == (40, 41)
+    assert status == "fail"
+
+
 @pytest.mark.slow
 def test_same_fsm_as_one_choice_per_state_passes(tmp_path, capsys):
     ws = make_ws(tmp_path, RTL_FSM_CASE)
@@ -602,36 +693,53 @@ def test_parse_branches_sums_line_and_branch_points_per_module(tmp_path):
         ("kid", "top.v", 7, 9): 5, ("kid__W2", "top.v", 8, 9): 4}
 
 
-def test_a_jump_is_counted_on_its_own_side_and_less_what_replaced_it():
+def test_a_jump_is_counted_on_its_own_side_and_no_more_than_was_seen():
     import fsmlib
     n = {("m", "t.v", 7, 9): 6, ("m", "t.v", 7, 10): 2,  # an if and its else
          ("m", "t.v", 8, 5): 1}                          # an if alone
     taken, other = ("t.v", 7, 9, 0), ("t.v", 7, 9, 1)
     lone = ("t.v", 8, 5, 0)
-    f = {"after": False, "items": []}
+    f = {"after": False, "shared": set()}
 
     def count(ways, watched=99):
         return fsmlib._taken(f, 0, ways, n, "m", watched)
-    assert count([({}, taken, ())]) == 6
-    assert count([({}, other, ())]) == 2
-    assert count([({}, taken, (lone,))]) == 5
-    assert count([({}, taken, ()), ({}, lone, ())]) == 7
-    # the branch ran, but the register never made the jump
-    assert count([({}, taken, ())], 0) == 0
-    # no counter, or one the run did not write: unknown, never zero
-    assert count([({}, None, ())]) is None
-    assert count([({}, ("t.v", 99, 1, 0), ())]) is None
+    assert count([({}, taken, False)]) == 6
+    assert count([({}, other, False)]) == 2
+    assert count([({}, taken, False), ({}, lone, False)]) == 7
+    # the branch ran, but the register never made the jump, or made it less
+    assert count([({}, taken, False)], 0) == 0
+    assert count([({}, taken, True)], 4) == 4
+    # no counter, or one the run did not write: what the register did
+    assert count([({}, None, False)], 3) == 3
+    assert count([({}, ("t.v", 99, 1, 0), False)], 3) == 3
+
+
+def test_a_condition_that_cannot_be_written_down_is_none():
+    import fsmlib
+    ref = {"type": "VARREF", "name": "ck"}
+    mod = fsmlib._Module.__new__(fsmlib._Module)
+    mod.vars = {"ck": {}}
+    assert mod._render({"type": "NOT", "lhsp": [ref]}, set()) == "(~ck)"
+    assert mod._render({"type": "NOT", "lhsp": [ref]}, {"ck"}) is None
+    # a bit select, and a node with no operand at all
+    assert mod._render({"type": "SEL", "fromp": [ref]}, set()) is None
+    assert mod._render({}, set()) is None
 
 
 def test_an_unwatched_jump_counts_only_from_a_branch_of_its_own():
     import fsmlib
-    n, way = {("m", "t.v", 7, 9): 6}, ({}, ("t.v", 7, 9, 0), ())
-    own = {"after": False, "items": [([0], [way]), ([1], [])]}
-    assert fsmlib._taken(own, 0, [way], n, "m", None) == 6
-    for f in ({"after": False, "items": [([0, 1], [way])]},
-              {"after": False, "items": [(None, [way])]},
-              {**own, "after": True}):
-        assert fsmlib._taken(f, 0, [way], n, "m", None) is None
+    n, key = {("m", "t.v", 7, 9): 6}, ("t.v", 7, 9, 0)
+    own = {"after": False, "shared": set()}
+
+    def count(f, *way):
+        return fsmlib._taken(f, 0, [({}, *way)], n, "m", None)
+    assert count(own, key, False) == 6
+    # unknown, never zero: a shared case item, a write after the case, a
+    # replaced assignment, no counter
+    assert count({**own, "shared": {0}}, key, False) is None
+    assert count({**own, "after": True}, key, False) is None
+    assert count(own, key, True) is None
+    assert count(own, None, False) is None
 
 
 def _blind_fsm(n_blind):

@@ -61,10 +61,10 @@ is one state assignment: a plain if/else of them, one ?:, or a lone
 begin block that also assigns another register hides that state's
 transitions, so the usual one-block FSM (state and datapath together) used
 to pass its 100% floor with jumps nobody had counted. lib/fsmlib.py lists
-the hidden ones from Verilator's elaborated tree and counts them, by the
-branch counters or by a small cover module bound into this build
-(log/cover_fsm_arcs.sv, only for a two-block FSM). They join the fsm count
-like any other transition. A state with a transition even that cannot count
+the hidden ones from Verilator's elaborated tree and counts them with a small
+cover module bound into this build (log/cover_fsm_arcs.sv), which sees what
+the register did; in a one-block FSM the branch that asks for the jump must
+have run too. They join the fsm count like any other transition. A state with a transition even that cannot count
 (a next state that is not a constant, say) is a `fsm_arcs_not_seen` error,
 so a missing count is never mistaken for coverage. Making every state
 Verilator is blind to an error would fail ordinary RTL (#524: the riscv
