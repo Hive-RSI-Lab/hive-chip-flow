@@ -983,9 +983,47 @@ def test_rc_knob_runs_refuses_a_sweep_without_the_paired_process():
         check_pex_sim.rc_knob_runs(["c_low"], GRID)
 
 
-def _rc_knob_block(ws, field, bounds, bench=None):
+@pytest.mark.parametrize("knobs, variants, want", [
+    (["r_high"], None, [("r_high", ["hrhc"])]),
+    (["rc_low", "r_high"], ["hrhc"], [("rc_low", ["lrlc"])]),
+    (["r_high"], ["lrlc", "hrlc"], [("r_high", ["hrhc"])]),
+    ("all", None, [("r_high", ["hrhc"]), ("r_low", ["lrlc"]),
+                   ("rc_high", ["hrhc"]), ("rc_low", ["lrlc"])]),
+    ("all", ["hrhc", "lrlc"], []),
+    ("all", "all", []),
+    (["c_high", "c_low"], None, []),       # says nothing about resistance
+    (None, None, []),
+    (None, ["hrhc"], []),
+])
+def test_a_knob_that_scales_r_needs_the_variant_at_its_process(
+        knobs, variants, want):
+    import corners as corners_mod
+    gaps = corners_mod.rc_knobs_without_corners(
+        knobs, variants, corners_mod.rc_knobs(), corners_mod.rc_variants())
+    assert [(g["knob"], g["needs"]) for g in gaps] == want
+
+
+def test_scaled_r_with_no_rc_corner_is_a_finding_and_runs_nothing(
+        unlaunchable_eda, tmp_path, monkeypatch):
+    import layoutlib
+    ws = unlaunchable_eda
+    _rc_extract(monkeypatch)
+    _rc_knob_block(ws, "[c_high, r_high]", {"x": {"min": 1}})
+
+    def sim(*a, **k):
+        raise AssertionError("no bench may run")
+    monkeypatch.setattr(layoutlib, "run_ngspice", sim)
+    code, out = run_json(["--workspace", str(ws)], tmp_path)
+    assert code == 1, out
+    [v] = out["violations"]
+    assert v["kind"] == "pex_rc_knobs_without_corners"
+    assert v["severity"] == "error" and v["refs"] == ["hrhc", "r_high"]
+
+
+def _rc_knob_block(ws, field, bounds, bench=None, variants=None):
     _spec(ws, f"top: blk\nsupply: {{vdd: 3.3}}\npex_corners: [ss]\n"
-              f"pex_rc_knobs: {field}\n")
+              f"pex_rc_knobs: {field}\n"
+              + (f"pex_rc_corners: {variants}\n" if variants else ""))
     (ws / "netlist" / "blk.cir").write_text(
         ".subckt blk a b\nR1 a b 1k\n.ends\n", encoding="utf-8")
     (ws / "layout_ref" / "blk_pex_tb.cir").write_text(
@@ -999,8 +1037,8 @@ def test_knob_runs_its_scaled_netlist_and_the_finding_names_both(
         unlaunchable_eda, tmp_path, monkeypatch):
     import layoutlib
     ws = unlaunchable_eda
-    _rc_extract(monkeypatch)
-    _rc_knob_block(ws, "[rc_high]", {"x": {"min": 1}})
+    _rc_variant_extract(monkeypatch)
+    _rc_knob_block(ws, "[rc_high]", {"x": {"min": 1}}, variants="[hrhc]")
     decks = {}
 
     def sim(bench, cwd, timeout, failed_measures):
@@ -1011,7 +1049,8 @@ def test_knob_runs_its_scaled_netlist_and_the_finding_names_both(
     code, out = run_json(["--workspace", str(ws)], tmp_path)
     assert code == 1, out
     assert set(decks) == {"blk_pex_tb__tt.cir", "blk_pex_tb__ss.cir",
-                          "blk_pex_tb__ss__rc_high.cir"}
+                          "blk_pex_tb__ss__rc_high.cir",
+                          "blk_pex_tb__ss__hrhc.cir"}
     assert all(".rc_high.spice" not in decks[n] for n in
                ("blk_pex_tb__tt.cir", "blk_pex_tb__ss.cir"))
     assert ".temp 125" in decks["blk_pex_tb__ss__rc_high.cir"]
@@ -1100,13 +1139,13 @@ def test_knob_refuses_a_netlist_it_cannot_scale(
     import layoutlib
     ws = unlaunchable_eda
 
-    def extracted(work_dir, gds, cell, parasitics):
+    def extracted(work_dir, gds, cell, parasitics, variant=None):
         p = work_dir / f"{cell}.pex.spice"
         p.write_text(".subckt blk a b\nR0 a b rm1 l=1\nC0 a b 0.1f\n.ends\n",
                      encoding="utf-8")
         return p, ""
     monkeypatch.setattr(layoutlib, "run_magic_extract", extracted)
-    _rc_knob_block(ws, "[r_high]", {"x": {"min": 1}})
+    _rc_knob_block(ws, "[r_high]", {"x": {"min": 1}}, variants="[hrhc]")
 
     def sim(*a, **k):
         raise AssertionError("no bench may run")

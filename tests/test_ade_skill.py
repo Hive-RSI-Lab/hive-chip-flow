@@ -164,13 +164,15 @@ def _manifest_kinds() -> set[str]:
 
 
 def test_every_corpus_fault_kind_routes_to_a_real_fixer_domain():
-    """gate_not_ready is the one deliberate exception, same shape as vde's
+    """gate_not_ready is a deliberate exception, same shape as vde's
     requirement_no_check: attest.py's own coverage refusal has no rtl/tb/
     netlist file for a fixer domain to edit, so it is handled directly by
     a human/orchestrator triage (review), never fix_dispatch's generic
     domain routing (skills/ade/reference/remediations/gate_not_ready.md
-    says so explicitly)."""
-    no_fixer_domain = {"gate_not_ready"}
+    says so explicitly). pex_rc_knobs_without_corners is the second: only
+    spec.yaml can clear it, and no fixer domain edits the spec (spec_lint's
+    kinds all stay "review" for the same reason)."""
+    no_fixer_domain = {"gate_not_ready", "pex_rc_knobs_without_corners"}
     kinds = _manifest_kinds()
     assert kinds, "no corpus fault kinds found - did the corpus move?"
     for kind in sorted(kinds - no_fixer_domain):

@@ -425,6 +425,8 @@ FIXER_HINTS: dict[str, str] = {
     "measure_out_of_bounds": "layout",
     "measure_missing": "testbench",
     "pex_bench_not_corner_aware": "testbench",
+    # the spec asks for too little, so its author's, not the layout's
+    "pex_rc_knobs_without_corners": "review",
     # a measure that moves when the bench's step is halved (#707), and a
     # step the gate cannot halve: the bench's tran line is what to fix
     "tran_step_unconverged": "testbench",

@@ -220,6 +220,16 @@ def run(argv=None):
                 violations.append(checklib.violation(
                     "spec_lint", "error", SPEC_REL, None, "bad_pex_rc_corners",
                     [], problem, "corners"))
+        if swept is not None and rc and not any(
+                v["kind"] in ("bad_pex_rc_knobs", "bad_pex_rc_corners")
+                for v in violations):
+            violations += [checklib.violation(
+                "spec_lint", "error", SPEC_REL, None,
+                "pex_rc_knobs_without_corners", [gap["knob"], *gap["needs"]],
+                corners_mod.rc_knobs_without_corners_msg(gap), "corners")
+                for gap in corners_mod.rc_knobs_without_corners(
+                    rc, variants, corners_mod.rc_knobs(),
+                    corners_mod.rc_variants())]
     violations += ua_pin_violations(ws, spec, violations)
     tt = corners_mod.corners_by_name(corners_mod.load(), ["tt"])[0]
     matching, waived = speclib.lint_matching_measures(

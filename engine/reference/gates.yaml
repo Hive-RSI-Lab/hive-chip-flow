@@ -511,6 +511,10 @@ gates:
       # DRM 14.1.4.2's 3.63 V and the flow's own allowance, junction pairs
       # against breakdown, in engine/reference/stress_limits.yaml. No block
       # had the file when this was added, so strength did not change.
+      # A knob that scales R needs the pex_rc_corners variant at its process,
+      # or no bench runs (pex_rc_knobs_without_corners; spec_lint says it
+      # first). No block's spec used the knobs when this was added, so neither
+      # row's strength changed.
       phase: P5
       tool: pex_sim
       strength: 0

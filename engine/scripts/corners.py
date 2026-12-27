@@ -245,6 +245,35 @@ def rc_variants_problem(field, sweep: list[dict],
                                  field, sweep, table)
 
 
+def rc_knobs_without_corners(knob_field, variant_field, knobs: dict[str, dict],
+                             variants: dict[str, dict]) -> list[dict]:
+    """Each knob of a spec's `pex_rc_knobs` that scales R while
+    `pex_rc_corners` asks for no variant at the knob's own process, as
+    {knob, r, needs}. One R factor moves a via as little as a wire, and the
+    PDK's variants move it several times further, so a scaled-R run alone
+    passes a via-heavy route that is too slow. A knob whose r is 1 says nothing
+    about resistance and needs no variant. Both fields must already be
+    well-formed; spec_lint and the gate both ask here."""
+    def names(field, table):
+        return list(table if field == "all" else dict.fromkeys(field or []))
+    asked = {variants[v]["pair"] for v in names(variant_field, variants)}
+    return [{"knob": k, "r": knobs[k]["r"],
+             "needs": [v for v, row in variants.items()
+                       if row["pair"] == knobs[k]["pair"]]}
+            for k in names(knob_field, knobs)
+            if knobs[k]["r"] != 1 and knobs[k]["pair"] not in asked]
+
+
+def rc_knobs_without_corners_msg(gap: dict) -> str:
+    need = " or ".join(gap["needs"])
+    return (f"spec.yaml's pex_rc_knobs asks for {gap['knob']}, which scales "
+            f"every wire and via resistance by x{gap['r']:g}, and "
+            f"pex_rc_corners does not ask for {need}, the PDK's real RC corner "
+            "at the same process. A via moves several times further there, so "
+            f"the knob alone can pass a via-heavy route that fails. Add {need} "
+            "to pex_rc_corners")
+
+
 def passive_of(corner: dict, device: str | None = None) -> str:
     """The PDK passive section suffix (res_<it>, mimcap_<it>) `corner`
     simulates at: for a `device` ("resistor"/"mim_cap") the corner pins

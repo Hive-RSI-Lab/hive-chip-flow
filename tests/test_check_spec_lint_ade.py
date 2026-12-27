@@ -238,7 +238,8 @@ def test_pex_corners_reason_field(tmp_path, capsys, extra, ok):
 
 
 @pytest.mark.parametrize("field, ok", [
-    ("all", True), ("[c_high]", True), ("[rc_high, rc_low]", True),
+    ("all\npex_rc_corners: all", True), ("[c_high]", True),
+    ("[rc_high, rc_low]\npex_rc_corners: [hrhc, lrlc]", True),
     ("c_high", False), ("[]", False), ("[1]", False), ("[nope]", False),
     ("null", False),
 ])
@@ -250,6 +251,40 @@ def test_pex_rc_knobs_field(tmp_path, capsys, field, ok):
         assert code == 0, out
     else:
         assert code == 1 and "bad_pex_rc_knobs" in out, out
+
+
+@pytest.mark.parametrize("extra, refs", [
+    ("pex_rc_knobs: [r_high]\n", [["hrhc", "r_high"]]),
+    ("pex_rc_knobs: [r_high, r_low]\npex_rc_corners: [hrhc]\n",
+     [["lrlc", "r_low"]]),
+    ("pex_rc_knobs: [r_high, r_high]\n", [["hrhc", "r_high"]]),
+    ("pex_rc_knobs: [c_high, c_low]\n", []),
+])
+def test_a_scaled_r_knob_needs_its_real_rc_corner(tmp_path, extra, refs):
+    ws = make_ws(tmp_path, GOOD_YAML + extra)
+    out = tmp_path / "out.json"
+    code = check_spec_lint_ade.main(["--workspace", str(ws), "--out", str(out)])
+    found = json.loads(out.read_text(encoding="utf-8"))["violations"]
+    assert code == (1 if refs else 0), found
+    assert [v["refs"] for v in found
+            if v["kind"] == "pex_rc_knobs_without_corners"] == refs
+
+
+@pytest.mark.parametrize("extra", [
+    "pex_rc_knobs: [nope]\n",
+    "pex_rc_knobs: [r_high]\npex_rc_corners: [nope]\n",
+])
+def test_unreadable_corners_are_reported_before_the_rc_fields(tmp_path, extra):
+    """The RC names are only checked against corners that expand; until then
+    an unknown one must not reach the knob/corner pairing."""
+    ws = make_ws(tmp_path, GOOD_YAML.replace(
+        "corners: default", "corners: [nope]") + extra)
+    out = tmp_path / "out.json"
+    code = check_spec_lint_ade.main(["--workspace", str(ws), "--out", str(out)])
+    kinds = [v["kind"] for v in
+             json.loads(out.read_text(encoding="utf-8"))["violations"]]
+    assert code == 1 and "bad_corners" in kinds, kinds
+    assert "pex_rc_knobs_without_corners" not in kinds
 
 
 @pytest.mark.parametrize("field, ok", [

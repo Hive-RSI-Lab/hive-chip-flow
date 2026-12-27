@@ -158,7 +158,8 @@ CHECK_KINDS = {"sim", "formal", "both", "measure"}
 #     pex_rc_knobs: "all" | [name, ...]   optional; scaled R and C runs of the
 #                        pex bench, from engine/reference/pex_rc_knobs.yaml. An
 #                        approximation, each knob one more ngspice run. Absent:
-#                        wire R and C as extracted
+#                        wire R and C as extracted. A knob that scales R
+#                        needs its process's pex_rc_corners variant too
 #     pex_rc_corners: "all" | [name, ...]   optional; the PDK's own RC corners:
 #                        one more magic extraction and ngspice run per variant
 #                        in engine/reference/pex_rc_variants.yaml, each with the

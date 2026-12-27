@@ -38,7 +38,7 @@ If it doesn't, spawn the bench-writer in PEX MODE first.
 | lvs | netgen, layout vs netlist at its sizing | layout-fixer, unless the netlist is what is wrong |
 | erc | CVC on the extraction: overvoltage per device rating, well and bulk ties, floating gates, forward-biased diodes; pin voltages from `supply.vdd` and `erc_nets` | layout-fixer (`analog_erc.md`); a pin range that is wrong is a spec fix |
 | layout_match | the rows spec.yaml's `matching:` declares, read off the extraction: centroids, unit size, orientation, end dummies (netgen merges parallel units, so lvs passes a wrong pattern) | layout-fixer (`match_*.md`) |
-| pex_sim | magic extraction with R and C, pex bench at each `pex_corners` corner, `pex_rc_knobs` knob and `pex_rc_corners` variant, and with `pex_fill` the shuttle's fill (DRC on the filled tile, bench with fill floating/grounded) | layout-fixer for `measure_out_of_bounds` and `fill_drc`, bench-writer for `measure_missing` |
+| pex_sim | magic extraction with R and C, pex bench at each `pex_corners` corner, `pex_rc_knobs` knob and `pex_rc_corners` variant, and with `pex_fill` the shuttle's fill (DRC on the filled tile, bench with fill floating/grounded) | layout-fixer for `measure_out_of_bounds` and `fill_drc`, bench-writer for `measure_missing`, the spec's author for `pex_rc_knobs_without_corners` |
 
 Declare `layout_code_edit` after every generator change, including each
 fix, and re-run the gate that failed. A pex bench change also needs a
@@ -66,7 +66,10 @@ a block whose speed a wire limits. `pex_rc_corners: [hrhc]` or `all` runs the
 PDK's real RC corners instead: one more extraction per magic variant, each at
 its paired process (engine/reference/pex_rc_variants.yaml: hrhc with ss, lrlc
 with ff, hrlc with sf, lrhc with fs). A path through many vias needs these,
-since a variant moves a via by up to x3.33 and an `r_high` knob by x1.156.
+since a variant moves a via by up to x3.33 and an `r_high` knob by x1.156. So a
+knob that scales R runs only next to the variant at its process: `r_high` or
+`rc_high` with hrhc, `r_low` or `rc_low` with lrlc
+(`pex_rc_knobs_without_corners`).
 That is four runs at most, not the sixteen of the full cross. `pex_fill: all`
 adds the tile as the shuttle fills it: fill_all.rb on a copy, DRC with the
 fill decks (`fill_drc`), and the bench at every scored corner with the fill
