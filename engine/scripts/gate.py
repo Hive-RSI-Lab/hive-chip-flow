@@ -17,7 +17,7 @@ commits on failure and never pushes.
 
 JSON to stdout (or --out): {script, gate, skill, status:pass|fail|
 not_applicable, counts, criteria, failing:[findings that triggered],
-inputs_at_start?, strength_at_start?, record_result, commit_result?}.
+inputs_at_start?, strength_at_start?, engine?, record_result, commit_result?}.
 An error goes to --out as well, as {script, gate, status:error, error,
 remediation}, so a caller reading --out never finds an earlier run there.
 Exit 0 = pass or not applicable, 1 = fail, 2 = error (bad gate name,
@@ -47,6 +47,8 @@ state.record_gate: input hashes, attempt count, stale-mark clearing all
 apply. The input hashes are taken when the gate STARTS, before its check
 reads anything (hash_inputs_at_start), and travel in the result as
 `inputs_at_start`, with the gate's strength as `strength_at_start`;
+`engine` names the engine code it ran on (statelib.engine_ran), with
+--no-record too, since `state.py record-gate` can record that result later;
 record_gate records those, not the files as they stand
 when the run ends. An input edited while a long gate ran therefore leaves
 the result stale (its recorded hash no longer matches), never fresh against
@@ -567,6 +569,7 @@ def main(argv: list[str] | None = None) -> int:
     error_mark = None
     inputs_at_start = None
     strength_at_start = None
+    engine = None
     rebuild_snap = None
     try:
         gates = load_gates(Path(args.gates))
@@ -606,6 +609,7 @@ def main(argv: list[str] | None = None) -> int:
             # Before anything in the workspace is touched: a gate refused for
             # its toolchain read nothing, so an earlier pass stays as it was.
             check_env.require_tested_tools()
+            engine = statelib.engine_id()
             # The brief: "hash the inputs when the gate starts and record
             # those" - taken here, before the check reads a file.
             if not args.no_record:
@@ -628,6 +632,7 @@ def main(argv: list[str] | None = None) -> int:
                         args.gate, f"{type(exc).__name__}: {exc}",
                         Path(args.workspace))
                 raise
+            engine = statelib.engine_ran(engine, statelib.engine_id())
 
         result = evaluate(args.gate, gate, report)
         if (not args.report and args.gate
@@ -655,6 +660,8 @@ def main(argv: list[str] | None = None) -> int:
             result["inputs_at_start"] = inputs_at_start
         if strength_at_start is not None:
             result["strength_at_start"] = strength_at_start
+        if engine is not None:
+            result["engine"] = engine
 
         if result["status"] == "not_applicable":
             # Never recorded: a result keyed on this gate's inputs would stay

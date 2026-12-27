@@ -10,6 +10,8 @@ warns as unknown, and `pytest --markers` documents it."""
 from __future__ import annotations
 
 import os
+import sys
+from pathlib import Path
 
 # Test scratch needs no durability: safelib skips fsync (tests/lib/
 # scratch.sh sets it for the entry points; this covers a bare pytest, and
@@ -237,3 +239,17 @@ def pytest_runtest_teardown(item, nextitem):
     gf = sys.modules.get("gdsfactory")
     if gf is not None:
         gf.clear_cache()
+
+
+@pytest.fixture(autouse=True)
+def _committed_engine(monkeypatch):
+    """Release refuses gates run on uncommitted engine edits (#434), which is
+    what a developer's own tree has while they work, so tests that record and
+    release in this process see one committed engine.
+    tests/test_gate_engine_id.py puts the real reading back."""
+    lib = str(Path(__file__).resolve().parents[1] / "engine" / "lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    import statelib
+    monkeypatch.setattr(statelib, "engine_id", lambda root=None: {
+        "commit": "0" * 12, "tree": "0" * 12, "dirty": []})

@@ -39,7 +39,8 @@ def make_vde_ws(tmp_path: Path, block: str = "counter8") -> Path:
 def pass_every_gate(ws: Path, *, fail: str | None = None) -> None:
     st = state_mod.State.load(ws / "state.json")
     for g in statelib.load_map()["gate_inputs"]["vde"]:
-        st.record_gate(g, {"status": "fail" if g == fail else "pass"})
+        st.record_gate(g, {"status": "fail" if g == fail else "pass",
+                           "engine": statelib.engine_id()})
     st.save()
 
 

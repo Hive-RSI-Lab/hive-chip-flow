@@ -65,6 +65,8 @@ Schema (version 3):
     input the gate rebuilt itself, gate_rebuilds, to its end-of-run hash
     first when only the gate's own outputs moved, #381). The same goes for
     `strength_at_start`: a bump landing during a long run leaves it stale.
+    `engine` is kept as last.engine: which engine code the gate ran on
+    (statelib.engine_ran, #434), for release to read.
 
 CLI (docs/design.md 1.1 script contract: argparse, JSON to stdout, exit 0 ok
 / 2 error; state.py has no violation concept so exit 1 is unused):
@@ -492,6 +494,10 @@ class State:
         # #517: the klayout/magic/netgen versions a layout gate ran
         if isinstance(result.get("tools"), dict):
             entry["tools"] = dict(result["tools"])
+        # #434: the engine code gate.py saw it run on. A result that names
+        # none stays unnamed: the engine now need not be the one it ran on.
+        if isinstance(result.get("engine"), dict):
+            entry["engine"] = dict(result["engine"])
         # M6: keep the scalar facts a check reported (kill_rate, area,
         # line_pct ...) and timing's per-corner slack, so evals/ladder.py can
         # score a finished run from state.json without re-running its gates.
