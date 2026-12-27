@@ -10,4 +10,4 @@ skeleton when a corpus rung isn't a close enough match.
 - `rtl_lint_allow.yaml.template` - an allowlist entry needs a `rule` AND a
   `reason`; an entry missing either is refused by `check_lint.py`, not
   silently dropped. Give it a `file` and `signal` (or `line`) too: a
-  rule-only entry is reported as broad, and one that matches nothing fails.
+  rule-only entry fails as too broad, and so does one that matches nothing.

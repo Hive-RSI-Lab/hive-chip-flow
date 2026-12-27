@@ -29,14 +29,15 @@ LATCH rule, live under plain -Wall, with no reason to allowlist it.
 Waivers are narrow and go stale (#92a). An entry's optional `file` (the
 finding's path, e.g. `rtl/top.v`, or just its basename), `signal` (a name
 the warning quotes, e.g. verilator's "Signal is not used: 'x'") and `line`
-narrow it to the findings that match all of them as well as `rule`. A
-rule-only entry still works, but it waives that rule everywhere, so each
-one is reported as a `lint_broad_waiver` finding at "info" (visible, never
-counted). An entry that matched no finding at all is a `lint_stale_waiver`
-error: the warning it was written for is gone (or the entry never matched
-what it was meant to), and a stale waiver would silently cover the next,
-unrelated warning of that rule. An unknown key (a typo such as `singal`)
-is refused rather than read as a broader waiver.
+narrow it to the findings that match all of them as well as `rule`. An
+entry that waives its rule over the whole design (`rule` alone, or `rule`
+and `file` when rtl/ holds only that file) would also cover the next warning
+of that rule, which nobody has read, so it is a `lint_broad_waiver` error.
+An entry that matched no finding at all is a `lint_stale_waiver` error: the
+warning it was written for is gone (or the entry never matched what it was
+meant to), and a stale waiver would silently cover the next, unrelated
+warning of that rule. An unknown key (a typo such as `singal`) is refused
+rather than read as a broader waiver.
 
 Two more parsers read the same files after verilator (#91), because
 verilator alone lets through SystemVerilog the rest of the flow cannot use:
@@ -127,8 +128,8 @@ class Allowlist:
     """rtl/lint_allow.yaml's entries, each counting the findings it waived.
 
     `match` returns the waiving entry's reason (or None); `findings` then
-    reports the broad (rule-only) entries at info and the ones that matched
-    nothing at error. A plain `{rule: reason}` dict is accepted too (every
+    reports, as errors, the entries that cover the whole design and the
+    ones that matched nothing. A plain `{rule: reason}` dict is accepted too (every
     entry rule-only) for callers and tests that build one by hand.
     """
 
@@ -173,7 +174,9 @@ class Allowlist:
             return e["reason"]
         return None
 
-    def findings(self):
+    def findings(self, n_files=None):
+        """`n_files` is how many source files rtl/ holds: with one, an entry
+        that names only that file covers the whole design too."""
         out = []
         for i, e in enumerate(self.entries):
             where = ", ".join(f"{k}={e[k]}" for k in ("file", "signal", "line")
@@ -186,12 +189,14 @@ class Allowlist:
                     f"{label} matches no lint finding: the warning it waived "
                     "is gone (or the entry never matched it); delete or "
                     "narrow it", "check_lint", line=None))
-            elif not where:
+            elif e.get("signal") is None and e.get("line") is None and (
+                    e.get("file") is None or n_files == 1):
                 out.append(checklib.violation(
-                    "lint", "info", ALLOW_REL, None, "lint_broad_waiver", [],
+                    "lint", "error", ALLOW_REL, None, "lint_broad_waiver", [],
                     f"{label} waives every {e['rule']} warning in the design "
-                    f"({e['hits']} now); give it a file and signal (or line) "
-                    "so a new one is not silently covered", "check_lint",
+                    f"({e['hits']} now), so it would hide a new one too; write "
+                    "one entry per warning, with its file and signal (or "
+                    "line)", "check_lint",
                     line=None))
         return out
 
@@ -835,7 +840,9 @@ def run(argv=None):
     violations += run_synth_rules(ws, top, files, allow)
     violations += run_ifdef_divergence(ws, top, files, allow)
     violations += run_iverilog(ws, top, files)
-    violations += allow.findings()
+    violations += allow.findings(n_files=sum(
+        len(list((ws / "rtl").glob(p))) for p in ("*.v", "*.sv", "*.vh",
+                                                  "*.svh")))
     # a register block regmap.py generated from rtl/<file>.rdl (#95):
     # edited by hand, or older than its .rdl
     violations += regmaplib.check_generated(ws, spec, "rtl", "lint")

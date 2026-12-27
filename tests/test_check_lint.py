@@ -122,9 +122,11 @@ def test_allowlisted_warning_downgrades_to_info_and_gate_passes(tmp_path, capsys
     # fail_thresholds in test_gate.py for the warning-severity case.
     ws = make_ws(tmp_path, WIDTH_V)
     (ws / "rtl" / "lint_allow.yaml").write_text(
-        "- rule: WIDTHTRUNC\n  reason: intentional narrowing, top 4 bits "
-        "of a are a status field read elsewhere\n"
-        "- rule: UNUSEDSIGNAL\n  reason: the unused high bits are reserved\n",
+        "- rule: WIDTHTRUNC\n  file: rtl/top.v\n  line: 2\n  reason: "
+        "intentional narrowing, top 4 bits of a are a status field read "
+        "elsewhere\n"
+        "- rule: UNUSEDSIGNAL\n  file: rtl/top.v\n  signal: a\n  reason: "
+        "the unused high bits are reserved\n",
         encoding="utf-8")
     code = check_lint.main(["--workspace", str(ws)])
     out = json.loads(capsys.readouterr().out)
@@ -133,12 +135,38 @@ def test_allowlisted_warning_downgrades_to_info_and_gate_passes(tmp_path, capsys
     assert severities == {"info"}
     reasons = {v["kind"]: v.get("reason") for v in out["violations"]}
     assert reasons["WIDTHTRUNC"]
-    # #92a: both entries are rule-only, so each is reported as broad
-    broad = [v for v in out["violations"] if v["kind"] == "lint_broad_waiver"]
-    assert len(broad) == 2, out
 
     gate_result = gate.evaluate("lint", _lint_gate_row(), out)
     assert gate_result["status"] == "pass"   # gate level: no "error" severity
+
+
+@pytest.mark.slow
+def test_design_wide_waiver_fails_and_its_narrow_form_passes(tmp_path, capsys):
+    ws = make_ws(tmp_path, WIDTH_V)
+    allow = ws / "rtl" / "lint_allow.yaml"
+    narrow = ("- rule: UNUSEDSIGNAL\n  file: rtl/top.v\n  signal: a\n"
+              "  reason: the high bits are reserved\n")
+    width = "- rule: WIDTHTRUNC\n  reason: narrowed on purpose\n"
+
+    def run():
+        code, out = _lint(ws, capsys)
+        broad = [v for v in out["violations"]
+                 if v["kind"] == "lint_broad_waiver"]
+        return broad, out, gate.evaluate("lint", _lint_gate_row(), out)
+
+    # rule alone, and rule + file in a one-file design: both cover it all
+    for scope in ("", "  file: rtl/top.v\n"):
+        allow.write_text(narrow + width + scope, encoding="utf-8")
+        broad, out, result = run()
+        assert [v["severity"] for v in broad] == ["error"], out
+        assert "WIDTHTRUNC" in broad[0]["msg"]
+        assert broad[0]["file"] == "rtl/lint_allow.yaml"
+        assert result["status"] == "fail"
+
+    allow.write_text(narrow + width + "  file: rtl/top.v\n  line: 2\n",
+                     encoding="utf-8")
+    broad, out, result = run()
+    assert broad == [] and result["status"] == "pass", out
 
 
 def test_missing_spec_yaml_is_an_error(tmp_path, capsys):
@@ -340,8 +368,9 @@ def test_narrow_waiver_covers_one_signal_and_stale_one_fails(tmp_path, capsys):
 
 def test_waiver_matching_broad_and_stale_hermetic(tmp_path):
     """Hermetic: file/signal/line narrow a waiver, a rule-only entry is
-    reported as broad (info), an unmatched one as stale (error), and an
-    unknown key or a bad line is refused."""
+    broad (error), a file-only one is broad when rtl/ holds one file, an
+    unmatched one is stale (error), and an unknown key or a bad line is
+    refused."""
     out = ("%Warning-UNUSEDSIGNAL: rtl/top.v:2:10: Signal is not used: 'a'\n"
            "%Warning-UNUSEDSIGNAL: rtl/top.v:3:10: Signal is not used: 'b'\n"
            "%Warning-WIDTHTRUNC: rtl/sub.v:7:5: Operator ASSIGN expects 4 "
@@ -363,7 +392,14 @@ def test_waiver_matching_broad_and_stale_hermetic(tmp_path):
     al2 = check_lint.Allowlist({"UNUSEDSIGNAL": "r"})
     check_lint.parse_violations(out, al2)
     assert [(v["kind"], v["severity"]) for v in al2.findings()] == [
-        ("lint_broad_waiver", "info")]
+        ("lint_broad_waiver", "error")]
+    al3 = check_lint.Allowlist([
+        {"rule": "UNUSEDSIGNAL", "reason": "r", "file": "rtl/top.v"},
+        {"rule": "WIDTHTRUNC", "reason": "r", "line": 7}])
+    check_lint.parse_violations(out, al3)
+    assert al3.findings(n_files=2) == []
+    assert [(v["kind"], v["severity"]) for v in al3.findings(n_files=1)] == [
+        ("lint_broad_waiver", "error")]
 
     ws = make_ws(tmp_path, CLEAN_V)
     p = ws / "rtl" / "lint_allow.yaml"

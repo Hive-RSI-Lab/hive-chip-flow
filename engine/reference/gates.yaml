@@ -88,11 +88,13 @@ gates:
     lint:
       phase: P4
       tool: lint
-      strength: 0
+      strength: 1
       fail_severities: [error]
       max_count: 0
       fault: "an always @* missing an else (latch)"
-      description: "No errors; warnings only from an allowlist with reasons."
+      description: >-
+        No errors; warnings only from an allowlist with reasons, where no
+        entry waives its rule over the whole design.
     sim:
       phase: P4
       tool: sim
