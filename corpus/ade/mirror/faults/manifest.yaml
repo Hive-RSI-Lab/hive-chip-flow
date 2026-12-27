@@ -141,6 +141,13 @@ faults:
     expect:
       status: fail
       kind: measure_out_of_bounds
+  # the same chain with the knob alone: every bench it asks for passes
+  - name: via_chain_with_r_high_and_no_rc_corner
+    gate: pex_sim
+    plant: plant_pex_via_chain_knob_alone.py
+    expect:
+      status: fail
+      kind: pex_rc_knobs_without_corners
   # issue #120: the vss pin at the end of a 1000um minimum-width strap, so
   # the sources sit 13 mV off the pin against spec.yaml's 2 mV
   - name: em_ir_vss_strap_at_minimum_width

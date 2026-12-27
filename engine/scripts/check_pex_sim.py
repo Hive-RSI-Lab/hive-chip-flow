@@ -111,7 +111,10 @@ corner, as the table says: one factor for all layers, and vias move as little
 as wires: a quick envelope. Findings name the knob too, in refs and in the
 message, and the report adds `rc_knobs`, each knob's corner, factors and values.
 A knob with no bound scored at its corner is a refusal: the run it asked for
-would measure nothing.
+would measure nothing. A knob that scales R needs the RC corner at its own
+process too (r_high and rc_high need hrhc, r_low and rc_low need lrlc): without
+it no bench runs and the finding is `pex_rc_knobs_without_corners`, since a via
+moves several times further at the real corner and the knob alone would pass it.
 
 RC corners. spec.yaml's `pex_rc_corners` ("all" or a list of names, absent means
 none, since each is one more extraction and ngspice run) asks for the real thing:
@@ -1697,7 +1700,7 @@ def _run(argv, partial: dict):
         sweep, field, nominal_vdd = [dict(BASE, name="tt")], None, None
         corner_list, source, unswept = sweep, "no spec.yaml: typical only", []
         dropped, reason = [], None
-        knob_runs, variant_runs, fill_modes = [], [], []
+        knob_runs, variant_runs, rc_gaps, fill_modes = [], [], [], []
         ua_pins, board = [], {}
     else:
         sweep, _scoped = sim_run.spec_sweep(ws)
@@ -1712,6 +1715,9 @@ def _run(argv, partial: dict):
         reason = spec.get("pex_corners_reason")
         knob_runs = rc_knob_runs(spec.get("pex_rc_knobs"), sweep)
         variant_runs = rc_variant_runs(spec.get("pex_rc_corners"), sweep)
+        rc_gaps = corners_mod.rc_knobs_without_corners(
+            spec.get("pex_rc_knobs"), spec.get("pex_rc_corners"),
+            corners_mod.rc_knobs(), corners_mod.rc_variants())
         try:
             fill_modes = filllib.modes_of(spec.get("pex_fill"))
             ua_pins, board = padlib.ua_pins_of(spec), padlib.board_of(spec)
@@ -1836,6 +1842,11 @@ def _run(argv, partial: dict):
             "netlists: every run would simulate the nominal wires and pass "
             "unseen. Use the token in the bench (the bench-writer)",
             "check_pex_sim"))
+    refused += [checklib.violation(
+        "pex_sim", "error", "spec/spec.yaml", topcell,
+        "pex_rc_knobs_without_corners", [gap["knob"], *gap["needs"]],
+        corners_mod.rc_knobs_without_corners_msg(gap), "check_pex_sim")
+        for gap in rc_gaps]
     if dropped and not (isinstance(reason, str) and reason.strip()):
         refused += [checklib.violation(
             "pex_sim", "error", "spec/spec.yaml", topcell,

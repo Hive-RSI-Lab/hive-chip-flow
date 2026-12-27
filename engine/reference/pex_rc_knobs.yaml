@@ -16,7 +16,8 @@
 #      lrlc and hrhc, 76 and 104 mohm/sq against 90), as does the res column of
 #      libs.tech/librelane/rules.openrcx.gf180mcuD.{min,max}.magic. Metal5 moves
 #      further in magic's table (x0.775, x1.225) and contacts and vias far
-#      further (hrhc x2 to x3.3): x1.156 understates a path through many vias.
+#      further (hrhc x2 to x3.3): x1.156 understates a path through many vias, so
+#      a knob with r other than 1 needs the pex_rc_corners variant at its pair.
 #   c: libs.tech/librelane/rules.openrcx.gf180mcuD.{min,max} against .nom, total
 #      Cc+Cf per table row: the largest row is x1.199 (median x1.11), the
 #      smallest x0.84 (median x0.91). The factors are the envelope, rounded out,

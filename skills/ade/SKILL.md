@@ -335,7 +335,8 @@ layout-fixer read `netlist/` and `sizing/` and edit only `layout/`.
   not the sixteen of the full cross: hrlc with ss is never run. `pex_rc_knobs`
   is a quick envelope, every R and C scaled by a pinned factor
   (engine/reference/pex_rc_knobs.yaml): one factor for all layers, and vias move
-  as little as wires, so a via-heavy path needs `pex_rc_corners`.
+  as little as wires, so a knob that scales R is refused unless `pex_rc_corners`
+  asks for the variant at its process (`pex_rc_knobs_without_corners`).
   `pex_fill: all` (or `[floating]`, `[grounded]`) adds the view after the
   shuttle's metal fill. pex_sim fills a copy of the tile with the PDK's
   fill_all.rb and runs DRC on it with the fill decks (`fill_drc`). It
