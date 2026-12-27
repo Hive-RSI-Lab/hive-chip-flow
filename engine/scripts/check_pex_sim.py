@@ -1197,7 +1197,7 @@ def signoff_state(ws: Path, block: str) -> tuple[dict, dict]:
     states: dict[str, str] = {}
     for name in SIGNOFF_GATES:
         got = gates.get(name)
-        if got is None:
+        if got is None or not got["status"]:
             gaps[name] = "has no recorded result"
         elif got["status"] != "pass":
             gaps[name] = f"last recorded {got['status']}"
@@ -1210,7 +1210,7 @@ def signoff_state(ws: Path, block: str) -> tuple[dict, dict]:
                 why.append("marked stale")
             gaps[name] = ("passed, but not on this layout and its inputs as "
                           f"they are now ({'; '.join(why) or 'no inputs'})")
-        if name in gaps and got is not None:
+        if name in gaps and got is not None and got["status"]:
             # exactly what release takes in place of a pass, and why not
             refused = []
             for w in waivers:

@@ -189,7 +189,7 @@ On gate fail (exit 1, `failing` findings with `kind`/`file`/`module`):
    | netlist | netlist/ | `netlist_edit` | every analog gate, spec_lint first |
    | sizing | sizing/sizing.yaml | `sizing_edit` (or `netlist_edit` when the fixer moved a value in netlist/) | netlist_lint, sim_tt, sim_pvt, bench_strength, mc; drc, lvs, erc, layout_match, pex_sim, em_ir once a layout exists |
    | testbench | tb/ | nothing - ade has no bench edit class; the tb/ hash stales what reads it | spec_lint and netlist_lint (both hash tb/), then the failed gate and every P4 gate after it |
-   | testbench | layout_ref/ | `layout_code_edit` (the hash stales spec_lint, pex_sim and em_ir too) | spec_lint, pex_sim, em_ir |
+   | testbench | layout_ref/ | `layout_code_edit` (the hash stales spec_lint, pex_sim and em_ir too) | spec_lint, drc, lvs, pex_sim, em_ir |
    | layout | layout/gen_<block>.py | `layout_code_edit` | spec_lint, drc, lvs, erc, layout_match, pex_sim, em_ir |
 
    An edit to spec.yaml's `macro_timing:` block alone (the macro's clock
@@ -198,9 +198,10 @@ On gate fail (exit 1, `failing` findings with `kind`/`file`/`module`):
    block (#588).
 
 6. Re-run the gate that failed with `--workspace` - every attempt records.
-   When that gate is pex_sim and the fix touched the layout, the netlist or
-   the sizing, run drc and lvs first: pex_sim refuses a layout with no fresh
-   pass of both (`pex_without_signoff`).
+   When that gate is pex_sim and the fix touched the layout, the netlist, the
+   sizing or the pex bench in layout_ref/, run drc and lvs first: the edit
+   stales both, and pex_sim refuses a layout with no fresh pass of both
+   (`pex_without_signoff`).
 7. A fixer that regressed: `state.py restore --workspace <ws> --label
    pre-fix-<gate>-a<attempt>`, mark the issue `escalated`, continue.
 8. Gate passes -> `--commit`, close the loop, proceed.

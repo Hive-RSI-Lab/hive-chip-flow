@@ -156,6 +156,15 @@ def _edit_generator(ws):
                    encoding="utf-8")
 
 
+def _no_status(ws):
+    """drc's entry says nothing: a waiver has no result to cover."""
+    _waive(ws, "drc")
+    path = ws / "state.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["gates"]["drc"]["status"] = None
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
 def _other_block(ws):
     path = ws / "state.json"
     data = json.loads(path.read_text(encoding="utf-8"))
@@ -168,6 +177,8 @@ def _other_block(ws):
     ({"lvs": "pass"}, None, ["drc"], "drc has no recorded result"),
     ({"drc": "pass", "lvs": "fail"}, None, ["lvs"], "lvs last recorded fail"),
     ({"drc": "fail", "lvs": "pass"}, None, ["drc"], "drc last recorded fail"),
+    ({"drc": "pass", "lvs": "pass"}, _no_status, ["drc"],
+     "drc has no recorded result"),
     ({"drc": "pass", "lvs": "pass"}, _edit_generator, ["drc", "lvs"],
      "layout changed"),
     # the records are the state.json block's, not the one --block names
@@ -242,14 +253,18 @@ def test_a_waiver_release_refuses_does_not_let_pex_sim_run(
     assert says in v["msg"]
 
 
-def test_a_no_signoff_result_cannot_be_recorded(signoff_ws):
+@pytest.mark.parametrize("wrap", [
+    lambda signoff: {"facts": {"signoff": signoff}},  # gate.py's result
+    lambda signoff: {"signoff": signoff},  # the check's own report
+])
+def test_a_no_signoff_result_cannot_be_recorded(signoff_ws, wrap):
     import state as state_mod
     st = state_mod.State.load(signoff_ws / "state.json")
-    result = {"status": "pass", "facts": {"signoff": {"required": False}}}
     with pytest.raises(CheckError, match="--no-signoff"):
-        st.record_gate("pex_sim", result)
-    result["facts"]["signoff"]["required"] = True
-    assert st.record_gate("pex_sim", result)
+        st.record_gate("pex_sim", {"status": "pass",
+                                   **wrap({"required": False})})
+    assert st.record_gate("pex_sim", {"status": "pass",
+                                      **wrap({"required": True})})
 
 
 def test_no_signoff_extracts_without_the_records(signoff_ws):

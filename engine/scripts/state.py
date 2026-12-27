@@ -457,7 +457,9 @@ class State:
         if status not in ("pass", "fail"):
             raise CheckError(f"gate result status must be pass|fail, "
                              f"got {status!r}")
-        signoff = (result.get("facts") or {}).get("signoff")
+        # under facts in gate.py's result, at the top of the check's own report
+        signoff = (result.get("facts") or {}).get(
+            "signoff", result.get("signoff"))
         if (gate == "pex_sim" and isinstance(signoff, dict)
                 and signoff.get("required") is False):
             raise CheckError(
