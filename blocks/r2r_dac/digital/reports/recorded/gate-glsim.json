@@ -80,6 +80,15 @@
     "_558_ (gf180mcu_fd_sc_mcu7t5v0__mux2_2)"
    ],
    "instances_renamed": {},
+   "clear_arcs": {
+    "filled": 10,
+    "tied": 0,
+    "slowest": {
+     "instance": "_625_",
+     "arc": "RN -> Q",
+     "delay_ns": 0.388
+    }
+   },
    "timing_checks": "not simulated (Icarus: \"Timing checks are not supported\")",
    "corners": {
     "sdf": {
@@ -99,6 +108,15 @@
       "_558_ (gf180mcu_fd_sc_mcu7t5v0__mux2_2)"
      ],
      "instances_renamed": {},
+     "clear_arcs": {
+      "filled": 10,
+      "tied": 0,
+      "slowest": {
+       "instance": "_625_",
+       "arc": "RN -> Q",
+       "delay_ns": 0.388
+      }
+     },
      "timing_checks": "not simulated (Icarus: \"Timing checks are not supported\")"
     },
     "sdf_ff": {
@@ -118,6 +136,15 @@
       "_558_ (gf180mcu_fd_sc_mcu7t5v0__mux2_2)"
      ],
      "instances_renamed": {},
+     "clear_arcs": {
+      "filled": 10,
+      "tied": 0,
+      "slowest": {
+       "instance": "_625_",
+       "arc": "RN -> Q",
+       "delay_ns": 0.229
+      }
+     },
      "timing_checks": "not simulated (Icarus: \"Timing checks are not supported\")"
     },
     "sdf_ss": {
@@ -137,6 +164,15 @@
       "_558_ (gf180mcu_fd_sc_mcu7t5v0__mux2_2)"
      ],
      "instances_renamed": {},
+     "clear_arcs": {
+      "filled": 10,
+      "tied": 0,
+      "slowest": {
+       "instance": "_625_",
+       "arc": "RN -> Q",
+       "delay_ns": 0.76
+      }
+     },
      "timing_checks": "not simulated (Icarus: \"Timing checks are not supported\")"
     }
    }
@@ -158,7 +194,12 @@
   "spec_yaml_sans_formal": "json_canonical_sans_formal:9e9f14b5081707356099aa8748b81b20b2ff8b7da4f932d97d0083f497e6c127",
   "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2"
  },
- "strength_at_start": 0,
- "recorded_ts": "2026-12-26T11:18:45",
- "attempts": 30
+ "strength_at_start": 1,
+ "engine": {
+  "commit": "d7156d758111",
+  "tree": "a9024b35c19a",
+  "dirty": []
+ },
+ "recorded_ts": "2026-12-26T23:11:59",
+ "attempts": 32
 }

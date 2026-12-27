@@ -21,7 +21,7 @@
  "violations": [],
  "facts": {
   "attestation": "reports/checks.json",
-  "attestation_sha256": "daa29cdc605635862ff29eb9b931a8df6b995cfe72e683d8c86dacdb37f0378e",
+  "attestation_sha256": "bc1bde058334305573e63c6f74904521af7bdc73bd79c9626304e834c2bf05b6",
   "disposition": "gates-green",
   "waived": [],
   "tt_submission": {
@@ -55,7 +55,7 @@
     "librelane_pdk": "f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7",
     "tt_support_tools": "a329b99ef7e38e8c7953c06e2a02fb94bf67dbdd",
     "gds": "harden/runs/run/final/gds/tt_um_ece298a_counter.gds",
-    "gds_sha256": "ece55596327a1970510b47299f62a29e59fcabe65efdc4b50d5f2a3cdd76f0ae",
+    "gds_sha256": "cf41f70d3a3e20c377e613c07c2d9b99f1719c97d855ffce6500524aa0ca1a77",
     "lef": "harden/runs/run/final/lef/tt_um_ece298a_counter.lef",
     "lef_sha256": "0e02af726f19109d54f7e795d768f49e5e6ce57382d05816cc08dd3bc70f3855",
     "gl": "harden/runs/run/final/pnl/tt_um_ece298a_counter.pnl.v",
@@ -71,7 +71,7 @@
      "top_module": "tt_um_ece298a_counter",
      "pdk": "gf180mcuD",
      "gds_path": "gds/tt_um_ece298a_counter.gds",
-     "gds_sha256": "ece55596327a1970510b47299f62a29e59fcabe65efdc4b50d5f2a3cdd76f0ae",
+     "gds_sha256": "cf41f70d3a3e20c377e613c07c2d9b99f1719c97d855ffce6500524aa0ca1a77",
      "lef_path": "lef/tt_um_ece298a_counter.lef",
      "lef_sha256": "0e02af726f19109d54f7e795d768f49e5e6ce57382d05816cc08dd3bc70f3855",
      "verilog_path": "gl/tt_um_ece298a_counter.v",
@@ -84,7 +84,7 @@
     "pin": "a329b99ef7e38e8c7953c06e2a02fb94bf67dbdd",
     "upstream_ref": "main",
     "head": "18d837117bb87eb958fb0bd8702b498aed1652f7",
-    "generated_at": "2026-12-26T16:27:47+00:00",
+    "generated_at": "2026-12-27T04:12:17+00:00",
     "report": "reports/precheck_drift.json"
    },
    "signoff_tools": {
@@ -108,7 +108,14 @@
   "clean_checkout": {
    "checked": true,
    "files": 67
-  }
+  },
+  "warnings": [
+   {
+    "kind": "engine_unrecorded",
+    "file": "state.json",
+    "msg": "these records don't name the engine code they ran on: cdc, cover, drc, formal, fpga, harden, holdout, lec, lint, lvs, mutate, precheck, reset_indep, sim, spec_lint, synth, timing, xprop"
+   }
+  ]
  },
  "inputs_at_start": {
   "rtl": "dir_text:aa4436b381bcec7f90468678cdd7f947f043ff26c9e6434a4f318d1428e1b97f",
@@ -120,6 +127,11 @@
   "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2"
  },
  "strength_at_start": 0,
- "recorded_ts": "2026-12-26T11:27:54",
- "attempts": 38
+ "engine": {
+  "commit": "28d780f53a7e",
+  "tree": "a9024b35c19a",
+  "dirty": []
+ },
+ "recorded_ts": "2026-12-26T23:12:31",
+ "attempts": 40
 }

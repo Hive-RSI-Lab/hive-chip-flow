@@ -2,8 +2,9 @@
 glsim row, "### M4."). Fakes cocotb's own runner (never real Icarus/PDK
 gate-level models - tests/smoke-harden.sh runs the real thing) to prove the
 gate's failure classification and its "every test passes both ways" rule.
-One `slow` test runs real Icarus, on a two-cell fixture rather than the PDK
-models, to prove an escaped-dot instance's SDF delays land.
+Two `slow` tests run real tools: Icarus on a two-cell fixture, to prove an
+escaped-dot instance's SDF delays land, and Icarus with OpenSTA on the PDK's
+cells, to prove a slow async clear fails.
 """
 from __future__ import annotations
 
@@ -494,6 +495,193 @@ def test_escaped_dot_interconnect_annotates_under_real_icarus(tmp_path):
     assert run.returncode == 0, log
     assert "SDF ERROR" not in log, log
     assert "z rose at 8000" in log, log
+
+
+# ------------------------------------------------- the flops' clear delays
+
+CLEAR_SDF = """(DELAYFILE
+ (DIVIDER .)
+ (CELL
+  (CELLTYPE "dffrnq_1")
+  (INSTANCE u\\.ff)
+  (DELAY
+   (ABSOLUTE
+    (IOPATH CLK Q (0.900:0.900:0.900) (0.800:0.800:0.800))
+    (IOPATH RN Q () (%s))
+    (COND CLK===1'b1 && D===1'b0
+     (IOPATH RN Q () (%s)))
+   )
+  )
+ )
+)
+"""
+ZERO = "0.000:0.000:0.000"
+
+
+def test_zero_clear_arcs_are_filled_and_nothing_else_changes():
+    timed = (CLEAR_SDF % ("1.1:1.1:1.1", "1.3:1.3:1.3")).replace("0.900", "7")
+    text, facts = check_glsim.fill_zero_arcs(
+        CLEAR_SDF % (ZERO, ZERO), timed, set())
+    assert text == CLEAR_SDF % ("1.1:1.1:1.1", "1.3:1.3:1.3")
+    assert facts == {"filled": 2, "tied": 0, "slowest": {
+        "instance": "u.ff", "arc": "RN -> Q", "delay_ns": 1.3}}
+
+
+def test_an_sdf_with_no_zero_arc_needs_no_fill():
+    assert check_glsim.has_zero_arcs(CLEAR_SDF % ("1:1:1", ZERO))
+    assert not check_glsim.has_zero_arcs(CLEAR_SDF % ("1:1:1", "1:1:1"))
+
+
+@pytest.mark.parametrize("timed", [
+    CLEAR_SDF % ("1.1:1.1:1.1", ZERO),
+    CLEAR_SDF % ("1.1:1.1:1.1", ""),
+    (CLEAR_SDF % ("1.1:1.1:1.1", "1:1:1")).replace("D===1'b0", "D===1'b1"),
+    (CLEAR_SDF % ("1:1:1", "1:1:1")).replace("u\\.ff", "other"),
+], ids=["still zero", "empty", "no such condition", "no such instance"])
+def test_a_clear_arc_left_at_zero_refuses(timed):
+    with pytest.raises(check_glsim.CheckError, match=r"u\.ff RN -> Q"):
+        check_glsim.fill_zero_arcs(CLEAR_SDF % (ZERO, ZERO), timed, set())
+
+
+def test_an_arc_the_netlist_ties_off_may_stay_at_zero():
+    zero = CLEAR_SDF % (ZERO, ZERO)
+    text, facts = check_glsim.fill_zero_arcs(
+        zero, zero, {("u.ff", "RN", "Q")})
+    assert text == zero
+    assert facts == {"filled": 0, "tied": 2, "slowest": None}
+    with pytest.raises(check_glsim.CheckError, match=r"u\.ff RN -> Q"):
+        check_glsim.fill_zero_arcs(zero, zero, {("u.ff", "SETN", "Q")})
+
+
+def test_arcs_the_sdf_does_not_tell_apart_are_filled_in_order():
+    sdf = ("(INSTANCE x)\n(IOPATH A Z (%s) (1:1:1))\n"
+           "(IOPATH A Z (%s) (1:1:1))\n")
+    text, _facts = check_glsim.fill_zero_arcs(
+        sdf % (ZERO, ZERO), sdf % ("2:2:2", "3:3:3"), set())
+    assert text == sdf % ("2:2:2", "3:3:3")
+
+
+def test_an_iopath_it_cannot_read_refuses():
+    with pytest.raises(check_glsim.CheckError, match="cannot read"):
+        check_glsim.has_zero_arcs("(IOPATH RN Q () (0.000:0.000:0.000)")
+
+
+def test_zero_clear_arcs_without_the_files_to_time_them_refuse(
+        tmp_path, monkeypatch, capsys):
+    ws = make_ws(tmp_path)
+    _patch_pdk(monkeypatch, tmp_path)
+    monkeypatch.setattr(check_glsim.ttlib, "stdcell_liberty_path",
+                        lambda corner, root: tmp_path / "cells.v")
+    for f in (ws / "harden").rglob("*.sdf"):
+        f.write_text(CLEAR_SDF % (ZERO, ZERO))
+    code, out = _run(ws, monkeypatch, capsys, _runner_writing_logs())
+    assert code == 2, out
+    assert "no sdc at" in out["error"]
+
+
+CELL = "gf180mcu_fd_sc_mcu7t5v0__"
+RIPPLE = 12
+
+
+def _ripple_netlist(power: bool) -> str:
+    """RIPPLE flops, each cleared by the one before it: they load ones off
+    the clock and clear one after another. Beside them, a flop with a preset
+    and a buffer of a constant, whose arc has no delay at all."""
+    pins = ", .VDD(VPWR), .VNW(VPWR), .VPW(VGND), .VSS(VGND)" if power else ""
+    ports = "clk, ena, rst_n, ui_in, uio_in, uio_oe, uio_out, uo_out"
+    out = [f"module tt_um_ripple ({ports}{', VPWR, VGND' if power else ''});",
+           " input clk;", " input ena;", " input rst_n;",
+           " input [7:0] ui_in;", " input [7:0] uio_in;",
+           " output [7:0] uio_oe;", " output [7:0] uio_out;",
+           " output [7:0] uo_out;"]
+    out += [" inout VPWR;", " inout VGND;"] if power else []
+    out += [" wire one;"] + [f" wire q{i};" for i in range(RIPPLE)]
+    out.append(f" {CELL}tieh hi (.Z(one){pins});")
+    for i in range(RIPPLE):
+        rn = f"q{i - 1}" if i else "rst_n"
+        out.append(f" {CELL}dffrnq_1 ff{i} (.D(one), .RN({rn}), .CLK(clk), "
+                   f".Q(q{i}){pins});")
+    out.append(f" {CELL}dffrsnq_1 fp (.D(one), .RN(rst_n), .SETN(ena), "
+               f".CLK(clk), .Q(uo_out[1]){pins});")
+    out.append(f" {CELL}buf_1 \\u.tied (.I(one), .Z(uo_out[2]){pins});")
+    out.append(f" {CELL}buf_1 obuf (.I(q{RIPPLE - 1}), .Z(uo_out[0]){pins});")
+    return "\n".join(out + ["endmodule", ""])
+
+
+@pytest.mark.slow
+def test_a_slow_ripple_clear_fails_under_real_tools(tmp_path, monkeypatch, capsys):
+    """The bench wants the output clear 5 ns after reset falls, and twelve
+    clears in a row take longer at the slow corner. On LibreLane's SDF, whose
+    clear arcs are zero, the same design passes."""
+    corner = "max_ss_125C_3v00"
+    top = "tt_um_ripple"
+    ws = tmp_path / "ws"
+    final = ws / "harden" / "runs" / "run" / "final"
+    for d in ("nl", "pnl", "sdc", "spef/max", f"sdf/{corner}"):
+        (final / d).mkdir(parents=True)
+    (ws / "spec").mkdir()
+    (ws / "spec" / "spec.yaml").write_text(
+        "top: ripple\nrequirements: []\nclock: {port: clk, period_ns: 100}\n"
+        "ports:\n  clk: {dir: input, width: 1}\n"
+        "  rst_n: {dir: input, width: 1}\n  q: {dir: output, width: 1}\n"
+        "tt_pins: {clk: clk, rst_n: rst_n, q: 'uo_out[0]'}\n")
+    (ws / "tb").mkdir()
+    (ws / "tb" / "test_ripple.py").write_text(
+        "import cocotb\nfrom cocotb.clock import Clock\n"
+        "from cocotb.triggers import ClockCycles, FallingEdge, Timer\n\n\n"
+        "@cocotb.test()\nasync def test_clear_within_5ns(dut):\n"
+        "    dut.rst_n.value = 0\n"
+        "    cocotb.start_soon(Clock(dut.clk, 100, unit='ns').start())\n"
+        "    await FallingEdge(dut.clk)\n    dut.rst_n.value = 1\n"
+        "    await ClockCycles(dut.clk, 16)\n    await FallingEdge(dut.clk)\n"
+        "    assert dut.q.value == 1\n    dut.rst_n.value = 0\n"
+        "    await Timer(5, 'ns')\n    assert dut.q.value == 0\n")
+    (final / "nl" / f"{top}.nl.v").write_text(_ripple_netlist(False))
+    (final / "pnl" / f"{top}.pnl.v").write_text(_ripple_netlist(True))
+    (final / "sdc" / f"{top}.sdc").write_text(
+        "create_clock -name clk -period 100 [get_ports clk]\n"
+        "set_case_analysis 1 [get_ports rst_n]\n")
+    (final / "spef" / "max" / f"{top}.max.spef").write_text(
+        f'*SPEF "ieee 1481-1999"\n*DESIGN "{top}"\n*DATE "-"\n*VENDOR "-"\n'
+        '*PROGRAM "-"\n*VERSION "-"\n*DESIGN_FLOW "PIN_CAP NONE"\n'
+        "*DIVIDER /\n*DELIMITER :\n*BUS_DELIMITER []\n*T_UNIT 1 NS\n"
+        "*C_UNIT 1 PF\n*R_UNIT 1 OHM\n*L_UNIT 1 HENRY\n\n"
+        "*D_NET q0 0.01\n*CONN\n*I ff0:Q O\n*I ff1:RN I\n"
+        "*CAP\n1 ff1:RN 0.01\n*RES\n1 ff0:Q ff1:RN 1000\n*END\n")
+    monkeypatch.setattr(check_glsim, "SDF_PASSES", (("sdf_ss", corner, "max"),))
+
+    # LibreLane's SDF: the same writer with the clear arcs left off
+    timed, tied = check_glsim.time_clear_arcs(
+        final, top, corner, check_glsim._pdk_root(), tmp_path)
+    assert tied == {("u.tied", "I", "Z")}
+    lines = timed.splitlines()
+    clears = [(i, arc, values)
+              for i, arc, values in check_glsim.sdf_iopaths(lines)
+              if arc[1] in ("RN", "SETN")]
+    assert {arc[1] for _i, arc, _v in clears if arc[0] == "fp"} == {"RN", "SETN"}
+    for i, _arc, values in clears:
+        lines[i] = lines[i].replace(
+            values, check_glsim.SDF_VALUE_RE.sub(
+                lambda m: f"({ZERO})" if m.group(1) else "()", values))
+    zeroed = "\n".join(lines) + "\n"
+    sdf = final / "sdf" / corner / f"{top}__{corner}.sdf"
+    sdf.write_text(zeroed)
+    # every arc gets back the value OpenSTA gave that very arc
+    assert check_glsim.fill_zero_arcs(zeroed, timed, tied)[0] == timed
+
+    code = check_glsim.main(["--workspace", str(ws)])
+    out = json.loads(capsys.readouterr().out)
+    assert code == 1, out
+    [found] = out["violations"]
+    assert (found["kind"], found["glsim_pass"]) == ("test_failed", "sdf_ss")
+    assert "test_clear_within_5ns" in found["msg"]
+    arcs = out["sdf"]["corners"]["sdf_ss"]["clear_arcs"]
+    assert (arcs["filled"], arcs["tied"]) == (len(clears), 1)
+    assert 0.5 < arcs["slowest"]["delay_ns"] < 5
+
+    monkeypatch.setattr(check_glsim, "has_zero_arcs", lambda text: False)
+    code = check_glsim.main(["--workspace", str(ws)])
+    assert code == 0, capsys.readouterr().out
 
 
 # ------------------------------------------------- the netlist the tile ships (#149)

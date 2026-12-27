@@ -77,6 +77,15 @@
    "zero_interconnects_dropped": 98,
    "sdf_unannotated": [],
    "instances_renamed": {},
+   "clear_arcs": {
+    "filled": 60,
+    "tied": 0,
+    "slowest": {
+     "instance": "_086_",
+     "arc": "RN -> Q",
+     "delay_ns": 0.607
+    }
+   },
    "timing_checks": "not simulated (Icarus: \"Timing checks are not supported\")",
    "corners": {
     "sdf": {
@@ -85,6 +94,15 @@
      "zero_interconnects_dropped": 98,
      "sdf_unannotated": [],
      "instances_renamed": {},
+     "clear_arcs": {
+      "filled": 60,
+      "tied": 0,
+      "slowest": {
+       "instance": "_086_",
+       "arc": "RN -> Q",
+       "delay_ns": 0.607
+      }
+     },
      "timing_checks": "not simulated (Icarus: \"Timing checks are not supported\")"
     },
     "sdf_ff": {
@@ -93,6 +111,15 @@
      "zero_interconnects_dropped": 103,
      "sdf_unannotated": [],
      "instances_renamed": {},
+     "clear_arcs": {
+      "filled": 60,
+      "tied": 0,
+      "slowest": {
+       "instance": "_086_",
+       "arc": "RN -> Q",
+       "delay_ns": 0.359
+      }
+     },
      "timing_checks": "not simulated (Icarus: \"Timing checks are not supported\")"
     },
     "sdf_ss": {
@@ -101,6 +128,15 @@
      "zero_interconnects_dropped": 94,
      "sdf_unannotated": [],
      "instances_renamed": {},
+     "clear_arcs": {
+      "filled": 60,
+      "tied": 0,
+      "slowest": {
+       "instance": "_086_",
+       "arc": "RN -> Q",
+       "delay_ns": 1.182
+      }
+     },
      "timing_checks": "not simulated (Icarus: \"Timing checks are not supported\")"
     }
    }
@@ -122,7 +158,12 @@
   "spec_yaml_sans_formal": "json_canonical_sans_formal:ec426c58dd9f2334b09759284010f4068e5638e331ac28be8742ab3fee1e7b69",
   "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2"
  },
- "strength_at_start": 0,
- "recorded_ts": "2026-12-26T11:17:35",
- "attempts": 23
+ "strength_at_start": 1,
+ "engine": {
+  "commit": "d7156d758111",
+  "tree": "a9024b35c19a",
+  "dirty": []
+ },
+ "recorded_ts": "2026-12-26T23:11:57",
+ "attempts": 25
 }
