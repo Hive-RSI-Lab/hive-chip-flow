@@ -47,8 +47,9 @@ pin's current is what all the others leave over. A device terminal off the
 drawing is a bulk, which magic places at the device: it is left out with its
 resistors (wells, not wire), so its current goes in where they meet the drawn
 net. The cut arrays of such a net are left to emirlib.assign_cuts, which
-counts the cuts on the GDS but finds the arrays a net reaches by the
-rectangles magic writes.
+charges the cuts this module finds drawn on the net (Tracer.drawn_cuts); one
+it puts over its limit is judged here too, and the lower current holds. One
+with no extracted node near it is judged here alone.
 
 Not judged: current crowding inside poly, diffusion and the MIM plate (they
 have no wire limit), the uneven share between the cuts of one array and in
@@ -75,6 +76,10 @@ _NODE_LAYERS = {**{f"{v}{t}": "sd" for v in ("", "mv")     # mv: 5 V and 6 V
                    for t in ("pdif", "ndif", "pdc", "ndc")},
                 "p": "poly", "pc": "poly",
                 **{f"m{i}": f"metal{i}" for i in range(1, 6)}}
+# where Tracer.drawn_cuts may look a name up besides: the taps. A net is not
+# traced from one: magic joins taps through the well, with no wire between
+_TAP_LAYERS = {f"{v}{t}": "sd" for v in ("", "mv")
+               for t in ("psd", "nsd", "psc", "nsc")}
 _DEVICES = ("x", "m", "d", "q")     # cards whose last word is a model
 
 
@@ -106,6 +111,13 @@ class Taps:
                                 f"device terminal on unsplit net {t.net}")
             out.setdefault(t.net, []).append((t, i))
         return out
+
+
+def cut_gds(name: str) -> tuple:
+    """The GDS layer of a Tracer cut layer (`contact_sd`, `via1`)."""
+    import layoutlib
+
+    return tuple(dict(layoutlib._NET_STACK)[name.split("_")[0]])
 
 
 def _nm(um: float) -> int:
@@ -314,6 +326,8 @@ class Tracer:
         top = self.layout.cell(topcell)
         if top is None:
             raise EmirError(f"{gds_path} has no cell {topcell}")
+        # flat, so that a net is one net and not a piece in each cell
+        top.flatten(True)
         self.dbu = self.layout.dbu
         self.l2n = l2n = kdb.LayoutToNetlist(
             kdb.RecursiveShapeIterator(self.layout, top, []))
@@ -373,9 +387,9 @@ class Tracer:
 
     # -- finding things on the drawing
 
-    def _net(self, name):
+    def _net(self, name, layers=_NODE_LAYERS):
         x, y, lay = self.nodes.get(name, (0, 0, None))
-        region = self.regions.get(_NODE_LAYERS.get(lay))
+        region = self.regions.get(layers.get(lay))
         if region is None:
             raise EmirError(f"magic's .nodes file gives no place on a wire "
                             f"for net {name}")
@@ -385,6 +399,45 @@ class Tracer:
                 return net
         raise EmirError(f"nothing is drawn at ({x:g}, {y:g}) on {lay}, where "
                         f"magic puts net {name}")
+
+    def drawn_cuts(self) -> dict:
+        """{gds cut layer: [(its cuts, owners)]}, one entry for each drawn
+        net with a cut there, for emirlib.cut_clusters. `owners` is the
+        names magic gives the piece: where its .nodes file puts a name, or a
+        label on the metal. It is None when the piece has no name, or has a
+        label magic does not list: magic may have joined it through a well
+        to a net it is not drawn on, so its currents may be any net's."""
+        owners = {}                   # cluster_id -> set of names
+        for name in self.nodes:
+            try:
+                net = self._net(name, {**_NODE_LAYERS, **_TAP_LAYERS})
+            except EmirError:
+                continue              # on a resistor body, or not drawn
+            owners.setdefault(net.cluster_id, set()).add(name)
+        unlisted = set()
+        for name, at in self.labels.items():
+            for m, pt in at:
+                net = self.l2n.probe_net(self.regions[m], pt)
+                if net is None:
+                    continue
+                if name in self.nodes:
+                    owners.setdefault(net.cluster_id, set()).add(name)
+                else:
+                    unlisted.add(net.cluster_id)
+        out = {}
+        for circuit in self.l2n.netlist().each_circuit():
+            for net in circuit.each_net():
+                who = (None if net.cluster_id in unlisted
+                       else frozenset(owners.get(net.cluster_id, ())) or None)
+                mine = {}
+                for name, (cut, *_rest) in self.cuts.items():
+                    got = self.l2n.shapes_of_net(net, cut, True)
+                    if not got.is_empty():
+                        mine.setdefault(cut_gds(name),
+                                        self.kdb.Region()).insert(got)
+                for gds, cuts in mine.items():
+                    out.setdefault(gds, []).append((cuts, who))
+        return out
 
     def _place(self, key, xy, polys, name):
         """The node (layer, index) of `polys` the device's terminal is on."""

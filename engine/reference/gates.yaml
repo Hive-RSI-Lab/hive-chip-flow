@@ -558,9 +558,13 @@ gates:
       # #780: magic can write a wire several times wider than it is drawn,
       # so the wires of the nets it does split are followed the same way and
       # fail as em_wire_over at their drawn width, beside the solve.
+      # #621: a net's current is charged only to cuts drawn on that net. One
+      # no extracted node is near is held to all the net carries unless the
+      # GDS shows less; current that reaches metal from below, or a cut in
+      # magic's wires, with none of them near fails as em_cut_unplaced.
       phase: P5
       tool: analog_em_ir
-      strength: 0
+      strength: 1
       fail_severities: [error]
       max_count: 0
       fault: "a supply strap narrowed to minimum width (also: a via array cut to one cut)"

@@ -10,7 +10,7 @@
     net_bound(name, inj, net, limits)      -> tier one: the bound needing no position
     place(net, inj, rnodes, res, volts)    -> device currents on FastHenry nodes
     solve_net(net, placed, limits)         -> [SegCurrent], current in every piece
-    cut_clusters(gds, top, limits)         -> {cut layer: [Cluster]} counted on the GDS
+    cut_clusters(gds, top, limits, drawn)  -> {cut layer: [Cluster]} counted on the GDS
     assign_cuts(net, segs, placed, cl, ..) -> each array charged with what can cross it
     wire_over / cuts_over / ir_drops       -> what the gate reports (worst_* the margin)
     resistor_instances(pex, cell, limits)  -> [ResInst] the PDK resistors (#268)
@@ -46,19 +46,22 @@ writes an array as one segment, so cuts are counted on the GDS: the cut
 layer's shapes within CUT_GAP_UM of each other form one array. Which current
 crosses which array is not written either, so the charge is a bound: every
 array within CUT_REACH_UM of a node carries that node's whole throughput
-(its net under-metal1 current, for a contact), but only arrays whose pad
-metal a segment of the net overlaps (an array on another net's metal, such
-as a gate contact beside a source rail, carries none of it); when none in
-reach passes that test, all of them are charged. What one net puts on an
-array is capped at the net's tier-one total, and the array's current is
+(its net under-metal1 current, for a contact), but only arrays drawn on
+that net (Cluster.owners, traced on the GDS by emwhole.py): one on another
+net, such as a gate contact beside a source rail, carries none of it. Where
+the drawing gives an array no name, it is charged if a segment of the net
+overlaps its pad metal, or if nothing else is in reach. What one net puts on
+an array is capped at the net's tier-one total, and the array's current is
 shared by its cuts: equal sharing is the optimistic side of a real array, so
 the limit is the per-cut limit times its cuts, no more.
 
 magic's quirks it reads through: node ids restart per network; a cut array's
 `<n>_i_j` subnodes may be used without being listed (_alias_subnode); a
 crossing placed away from every cut is charged to the smallest array within
-FOLD_REACH_UM (_charge_orphan); the substrate joined to metal with no drawn
-tap may carry leakage only.
+FOLD_REACH_UM (_charge_orphan), and one with no cut of its own net there is
+handed back for the gate to report (em_cut_unplaced); a wire may go up a via
+and down again with no node at it (uncharged); the substrate joined to
+metal with no drawn tap may carry leakage only.
 
 Resistors (#268). A PDK resistor is a subckt in the extraction; its body
 current is ngspice's own (`@b.<inst>.brb[i]`), held per um of r_width to
@@ -87,9 +90,10 @@ nodes, straight from the operating point.
 
 Refuses rather than guesses: a thickness with no layer, a device current
 with no FastHenry node near it, a current with no geometry that the DRC's
-narrowest wire or a single cut could not carry, a layer change with no cut
-within reach, or substrate current in a cell with no substrate tap is an
-EmirError, never a skipped wire.
+narrowest wire or a single cut could not carry, or substrate current in a
+cell with no substrate tap is an EmirError, never a skipped wire. Where
+a wire under metal1 meets metal, or a cut segment lies, with no cut of its
+net within reach, that is a finding (em_cut_unplaced).
 """
 from __future__ import annotations
 
@@ -665,16 +669,36 @@ class Cluster:
     pad: object = None   # klayout Region: the drawn metal the array lands on
     dbu: float = 0.001
     tap: bool = False    # a substrate tap (em_limits.yaml substrate_tap)
+    owners: frozenset | None = None   # the nets it is drawn on; None: unknown
+    drawn: object = None              # klayout Region: its cuts
+
+    def holds(self, box, cuts: int) -> bool:
+        """Whether `box` (um) lies in this array and has `cuts` of its cuts:
+        a ring's box also has whatever array stands inside the ring."""
+        import klayout.db as kdb
+
+        eps = 2 * self.dbu
+        if self.drawn is None or not (
+                self.box[0] - eps <= box[0] and self.box[1] - eps <= box[1]
+                and box[2] <= self.box[2] + eps
+                and box[3] <= self.box[3] + eps):
+            return False
+        return self.drawn.interacting(kdb.Region(
+            kdb.DBox(*box).to_itype(self.dbu))).count() == cuts
 
 
-def cut_clusters(gds_path, topcell: str, limits: dict) -> dict:
+def cut_clusters(gds_path, topcell: str, limits: dict,
+                 drawn: dict | None = None) -> dict:
     """{gds cut layer: [Cluster]} for every cut layer the table names, the
     layer's shapes grouped into arrays (within CUT_GAP_UM), each with the
     merged shapes of its pad layers that touch it (Cluster.pad). Each pad
     layer is picked on its own: merged together, a metal1 shape and a
     metal2 one that overlap anywhere would join, and the pad would chain
     across the layers over the whole cell. An array with a cut on a
-    substrate tap (em_limits.yaml substrate_tap) is marked Cluster.tap."""
+    substrate tap (em_limits.yaml substrate_tap) is marked Cluster.tap.
+    `drawn` (emwhole.Tracer.drawn_cuts) says which net each cut is drawn on:
+    an array is then of one net's cuts only, however near another's are, and
+    Cluster.owners names that net."""
     import klayout.db as kdb
 
     layout = kdb.Layout()
@@ -704,11 +728,24 @@ def cut_clusters(gds_path, topcell: str, limits: dict) -> dict:
             pli = layout.find_layer(*pad)
             if pli is not None:
                 metals.append(kdb.Region(cell.begin_shapes_rec(pli)).merged())
+        parts = []                    # (the cuts of one net, its names)
         if li is not None:
-            shapes = kdb.Region(cell.begin_shapes_rec(li))
+            rest = kdb.Region(cell.begin_shapes_rec(li))
+            rest.merged_semantics = False
+            for mine, owners in (drawn or {}).get(gds, ()):
+                near = kdb.Region(cell.begin_shapes_rec_touching(
+                    li, mine.bbox()))
+                near.merged_semantics = False
+                parts.append((near.interacting(mine), owners))
+            if parts:
+                known = kdb.Region()
+                for mine, _owners in parts:
+                    known.insert(mine)
+                rest = rest.not_interacting(known)
+            parts.append((rest, None))
+        for shapes, owners in parts:
             shapes.merged_semantics = False
-            merged = kdb.Region(cell.begin_shapes_rec(li)).sized(grow).merged()
-            for poly in merged.each():
+            for poly in shapes.sized(grow).merged().each():
                 b = poly.bbox()
                 core = shapes.interacting(kdb.Region(poly))
                 n = core.count()
@@ -721,7 +758,8 @@ def cut_clusters(gds_path, topcell: str, limits: dict) -> dict:
                                               b.bottom * dbu + CUT_GAP_UM / 2,
                                               b.right * dbu - CUT_GAP_UM / 2,
                                               b.top * dbu - CUT_GAP_UM / 2), n,
-                                        pad=pad, dbu=dbu, tap=on_tap))
+                                        pad=pad, dbu=dbu, tap=on_tap,
+                                        owners=owners, drawn=core))
         out[gds] = clusters
     return out
 
@@ -769,6 +807,15 @@ def _on_net(c: "Cluster", footprint) -> bool:
     if c.pad is None:
         return True
     return not (c.pad & footprint).is_empty()
+
+
+def _reachable(near: list, on_net) -> list:
+    """The arrays of `near` one net's current can be in. An array drawn on
+    another net (Cluster.owners) never is. Those that pass `on_net` are;
+    when none does, those of unknown owner are, all of them: the drawing
+    cannot say which, so none is let off."""
+    return ([c for c in near if on_net(c)]
+            or [c for c in near if c.owners is None])
 
 
 def node_flows(net: FhNet, segs: list, placed: list, limits: dict) -> dict:
@@ -830,14 +877,14 @@ def _charge_orphan(net, node_reps, xy, amps, layers, clusters, what,
     CUT_REACH_UM farther than the nearest one. magic's node spot can sit
     off the drawn shapes, so the nearest array need not be the one; of those
     about as near, the smallest is the one the current could load most.
-    Only arrays the net reaches (`on_net`, the _on_net test) are candidates
-    while any is in reach, so a single-cut array on another net's pad is
-    not charged with this net's current; when none is, every array in reach
-    is, as if the test were not there. The test cannot tell metal layers
-    apart, so another net's array a strap of this net only crosses passes
-    it; the nearness band keeps such an array from drawing current
-    across the cell from a cut that has its own array beside it. Returns
-    the orphan record; refuses when no array is in reach. `memo` (a dict
+    Only arrays the net's current can be in (_reachable) are candidates, so
+    a single-cut array of another net is not charged. For an array of
+    unknown owner the test is _on_net, which cannot tell metal layers apart:
+    the nearness band keeps one that a strap of this net only crosses from
+    drawing current across the cell from a cut that has its own array beside
+    it. Returns the orphan record. With no array in reach nothing is charged
+    and the record says so (`unplaced`): the caller must report it, since no
+    cut answers for that current. `memo` (a dict
     kept between calls on one net, as cut_charges' ctx) keeps the array
     chosen for a node, which depends on the geometry alone."""
     key = (frozenset(node_reps), frozenset(xy), tuple(layers))
@@ -848,10 +895,9 @@ def _charge_orphan(net, node_reps, xy, amps, layers, clusters, what,
         if memo is not None:
             memo[key] = best
     if best is None:
-        x, y = sorted(xy)[0]
-        raise EmirError(f"net {net.name}: {amps:.3g} A changes layer at "
-                        f"({x:.2f}, {y:.2f}) ({what}) but the GDS draws no "
-                        f"cut within {FOLD_REACH_UM} um of it")
+        return {"net": net.name, "at": [round(v, 2) for v in sorted(xy)[0]],
+                "amps": amps, "what": what, "charged": None,
+                "unplaced": True}
     charge[id(best)] = (best, charge.get(id(best), (best, 0.0))[1] + amps)
     return {"net": net.name, "at": [round(v, 2) for v in sorted(xy)[0]],
             "amps": amps, "what": what, "charged": best.gds,
@@ -874,7 +920,7 @@ def _orphan_array(net, node_reps, xy, layers, clusters, on_net):
                 dist[id(c)] = (c, d)
     reach = [c for c, _ in dist.values()]
     if on_net is not None:
-        reach = [c for c in reach if on_net(c)] or reach
+        reach = _reachable(reach, on_net)
     if reach:
         d0 = min(dist[id(c)][1] for c in reach)
         reach = [c for c in reach if dist[id(c)][1] <= d0 + CUT_REACH_UM]
@@ -883,6 +929,19 @@ def _orphan_array(net, node_reps, xy, layers, clusters, on_net):
         if best is None or c.cuts < best.cuts:
             best = c
     return best
+
+
+def uncharged(net: str, clusters: dict, charged) -> list:
+    """The cut arrays drawn on `net` that cut_charges put none of its current
+    on (`charged(c)` false). magic can run one wire up a via and down again
+    with a node at neither, so an array far from every node may still carry
+    the net's current: the caller takes it to carry all of it, until the
+    drawn net shows less. A substrate tap is left out: cut_charges
+    charges it with the substrate current that reaches it, and a tap that no
+    node is near is not judged."""
+    return [c for cl in clusters.values() for c in cl
+            if net.lower() in (c.owners or ()) and not c.tap
+            and not charged(c)]
 
 
 def assign_cuts(net: FhNet, segs: list, placed: list, clusters: dict,
@@ -906,15 +965,16 @@ def cut_charges(net: FhNet, segs: list, placed: list, clusters: dict,
     merges a contact into the node it sits in, and gives a node the height
     of whichever of its wires it met last), so the charge is a bound: every
     array within CUT_REACH_UM of a node carries all of that node's
-    throughput, once per node, of the arrays whose pad metal a segment of
-    the net overlaps (_on_net); when none in reach passes that test, every
-    one in reach is charged, as if the test were not there. Contact arrays
+    throughput, once per node, if it is drawn on this net (Cluster.owners).
+    One of unknown owner is charged when a segment of the net overlaps its
+    pad metal (_on_net), or when no array in reach is known to be the net's
+    (_reachable). An array of another net is never charged. Contact arrays
     are charged, by nodes where a wire under metal1 or a device terminal
     meets metal or a cut segment, with what those under-metal pieces carry
     in or out net; via arrays by nodes with a metal or cut segment, with the
-    node's whole throughput. A node can only ever over-charge an array, never hide current
-    from it. What one net puts on an array is then capped (assign_cuts) at
-    the net's i_total (net_bound): no piece of the net carries more.
+    node's whole throughput. A cut far from every node is not seen here
+    (uncharged). What one net puts on an array is then capped (assign_cuts)
+    at the net's i_total (net_bound): no piece of the net carries more.
 
     Returns ({id(cluster): (cluster, A)}, orphans), nothing added to the
     clusters. `ctx`, a dict kept between calls on one net (a transient's
@@ -930,7 +990,18 @@ def cut_charges(net: FhNet, segs: list, placed: list, clusters: dict,
     reached = ctx.setdefault("on_net", {})
     memo = ctx.setdefault("orphan", {})
 
+    def near(node, gds):
+        if (node, gds) not in near_of:
+            near_of[node, gds] = _reachable(
+                [c for c in clusters.get(gds, [])
+                 if min(_box_dist(c.box, x, y)
+                        for x, y in flows[node]["xy"]) <= CUT_REACH_UM],
+                on_net)
+        return near_of[node, gds]
+
     def on_net(c):
+        if c.owners is not None:
+            return net.name.lower() in c.owners
         if id(c) not in reached:
             if c.dbu not in footprints:
                 footprints[c.dbu] = net_footprint(net, c.dbu, limits)
@@ -949,12 +1020,7 @@ def cut_charges(net: FhNet, segs: list, placed: list, clusters: dict,
             if not row["under"] and not (e["metal"] or e["cut"]):
                 continue
             amps = e["below"] if row["under"] else e["through"]
-            if (node, gds) not in near_of:
-                near = [c for c in clusters.get(gds, [])
-                        if min(_box_dist(c.box, x, y)
-                               for x, y in e["xy"]) <= CUT_REACH_UM]
-                near_of[node, gds] = [c for c in near if on_net(c)] or near
-            for c in near_of[node, gds]:
+            for c in near(node, gds):
                 charge[id(c)] = (c, charge.get(id(c), (c, 0.0))[1] + amps)
                 hit_contact |= row["under"]
         if changes and not hit_contact and e["only_well"]:
@@ -995,8 +1061,9 @@ def cut_charges(net: FhNet, segs: list, placed: list, clusters: dict,
         y = (s.xyz_a[1] + s.xyz_b[1]) / 2
         key = ("seg", x, y)
         if key not in near_of:
-            near_of[key] = any(_box_dist(c.box, x, y) <= CUT_REACH_UM
-                               for cl in clusters.values() for c in cl)
+            near_of[key] = bool(_reachable(
+                [c for cl in clusters.values() for c in cl
+                 if _box_dist(c.box, x, y) <= CUT_REACH_UM], on_net))
         if not near_of[key]:
             orphans.append(_charge_orphan(
                 net, {net.rep(s.a), net.rep(s.b)}, {(x, y)}, abs(s.amps),
