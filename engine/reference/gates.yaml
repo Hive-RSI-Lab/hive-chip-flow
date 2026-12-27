@@ -88,13 +88,14 @@ gates:
     lint:
       phase: P4
       tool: lint
-      strength: 1
+      strength: 2
       fail_severities: [error]
       max_count: 0
       fault: "an always @* missing an else (latch)"
       description: >-
         No errors; warnings only from an allowlist with reasons, each entry
-        naming its file and signal (or line).
+        naming its file and signal (or line); no lint_off or full_case
+        comment in the RTL.
     sim:
       phase: P4
       tool: sim

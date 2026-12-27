@@ -171,6 +171,125 @@ def test_design_wide_waiver_fails_and_its_narrow_form_passes(tmp_path, capsys):
         assert broad == [] and result["status"] == "pass", out
 
 
+@pytest.mark.slow
+@pytest.mark.parametrize("directive", [
+    "// verilator lint_off UNUSEDSIGNAL", "// slang lint_off default"])
+@pytest.mark.parametrize("included", [False, True])
+def test_lint_off_comment_fails_and_the_same_waiver_in_the_list_passes(
+        tmp_path, capsys, directive, included):
+    ws = make_ws(tmp_path, WIDTH_V)
+    top = ws / "rtl" / "top.v"
+    (ws / "rtl" / "lint_allow.yaml").write_text(
+        "- rule: UNUSEDSIGNAL\n  file: rtl/top.v\n  signal: a\n"
+        "  reason: the high bits are reserved\n"
+        "- rule: WIDTHTRUNC\n  file: rtl/top.v\n  signal: a\n"
+        "  reason: narrowed on purpose\n", encoding="utf-8")
+    code, out = _lint(ws, capsys)
+    assert gate.evaluate("lint", _lint_gate_row(), out)["status"] == "pass"
+
+    where = "rtl/top.v"
+    if included:
+        where = "rtl/quiet.vh"
+        (ws / where).write_text(directive + "\n", encoding="utf-8")
+        directive = '`include "rtl/quiet.vh"'
+    top.write_text(directive + "\n" + WIDTH_V, encoding="utf-8")
+    code, out = _lint(ws, capsys)
+    hits = [v for v in out["violations"] if v["kind"] == "lint_off_comment"]
+    assert [(v["file"], v["line"], v["severity"]) for v in hits] == [
+        (where, 1, "error")], out
+    assert "rtl/lint_allow.yaml" in hits[0]["msg"]
+    assert gate.evaluate("lint", _lint_gate_row(), out)["status"] == "fail"
+
+
+def _off(tmp_path, text, **others):
+    rtl = tmp_path / "rtl"
+    rtl.mkdir(exist_ok=True)
+    (rtl / "top.sv").write_text(text, encoding="utf-8")
+    for name, body in others.items():
+        (rtl / f"{name}.vh").write_text(body, encoding="utf-8")
+    return [(v["file"], v["line"]) for v in
+            check_lint.lint_off_findings(tmp_path, [rtl / "top.sv"])]
+
+
+@pytest.mark.parametrize("text", [
+    "\n/*verilator lint_off WIDTH*/ wire a;",
+    "\n/* verilator\n lint_off WIDTH */",
+    "\n`define Q /*verilator lint_off WIDTH*/",
+    "\n`ifdef NEVER // Verilator lint_off WIDTH\n`endif",
+    "\n//slang\tlint_off index-oob, width-trunc",
+    "\n`pragma diagnostic ignore=\"-Windex-oob\"",
+    "\n`pragma /*x*/ diagnostic warn=\"index-oob\"",
+    "\n`pragma diagnostic `IG=\"index-oob\"",
+    "\n`define P(k) `pragma diagnostic k=\"index-oob\"",
+    "\n`verilator_config\nlint_off -rule WIDTH\n`verilog",
+    "\n//verilatorlint_off WIDTH",
+    "\n// verilator lint_offs WIDTH",
+    "\nwire a /*verilator public*/;",
+    "\n/*verilator public_flat_rw_on*/",
+    "\ncase (a) // synopsys full_case",
+    "\ncase (a) /* synopsys\n full_case parallel_case */",
+    "\ncase (a) // ambit synthesis full_case",
+    "wire \\a\"b ;\n// verilator lint_off WIDTH",
+    "wire a = \"//\";\n// verilator lint_off WIDTH",
+])
+def test_every_directive_the_parsers_obey_is_found(tmp_path, text):
+    assert _off(tmp_path, text) == [("rtl/top.sv", 2)]
+
+
+@pytest.mark.parametrize("text", [
+    "// no verilator lint_off here: see rtl/lint_allow.yaml",
+    "initial $display(\"// verilator lint_off WIDTH\");",
+    "// verilator lint_on WIDTH\n/*verilator coverage_off*/",
+    "case (a) // synopsys parallel_case",
+    "// a full_case comment is not allowed; the pins are public",
+    "`pragma diagnostic error=\"index-oob\"\n`pragma diagnostic push",
+    "// `pragma diagnostic ignore=\"index-oob\"",
+    "`pragma protect ignore=1",
+    "wire lint_off; assign lint_off = 1;",
+])
+def test_text_that_hides_nothing_is_not_a_lint_off(tmp_path, text):
+    assert _off(tmp_path, text) == []
+
+
+def test_lint_off_is_found_through_every_kind_of_include(tmp_path):
+    off = "// verilator lint_off WIDTH\n"
+    # from the workspace, beside the including file, by macro, in <>, nested,
+    # and a file that includes itself
+    assert _off(
+        tmp_path, '`include "rtl/a.vh"\n`include "b.vh"\n'
+        '`define F "rtl/c.vh"\n`include `F\n`include <rtl/d.vh>\n'
+        '`include "gone.vh"\n',
+        a=off, b='`include "e.vh"\n`include "b.vh"\n', c=off, d=off,
+        e="\n" + off) == [
+            ("rtl/a.vh", 1), ("rtl/c.vh", 1), ("rtl/d.vh", 1),
+            ("rtl/e.vh", 2)]
+
+
+def test_lint_off_is_found_where_the_parsers_may_differ(tmp_path):
+    off = "// slang lint_off default\n"
+    # two files answer to the name: verilator reads one, slang the other
+    (tmp_path / "q.vh").write_text(off, encoding="utf-8")
+    assert _off(tmp_path, '`include "q.vh"\n', q="\n" + off) == [
+        ("rtl/q.vh", 2), ("q.vh", 1)]
+    # a macro builds the name, so no string holds it
+    (tmp_path / "q.vh").unlink()
+    assert _off(tmp_path, '`define INC(x) `"x.vh`"\n`include `INC(q)\n',
+                q=off) == [("rtl/q.vh", 1)]
+
+
+def test_a_string_that_names_an_unreadable_file_is_skipped(
+        tmp_path, monkeypatch):
+    (tmp_path / "secret.hex").write_text("00\n", encoding="utf-8")
+    real = Path.read_text
+
+    def read_text(self, *args, **kw):
+        if self.name == "secret.hex":
+            raise PermissionError(self)
+        return real(self, *args, **kw)
+    monkeypatch.setattr(Path, "read_text", read_text)
+    assert _off(tmp_path, 'initial $readmemh("secret.hex", m);\n') == []
+
+
 def test_missing_spec_yaml_is_an_error(tmp_path, capsys):
     ws = tmp_path / "ws"
     (ws / "rtl").mkdir(parents=True)

@@ -5,7 +5,9 @@
 # check_lint.py refuses an entry missing either, it does not silently drop
 # it. It also needs `file` and `signal` (or `line` when the warning names no
 # signal): an entry without them fails lint as `lint_broad_waiver`, and one
-# that matches no warning fails it as `lint_stale_waiver`.
+# that matches no warning fails it as `lint_stale_waiver`. This file is the
+# only place for a waiver: a `lint_off`, `full_case` or `public` comment in the
+# RTL fails lint as `lint_off_comment`.
 
 - rule: <VERILATOR_RULE_NAME>
   file: rtl/<file>.v
