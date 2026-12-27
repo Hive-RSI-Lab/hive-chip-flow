@@ -23,6 +23,10 @@ the design, never the bounds.
   search over everything, which proves nothing.
 - `sim_tt` should run clean, even if it fails its bounds. A bench that errors
   (`sim_engine_error_*`) gives the searcher nothing to climb.
+- `numeric` reads the benches first. A finding that is there whatever the
+  sizes are (`tran_step_coarse`, even as a warning) ends it before any
+  simulation: `refused: sizing_cannot_clear`. Fix the bench, run `start`
+  again, then `numeric`.
 - `--objective margin` is the only objective `optimise.py` accepts today.
 
 ## After the winner

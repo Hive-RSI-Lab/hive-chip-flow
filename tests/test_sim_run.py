@@ -196,6 +196,27 @@ def test_a_step_coarser_than_the_fastest_edge_is_a_warning(tmp_path, monkeypatch
     assert result["violations"] == []
 
 
+def test_simulate_false_reads_the_benches_and_runs_nothing(tmp_path):
+    ws = make_ws(tmp_path)
+    bench = ws / "tb" / "widget_tb.cir"
+    bench.write_text(BENCH_TEMPLATE.replace("op\n", "tran 1n 100n\n").replace(
+        "vdd vdd 0 {{VDD}}\n",
+        "vdd vdd 0 {{VDD}}\nvclk clk 0 pulse(0 3.3 1n 50p 50p 1n 2n)\n"),
+        encoding="utf-8")
+    # an out-of-bounds measure too, which only the real run can report
+    eda = make_fake_eda(tmp_path, CLEAN_MEASURE_STDOUT.replace(
+        "1.20000e+00", "9.90000e+00"))
+    real = sim_run.run_workspace_benches(ws, eda_bin=eda, corner_names=["tt"])
+    (ws / "log" / "sim" / "marker").write_text("kept", encoding="utf-8")
+    read = sim_run.run_workspace_benches(ws, eda_bin=eda, corner_names=["tt"],
+                                         simulate=False)
+    assert read["results"] == []
+    assert (ws / "log" / "sim" / "marker").exists()
+    assert [v["kind"] for v in read["violations"]] == ["tran_step_coarse"]
+    assert read["violations"][0] in real["violations"]
+    assert len(real["violations"]) == 2
+
+
 def _coarse_ws(tmp_path, monkeypatch, tran, control, bounds=None):
     """A widget bench with 100 ps source edges, `tran` and `control`."""
     ws = make_ws(tmp_path)
