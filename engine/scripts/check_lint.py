@@ -41,6 +41,16 @@ meant to), and a stale waiver would silently cover the next, unrelated
 warning of that rule. An unknown key (a typo such as `singal`) is refused
 rather than read as a broader waiver.
 
+The list is the only place for a waiver. A directive in the RTL that tells a
+parser to keep quiet hides the warning before this script can read it, so
+nobody gives a reason and nothing goes stale. Each one is a
+`lint_off_comment` error, never allowlist-able, in the design files and in
+every file they include: verilator's `// verilator lint_off RULE` (either
+comment form) and a `lint_off` in a `` `verilator_config `` block, slang's
+`// slang lint_off NAME` (`default` hides even its errors) and
+`` `pragma diagnostic ignore=/warn= ``. The text is read as written, so a
+comment in a macro or in an `ifdef` branch no view builds counts too.
+
 Two more parsers read the same files after verilator (#91), because
 verilator alone lets through SystemVerilog the rest of the flow cannot use:
 
@@ -91,6 +101,7 @@ errors and never allowlist-able: change the .rdl and run regmap.py again.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -284,6 +295,86 @@ def collect_sources(ws: Path) -> list[Path]:
     if not files:
         raise CheckError(f"no .v/.sv files under {rtl_dir}")
     return checklib.order_sources(files)
+
+
+# A string, a comment or an escaped identifier: whichever starts first owns
+# the text, so a `//` in a string is no comment and a `"` in a comment opens
+# no string.
+TOKEN_RE = re.compile(
+    r'"""(?:\\.|[^\\])*?"""|"(?:\\.|[^"\\\n])*"'
+    r"|//[^\n]*|/\*.*?(?:\*/|\Z)|\\[^\s]+", re.S)
+# What verilator 5.052 and slang 11.0 obey: the tool's name opens the comment.
+OFF_COMMENT_RE = re.compile(
+    r"/[/*]\s*(?P<tool>verilator|slang)\s+lint_off\b(?P<what>[^*]*)", re.I)
+CONFIG_RE = re.compile(r"`verilator_config\b")
+CONFIG_OFF_RE = re.compile(r"(?<![\w$`.])lint_off\b[^\n;]*")
+# `error=`/`fatal=` make slang stricter and push/pop change nothing alone.
+PRAGMA_OFF_RE = re.compile(r"`pragma\b[^\n]*?\b(?:ignore|warn)\s*=[^\n]*")
+ANGLE_INCLUDE_RE = re.compile(r"`include\s*<([^>\n]+)>")
+
+
+def _included(ws: Path, path: Path, names) -> list[Path]:
+    """The files among `names` that exist, looked up where the parsers look:
+    the workspace they run in, then beside the including file."""
+    found = []
+    for name in names:
+        for base in (ws, path.parent):
+            try:
+                hit = (base / name).resolve()
+                if hit.is_file():
+                    found.append(hit)
+                    break
+            except (OSError, ValueError):   # a string that is no path
+                continue
+    return found
+
+
+def lint_off_findings(ws: Path, files: list[Path]) -> list[dict]:
+    """One `lint_off_comment` per directive in `files`, and in what they
+    include, that hides a parser's finding. Any string that names an existing
+    file counts as an include, because a macro can hold the name."""
+    root = ws.resolve()
+    queue = [f.resolve() for f in files]
+    seen, texts = set(queue), []
+    for path in queue:                      # grows while it is walked
+        text = path.read_text(encoding="utf-8", errors="replace")
+        texts.append((path, text))
+        names = [t.strip('"') for t in TOKEN_RE.findall(text)
+                 if t.startswith('"')] + ANGLE_INCLUDE_RE.findall(text)
+        for hit in _included(root, path, names):
+            if hit not in seen:
+                seen.add(hit)
+                queue.append(hit)
+
+    # comments and strings blanked, every offset and line kept
+    code = {path: TOKEN_RE.sub(
+        lambda m: re.sub(r"[^\n]", " ", m.group()), text)
+        for path, text in texts}
+    config = any(CONFIG_RE.search(c) for c in code.values())
+    violations = []
+    for path, text in texts:
+        hits = []
+        for m in TOKEN_RE.finditer(text):
+            off = OFF_COMMENT_RE.match(m.group())
+            if off:
+                what = " ".join(off["what"].split())
+                hits.append((m.start(), f"a '{off['tool'].lower()} lint_off"
+                             f"{' ' + what if what else ''}' comment"))
+        hits += [(m.start(), "a `pragma diagnostic that lowers slang's "
+                  "findings") for m in PRAGMA_OFF_RE.finditer(code[path])]
+        if config:
+            hits += [(m.start(), f"'{' '.join(text[m.start():m.end()].split())}"
+                      "' in a `verilator_config block")
+                     for m in CONFIG_OFF_RE.finditer(code[path])]
+        name = Path(os.path.relpath(path, root)).as_posix()
+        violations += [checklib.violation(
+            "lint", "error", name, None, "lint_off_comment", [],
+            f"{what} hides lint findings, so nobody has to give a reason for "
+            f"them: delete it, run lint again, then fix each warning it hid "
+            f"or give that one warning an entry in {ALLOW_REL}",
+            SCRIPT, line=text.count("\n", 0, at) + 1)
+            for at, what in sorted(hits)]
+    return violations
 
 
 def run_verilator(ws: Path, top: str, files: list[Path]) -> str:
@@ -884,6 +975,7 @@ def run(argv=None):
     violations += run_ifdef_divergence(ws, top, files, allow)
     violations += run_iverilog(ws, top, files)
     violations += allow.findings()
+    violations += lint_off_findings(ws, files)
     # a register block regmap.py generated from rtl/<file>.rdl (#95):
     # edited by hand, or older than its .rdl
     violations += regmaplib.check_generated(ws, spec, "rtl", "lint")
