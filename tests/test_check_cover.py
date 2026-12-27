@@ -385,6 +385,702 @@ def test_uncountable_transition_fails_until_excluded_with_a_reason(
     assert gate.evaluate("cover", _cover_gate_row(), out)["status"] == "pass"
 
 
+# The same machine in the forms neither Verilator nor fsmlib can follow.
+_TOP = """\
+module top (input wire clk, input wire rst, input wire go, input wire stop,
+            output wire [1:0] state);
+  localparam IDLE = 2'd0, RUN = 2'd1, DONE = 2'd2, HOLD = 2'd3;
+"""
+_ONE_HOT = _TOP + """\
+  reg [3:0] s, n;
+  assign state = {s[3] | s[2], s[3] | s[1]};
+"""
+RTL_FSM_NOT_FOLLOWED = {
+    "if_chain": _TOP + """\
+  reg [1:0] s;
+  assign state = s;
+  always @(posedge clk)
+    if (rst) s <= IDLE;
+    else if (s == IDLE) begin if (go) s <= RUN; end
+    else if (s == RUN) begin if (stop) s <= IDLE; else s <= DONE; end
+    else if (s == DONE) s <= HOLD;
+    else s <= IDLE;
+endmodule
+""",
+    "one_hot": _ONE_HOT + """\
+  always @(posedge clk)
+    if (rst) s <= 4'b0001;
+    else case (1'b1)
+      s[0]: if (go) s <= 4'b0010;
+      s[1]: if (stop) s <= 4'b0001; else s <= 4'b0100;
+      s[2]: s <= 4'b1000;
+      s[3]: s <= 4'b0001;
+    endcase
+endmodule
+""",
+    "one_hot_by_bits": _ONE_HOT + """\
+  always @(posedge clk) if (rst) s <= 4'b0001; else s <= n;
+  always @* begin
+    n = 4'b0000;
+    case (1'b1)
+      s[0]: if (go) n[1] = 1'b1; else n[0] = 1'b1;
+      s[1]: if (stop) n[0] = 1'b1; else n[2] = 1'b1;
+      s[2]: n[3] = 1'b1;
+      s[3]: n[0] = 1'b1;
+    endcase
+  end
+endmodule
+""",
+    "function": _TOP + """\
+  reg [1:0] s;
+  assign state = s;
+  function [1:0] next(input [1:0] now, input g, input h);
+    case (now)
+      IDLE: next = g ? RUN : IDLE;
+      RUN: next = h ? IDLE : DONE;
+      DONE: next = HOLD;
+      default: next = IDLE;
+    endcase
+  endfunction
+  always @(posedge clk) if (rst) s <= IDLE; else s <= next(s, go, stop);
+endmodule
+""",
+    "wires": _TOP + """\
+  reg [1:0] s;
+  assign state = s;
+  wire idle = state == IDLE, run = state == RUN, done = state == DONE;
+  wire [1:0] n = idle ? (go ? RUN : IDLE) : run ? (stop ? IDLE : DONE)
+                 : done ? HOLD : IDLE;
+  always @(posedge clk) if (rst) s <= IDLE; else s <= n;
+endmodule
+""",
+}
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("form", sorted(RTL_FSM_NOT_FOLLOWED))
+def test_a_machine_in_a_form_nobody_follows_is_named(tmp_path, capsys, form):
+    rtl = RTL_FSM_NOT_FOLLOWED[form]
+    ws, out, status = _cover(tmp_path, capsys, rtl, TB_FSM_NO_ABORT)
+    errors, _ = _errors_and_infos(out)
+    named = errors["fsm_not_followed"]
+    line = next(i for i, t in enumerate(rtl.splitlines(), 1)
+                if t.startswith("  reg "))
+    assert (named["fsm"], named["label"], named["line"]) == ("top.s", "s",
+                                                             line)
+    assert status == "fail"
+
+    (ws / "rtl" / "cover_exclude.yaml").write_text(
+        f"- file: top.v\n  line: {line}\n  label: s\n"
+        "  reason: each exit has its own assertion in tb\n",
+        encoding="utf-8")
+    check_cover.main(["--workspace", str(ws)])
+    out = json.loads(capsys.readouterr().out)
+    assert "fsm_not_followed" not in _errors_and_infos(out)[0]
+
+
+# More forms, read off the elaborated tree alone: a build and a run each would
+# only repeat what the test above shows. {form: (registers named, design)}
+_IO = ("(input wire clk, input wire rst, input wire go, input wire stop,\n"
+       "            input wire [3:0] d, output wire [3:0] o);\n")
+FORMS_NAMED = {
+    "package_function": (["s"], """\
+package pk;
+  function automatic [1:0] nx(input [1:0] c, input go);
+    if (c == 2'd0) nx = go ? 2'd1 : 2'd0;
+    else if (c == 2'd1) nx = 2'd2;
+    else nx = 2'd0;
+  endfunction
+endpackage
+module top """ + _IO + """\
+  reg [1:0] s;
+  assign o = {2'b0, s};
+  always @(posedge clk) if (rst) s <= 2'd0; else s <= pk::nx(s, go);
+endmodule
+"""),
+    "task_input": (["s"], "module top " + _IO + """\
+  reg [1:0] s;
+  assign o = {2'b0, s};
+  task jump(input [1:0] x); s <= x; endtask
+  always @(posedge clk)
+    if (rst) s <= 2'd0;
+    else if (s == 2'd0) begin if (go) jump(2'd1); end
+    else if (s == 2'd1) jump(2'd2);
+    else jump(2'd0);
+endmodule
+"""),
+    "task_output": (["s"], "module top " + _IO + """\
+  reg [1:0] s, n;
+  assign o = {2'b0, s};
+  task step(input [1:0] c, output [1:0] x);
+    if (c == 2'd0) x = go ? 2'd1 : 2'd0;
+    else if (c == 2'd1) x = 2'd2;
+    else x = 2'd0;
+  endtask
+  always @* step(s, n);
+  always @(posedge clk) if (rst) s <= 2'd0; else s <= n;
+endmodule
+"""),
+    "compare_helper": (["s"], "module top " + _IO + """\
+  reg [1:0] s;
+  assign o = {2'b0, s};
+  function in(input [1:0] x); in = s == x; endfunction
+  always @(posedge clk)
+    if (rst) s <= 2'd0;
+    else if (in(2'd0)) begin if (go) s <= 2'd1; end
+    else if (in(2'd1)) s <= 2'd2;
+    else s <= 2'd0;
+endmodule
+"""),
+    "case_with_inputs": (["s"], "module top " + _IO + """\
+  reg [1:0] s;
+  assign o = {2'b0, s};
+  always @(posedge clk)
+    if (rst) s <= 2'd0;
+    else casez ({s, go, stop})
+      4'b00_1?: s <= 2'd1;
+      4'b01_?0: s <= 2'd2;
+      default: s <= 2'd0;
+    endcase
+endmodule
+"""),
+    "alias_in_a_generated_lane": (["c[0].s"], "module top " + _IO + """\
+  for (genvar g = 0; g < 2; g++) begin : c
+    wire [1:0] st;
+    logic [1:0] s;
+    assign st = s;
+    assign o[2*g+:2] = st;
+    always_ff @(posedge clk)
+      if (rst) s <= 0;
+      else if (st == 0) begin if (d[g]) s <= 1; end
+      else if (st == 1) s <= 2;
+      else s <= 0;
+  end
+endmodule
+"""),
+    "name_used_again_in_a_block": (["s"], "module top " + _IO + """\
+  logic [1:0] s;
+  assign o[1:0] = s;
+  always_ff @(posedge clk)
+    if (rst) s <= 0;
+    else if (s == 0) begin if (go) s <= 1; end
+    else if (s == 1) s <= 2;
+    else s <= 0;
+  if (1) begin : g
+    logic [1:0] s;
+    assign o[3:2] = s;
+    always_ff @(posedge clk) s <= d[1:0];
+  end
+endmodule
+"""),
+    "next_state_in_a_block_local": (["s"], "module top " + _IO + """\
+  logic [1:0] s;
+  assign o = {2'b0, s};
+  always_ff @(posedge clk) begin
+    automatic logic [1:0] n = s;
+    if (s == 0 && go) n = 1;
+    else if (s == 1) n = 2;
+    else if (s == 2) n = 0;
+    if (rst) n = 0;
+    s <= n;
+  end
+endmodule
+"""),
+    "state_kept_in_a_block_local": (["st"], "module top " + _IO + """\
+  logic q;
+  assign o = {3'b0, q};
+  always @(posedge clk) begin : b
+    static logic [1:0] st = 0;
+    if (st == 0 && go) st = 1;
+    else if (st == 1 && stop) st = 2;
+    else if (st == 2) st = 0;
+    q <= st == 2;
+  end
+endmodule
+"""),
+    "blocking_two_process": (["s"], "module top " + _IO + """\
+  reg [1:0] s, n;
+  assign o = {2'b0, s};
+  always @(posedge clk) if (rst) s = 0; else s = n;
+  always @* begin
+    n = s;
+    if (s == 0 && go) n = 1;
+    else if (s == 1 && stop) n = 2;
+    else if (s == 2) n = 0;
+  end
+endmodule
+"""),
+    "next_state_with_a_starting_value": (["s"], "module top " + _IO + """\
+  logic [1:0] s, n = 0;
+  assign o = {2'b0, s};
+  always_ff @(posedge clk) begin
+    n = s;
+    if (s == 0 && go) n = 1;
+    else if (s == 1) n = 2;
+    else if (s == 2) n = 0;
+    if (rst) n = 0;
+    s <= n;
+  end
+endmodule
+"""),
+    "next_state_somebody_else_reads": (["s"], "module top " + _IO + """\
+  logic [1:0] s, n;
+  assign o = {n, s};
+  always_ff @(posedge clk) begin
+    n = s;
+    if (s == 0 && go) n = 1;
+    else if (s == 1) n = 2;
+    else if (s == 2) n = 0;
+    if (rst) n = 0;
+    s <= n;
+  end
+endmodule
+"""),
+    "one_temporary_in_two_blocks": (["s", "t"], "module top " + _IO + """\
+  reg [1:0] s, t, n;
+  assign o = {t, s};
+  always @(posedge clk) begin
+    n = rst ? 0 : s == 0 ? (go ? 1 : 0) : s == 1 ? 2 : 0;
+    s <= n;
+  end
+  always @(posedge clk) begin
+    n = rst ? 0 : t == 0 ? (stop ? 1 : 0) : t == 1 ? 2 : 0;
+    t <= n;
+  end
+endmodule
+"""),
+    "next_state_a_task_gives_back": (["s"], "module top " + _IO + """\
+  reg [1:0] s, n;
+  assign o = {2'b0, s};
+  task step(input [1:0] a, output [1:0] b);
+    b = a == 0 ? (go ? 1 : 0) : a == 1 ? 2 : 0;
+  endtask
+  always @(posedge clk) begin
+    step(s, n);
+    if (rst) n = 0;
+    s <= n;
+  end
+endmodule
+"""),
+    "package_function_with_the_same_name_inside": (["s"], """\
+package pk;
+  function automatic [1:0] step(input [1:0] n, input go);
+    return n == 0 ? (go ? 1 : 0) : n == 1 ? 2 : 0;
+  endfunction
+endpackage
+module top """ + _IO + """\
+  reg [1:0] s, n;
+  assign o = {2'b0, s};
+  always @(posedge clk) begin
+    n = pk::step(s, go);
+    if (rst) n = 0;
+    s <= n;
+  end
+endmodule
+"""),
+    "one_register_in_and_out_of_a_task": (["s"], "module top " + _IO + """\
+  reg [1:0] s;
+  assign o = {2'b0, s};
+  task step(input [1:0] a, output [1:0] b);
+    b = a == 0 ? (go ? 1 : 0) : a == 1 ? 2 : 0;
+  endtask
+  always @(posedge clk) if (rst) s = 0; else step(s, s);
+endmodule
+"""),
+    "one_hot_set_with_a_blocking_assignment": (["s"], "module top " + _IO + """\
+  reg [2:0] s, n;
+  assign o = {1'b0, s};
+  always @* begin
+    n = 0;
+    if (s[0]) begin if (go) n[1] = 1; else n[0] = 1; end
+    if (s[1]) n[2] = 1;
+    if (s[2]) n[0] = 1;
+  end
+  always @(posedge clk) if (rst) s = 1; else s = n;
+endmodule
+"""),
+    "lanes_that_differ": (["c[1].g.s"], "module top " + _IO + """\
+  for (genvar i = 0; i < 2; i++) begin : c
+    if (i == 0) begin : g
+      logic [1:0] s;
+      assign o[1:0] = s;
+      always_ff @(posedge clk)
+        if (rst) s <= 0;
+        else case (s)
+          0: if (go) s <= 1;
+          1: s <= 2;
+          default: s <= 0;
+        endcase
+    end else begin : g
+      logic [1:0] s;
+      assign o[3:2] = s;
+      always_ff @(posedge clk)
+        if (rst) s <= 0;
+        else if (s == 0) begin if (stop) s <= 1; end
+        else if (s == 1) s <= 2;
+        else s <= 0;
+    end
+  end
+endmodule
+"""),
+    "state_a_case_does_not_always_set": (["s"], "module top " + _IO + """\
+  reg [1:0] s, q;
+  assign o = {2'b0, q};
+  always @(posedge clk) begin
+    case (d[1:0]) 3'd0, 3'd1: s = 1; 3'd2, 3'd4: s = 2; endcase
+    if (s == 1 && go) s = 2;
+    else if (s == 2 && stop) s = 0;
+    else if (s == 0) s = 1;
+    q <= s;
+  end
+endmodule
+"""),
+}
+NO_MACHINE = {
+    "clock_12h_24h": """\
+  reg [4:0] h;
+  assign o = h[3:0];
+  always @(posedge clk)
+    if (rst) h <= 5'd0;
+    else if (go) h <= stop ? (h == 5'd23 ? 5'd0 : h + 5'd1)
+                           : (h == 5'd12 ? 5'd1 : h + 5'd1);
+    else h <= stop ? (h == 5'd0 ? 5'd23 : h - 5'd1)
+                   : (h == 5'd1 ? 5'd12 : h - 5'd1);
+endmodule
+""",
+    "up_down_through_a_load_mux": """\
+  reg [3:0] q;
+  assign o = q;
+  wire [3:0] base = stop ? d : q;
+  wire [3:0] step = go ? 4'd1 : 4'hf;
+  wire [3:0] n = base + step;
+  always @(posedge clk)
+    if (rst) q <= 4'd0;
+    else if (go && q == 4'd9) q <= 4'd0;
+    else if (!go && q == 4'd0) q <= 4'd9;
+    else q <= n;
+endmodule
+""",
+    "incrementer_in_a_submodule": """\
+  reg [3:0] q;
+  assign o = q;
+  wire [3:0] n;
+  inc u_inc (.a(q), .y(n));
+  always @(posedge clk)
+    if (rst) q <= 4'd0;
+    else if (stop && q == 4'd5) q <= 4'd0;
+    else if (q == 4'd9) q <= 4'd5;
+    else q <= n;
+endmodule
+module inc (input wire [3:0] a, output wire [3:0] y);
+  assign y = a + 4'd1;
+endmodule
+""",
+    "temporary_in_a_clocked_block": """\
+  reg [1:0] sel;
+  reg [3:0] q;
+  assign o = q;
+  always @(posedge clk) begin
+    sel = 2'd0;
+    if (go) sel = 2'd1; else if (stop) sel = 2'd2;
+    if (sel == 2'd0 && d[0]) sel = 2'd3;
+    q <= rst ? 4'd0 : d >> sel;
+  end
+endmodule
+""",
+    "lane_counter_that_starts_at_its_own_number": """\
+  wire [7:0] all;
+  assign o = all[3:0] ^ all[7:4];
+  for (genvar g = 0; g < 4; g++) begin : lane
+    logic [1:0] cnt;
+    assign all[2*g+:2] = cnt;
+    always_ff @(posedge clk)
+      if (rst) cnt <= g;
+      else if (cnt == g && go) cnt <= 0;
+      else cnt <= cnt + 1;
+  end
+endmodule
+""",
+    "same_name_in_two_blocks": """\
+  if (1) begin : rx
+    logic [1:0] mode;
+    logic b;
+    wire busy = mode == 1 || mode == 2;
+    assign o[1:0] = mode ^ {1'b0, b};
+    always_ff @(posedge clk) begin
+      b <= busy;
+      if (!busy | stop) mode <= d[1:0];
+    end
+  end
+  if (1) begin : tx
+    logic [1:0] mode;
+    assign o[3:2] = mode;
+    always_ff @(posedge clk)
+      if (rst) mode <= 0;
+      else if (go) mode <= 1;
+      else if (stop) mode <= 2;
+  end
+endmodule
+""",
+    "temporary_declared_in_the_block": """\
+  logic [3:0] q;
+  assign o = q;
+  always_ff @(posedge clk) begin
+    automatic logic [1:0] sel = 0;
+    if (go) sel = 1; else if (stop) sel = 2;
+    if (sel == 0 && d[0]) sel = 3;
+    q <= d >> sel;
+  end
+endmodule
+""",
+    "temporary_set_on_each_path": """\
+  logic [2:0] sel, pick;
+  logic [3:0] q, r;
+  assign o = q ^ r;
+  always_ff @(posedge clk) begin
+    if (go) sel = 1; else if (stop) sel = 2; else sel = 0;
+    if (sel == 0) sel = 3;
+    q <= d >> sel;
+  end
+  always_ff @(posedge clk) begin
+    case (d[1:0]) 0: pick = 1; 1: pick = 2; default: pick = 0; endcase
+    if (pick == 2) pick = 1;
+    r <= d >> pick;
+  end
+endmodule
+""",
+    "temporary_with_a_starting_value": """\
+  reg [1:0] t = 0;
+  reg [3:0] q;
+  assign o = q;
+  always @(posedge clk) begin
+    t = 0;
+    if (go) t = 1; else if (stop) t = 2;
+    if (t == 0 && d[0]) t = 3;
+    q <= d >> t;
+  end
+endmodule
+""",
+    "followed_beside_a_block_with_the_same_name_inside": """\
+  reg [1:0] a, b;
+  assign o = {a, b};
+  always @(posedge clk) begin: tx
+    reg [1:0] state;
+    if (rst) state <= 0;
+    else case (state)
+      0: if (go) state <= 1;
+      1: state <= 2;
+      default: state <= 0;
+    endcase
+    a <= state;
+  end
+  always @(posedge clk) begin: sync
+    reg [1:0] state;
+    state <= d[1:0];
+    b <= state;
+  end
+endmodule
+""",
+    "temporary_somebody_else_reads": """\
+  reg [1:0] t;
+  reg [1:0] q;
+  assign o = {t, q};
+  always @(posedge clk) begin
+    t = 0;
+    if (go) t = 1; else if (stop) t = 2;
+    if (t == 0 && d[0]) t = 3;
+    q <= d[3:2] >> t;
+  end
+endmodule
+""",
+    "temporary_set_by_a_task": """\
+  reg [1:0] t;
+  reg [3:0] q;
+  assign o = q;
+  task choose(input [1:0] a, output [1:0] b);
+    b = a == 0 ? 2'd1 : 2'd2;
+  endtask
+  always @(posedge clk) begin
+    choose(d[1:0], t);
+    if (t == 1) q <= d;
+  end
+endmodule
+""",
+}
+
+
+def _named(ws):
+    src = ws / "rtl" / "top.v"
+    sv = src.rename(src.with_suffix(".sv"))
+    design = check_cover.read_design(ws, "top", [sv])
+    return sorted(full.removeprefix("top.")
+                  for full in design.unfollowed([]).values())
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("form", sorted(FORMS_NAMED))
+def test_a_next_state_through_a_call_or_a_joined_case_is_named(tmp_path,
+                                                               form):
+    want, rtl = FORMS_NAMED[form]
+    assert _named(make_ws(tmp_path, rtl)) == want
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("form", sorted(NO_MACHINE))
+def test_a_register_that_only_counts_or_selects_is_not_named(tmp_path, form):
+    assert _named(make_ws(tmp_path, "module top " + _IO
+                          + NO_MACHINE[form])) == []
+
+
+@pytest.mark.slow
+def test_a_design_of_many_generated_blocks_is_read_quickly(tmp_path,
+                                                           monkeypatch):
+    # about 250 thousand nodes; 35 million if each block reads the module again
+    ws = make_ws(tmp_path, "module top " + _IO + """\
+  wire [3:0] r [256];
+  assign o = r[{d, d}];
+  for (genvar i = 0; i < 256; i++) begin : g
+    reg [3:0] v;
+    assign r[i] = v;
+    always @(posedge clk)
+      if (rst) v <= 0; else if (go && {d, d} == i) v <= d;
+  end
+endmodule
+""")
+    walked = 0
+    walk = check_cover.fsmlib._walk
+
+    def counting(node):
+        nonlocal walked
+        for n in walk(node):
+            walked += 1
+            yield n
+    monkeypatch.setattr(check_cover.fsmlib, "_walk", counting)
+    assert _named(ws) == []
+    assert walked < 1_000_000
+
+
+@pytest.mark.slow
+def test_each_field_of_a_struct_is_named_and_excused_by_itself(tmp_path,
+                                                               capsys):
+    # the declaration is in a file top.sv includes, which nobody compiles by
+    # name
+    rtl = _TOP + f'`include "{tmp_path}/ws/rtl/regs.vh"\n' + """\
+  assign state = r.tx ^ r.rx;
+  always @(posedge clk)
+    if (rst) r <= 4'd0;
+    else begin
+      case (r.tx)
+        IDLE: if (go) r.tx <= RUN;
+        RUN: r.tx <= DONE;
+        default: r.tx <= IDLE;
+      endcase
+      if (r.rx == IDLE) begin if (stop) r.rx <= RUN; end
+      else if (r.rx == RUN) r.rx <= DONE;
+      else r.rx <= IDLE;
+    end
+endmodule
+"""
+    ws = make_ws(tmp_path, rtl)
+    (ws / "rtl" / "top.v").rename(ws / "rtl" / "top.sv")
+    (ws / "rtl" / "regs.vh").write_text(
+        "  typedef struct packed {logic [1:0] tx; logic [1:0] rx;} r_t;\n"
+        "  r_t r;\n", encoding="utf-8")
+    (ws / "tb" / "test_top.py").write_text(
+        TB_FSM_ALL_ARCS.replace("        assert int(dut.state.value) == want\n",
+                                ""), encoding="utf-8")
+    for excused, want in [("", ["r[1:0]", "r[3:2]"]),
+                          ("- file: regs.vh\n  line: 2\n  label: r[3:2]\n"
+                           "  reason: tb asserts each jump of tx\n",
+                           ["r[1:0]"])]:
+        (ws / "rtl" / "cover_exclude.yaml").write_text(excused,
+                                                       encoding="utf-8")
+        check_cover.main(["--workspace", str(ws)])
+        out = json.loads(capsys.readouterr().out)
+        named = [v for v in out["violations"]
+                 if v["kind"] == "fsm_not_followed"]
+        assert sorted(v["label"] for v in named) == want
+        assert {(v["file"], v["line"]) for v in named} == {("regs.vh", 2)}
+
+
+# Registers that compare themselves with constants, or are given several, and
+# are no state machine; and one machine that is followed already.
+RTL_NOT_AN_FSM = """\
+module top (input wire clk, input wire rst, input wire go, input wire stop,
+            output reg [1:0] state, output wire [3:0] o);
+  localparam IDLE = 2'd0, RUN = 2'd1, DONE = 2'd2, HOLD = 2'd3;
+  always @(posedge clk)
+    if (rst) state <= IDLE;
+    else case (state)
+      IDLE: state <= go ? RUN : IDLE;
+      RUN: state <= stop ? IDLE : DONE;
+      DONE: state <= HOLD;
+      HOLD: state <= IDLE;
+    endcase
+  reg [3:0] up, both, down, flags;
+  reg [2:0] shift, grade;
+  always @(posedge clk)
+    if (rst) begin up <= 4'd0; both <= 4'd5; down <= 4'd9; end
+    else begin
+      up <= up == 4'd9 ? 4'd0 : up + 4'd1;
+      if (go) both <= both == 4'd9 ? 4'd0 : both + 4'd1;
+      else both <= both == 4'd0 ? 4'd9 : both - 4'd1;
+      if (down == 4'd0) down <= 4'd9; else down <= down - 4'd1;
+    end
+  always @(posedge clk)
+    if (rst) flags <= 4'd0;
+    else begin
+      if (go) flags[0] <= 1'b1;
+      if (flags[0] && stop) flags[1] <= 1'b1;
+      if (flags[1] && go) flags[2] <= 1'b1;
+      if (flags[2] && stop) flags <= 4'd0;
+    end
+  always @(posedge clk) shift <= rst ? 3'd1 : {shift[1:0], shift[2]};
+  always @(posedge clk)
+    if (up < 4'd3) grade <= 3'd1;
+    else if (up < 4'd6) grade <= 3'd2;
+    else grade <= 3'd4;
+  assign o = up ^ both ^ down ^ flags ^ {shift, 1'b0} ^ {1'b0, grade};
+endmodule
+"""
+
+
+@pytest.mark.slow
+def test_counters_flags_and_a_followed_machine_are_not_named(tmp_path, capsys):
+    _, out, _ = _cover(tmp_path, capsys, RTL_NOT_AN_FSM, TB_FSM_ALL_ARCS)
+    errors, _ = _errors_and_infos(out)
+    assert not {"fsm_not_followed", "fsm_arcs_not_seen"} & set(errors), errors
+    assert out["fsm_covered"] == out["fsm_total"] > 0
+
+
+@pytest.mark.parametrize("text, line", [
+    ("// verilator coverage_off", 1),
+    ("\n//verilatorcoverage_off", 2),
+    ("wire a; /*verilator\n coverage_off*/", 1),
+    ("begin /*verilator coverage_block_off*/", 1),
+    ("\n`verilator_config\ncoverage_off -file \"*\"\n`verilog", 2),
+])
+def test_a_comment_that_hides_lines_from_the_count_is_found(
+        tmp_path, text, line):
+    top = tmp_path / "rtl" / "top.v"
+    top.parent.mkdir()
+    top.write_text(text + "\n", encoding="utf-8")
+    (hit,) = check_cover.coverage_off_findings(tmp_path, [top])
+    assert (hit["kind"], hit["severity"], hit["file"], hit["line"]) == (
+        "coverage_off_comment", "error", "rtl/top.v", line)
+
+
+def test_text_that_hides_no_line_is_not_a_coverage_off(tmp_path):
+    top = tmp_path / "rtl" / "top.v"
+    top.parent.mkdir()
+    top.write_text(
+        "// verilator coverage_on\n// no verilator coverage_off here\n"
+        "// verilator lint_off WIDTH\n"
+        "initial $display(\"// verilator coverage_off\");\n"
+        "wire coverage_off;\n", encoding="utf-8")
+    assert check_cover.coverage_off_findings(tmp_path, [top]) == []
+
+
 # four ways a jump can look taken, or be left out, when it is not. The suite
 # never raises stop, and raises go halfway.
 RTL_FSM_FOUR = """\
@@ -1070,8 +1766,10 @@ def test_new_cover_kinds_route_to_testbench_with_a_remediation():
         assert cluster_violations.FIXER_HINTS[kind] == "testbench", kind
         assert (rem / f"{kind}.md").is_file(), kind
     # a transition nothing can count is fixed in the rtl, not the tests
-    assert cluster_violations.FIXER_HINTS["fsm_arcs_not_seen"] == "rtl"
-    assert (rem / "fsm_arcs_not_seen.md").is_file()
+    for kind in ("fsm_arcs_not_seen", "fsm_not_followed",
+                 "coverage_off_comment"):
+        assert cluster_violations.FIXER_HINTS[kind] == "rtl", kind
+        assert (rem / f"{kind}.md").is_file(), kind
 
     for kind in ("requirement_cover_not_hit", "requirement_cover_label_missing",
                  "cover_point_not_hit"):

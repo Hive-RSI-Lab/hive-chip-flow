@@ -23,8 +23,11 @@ reported as unseen, never guessed. So is a jump another write can pass for (a
 flush before the `case`, say, where one case item serves two states), and a
 state that an assignment outside the `case` singles out. A register Verilator
 does not take for a state machine is counted too when one `case` on it gives
-it constants only. One with a computed next state is left alone there, since a
-plain counter looks the same; so is a `casez` with wildcard labels.
+it constants only. Any other register that still works as a state machine (an
+`if` chain on it, a one-hot `case (1'b1)`, a next state from a function) is
+named by unfollowed(): its next value is one of several constants, chosen by
+comparing it with some of them. A counter compares itself with a constant too,
+but only with the one or two it wraps at.
 
 Limits. Verilator adds the counters of a module's copies together, so a jump
 one copy takes counts for every copy, as a line or a condition already does.
@@ -42,12 +45,16 @@ from __future__ import annotations
 
 import re
 import sys
+from collections import Counter
 from pathlib import Path
 
 ARC_PREFIX = "cover_fsm_arcs"
 ARC_FILE = ARC_PREFIX + ".sv"
 CONST_RE = re.compile(r"^\d+'s?h([0-9a-f]+)$")
 XCONST_RE = re.compile(r"^\d+'s?[bh][0-9a-fx]*x[0-9a-fx]*$")
+WILD_RE = re.compile(r"^\d+'s?b([01xz?]+)$")
+CALLS = ("FUNCREF", "TASKREF")
+MAX_COPIES = 2000               # of functions, one for each call of one
 BRANCH_PAGES = ("v_line", "v_branch")
 IDENT_RE = re.compile(r"^[A-Za-z_]\w*$")
 CODED_RE = re.compile(r"__(DOT|BRA|KET|PVT)__")
@@ -173,16 +180,20 @@ def _lists(s: dict) -> list[list[dict]]:
         i.get("stmtsp") or [] for i in s.get("itemsp") or []]
 
 
-def _declared(scope: dict) -> set[str]:
+def _variables(scope: dict) -> list[dict]:
     """The variables a scope declares, outside its generate blocks."""
-    out, todo = set(), [scope]
+    out, todo = [], [scope]
     while todo:
         for n in _kids(todo.pop()):
             if n.get("type") == "VAR":
-                out.add(n["name"])
+                out.append(n)
             elif n.get("type") != "GENBLOCK":
                 todo.append(n)
     return out
+
+
+def _declared(scope: dict) -> set[str]:
+    return {n["name"] for n in _variables(scope)}
 
 
 class _Module:
@@ -191,23 +202,26 @@ class _Module:
     module's either way."""
 
     def __init__(self, node: dict, idx: dict, files: dict, name: str,
-                 owner: dict | None = None):
+                 within: _Module | None = None):
         self.node, self.idx, self.files = node, idx, files
-        self.owner = owner or node
+        self.owner = within.owner if within else node
         self.name, self.whole = name, node.get("type") == "MODULE"
-        self.tasks = {n["addr"]: n for n in _walk(self.owner)
-                      if n.get("type") in ("TASK", "FUNC")}
         self.always = [n for n in _walk(node) if n.get("type") == "ALWAYS"]
         self.vars = _declared(node)
         for n in _walk(node):       # a name a generate block takes over
             if n is not node and n.get("type") == "GENBLOCK":
                 self.vars -= _declared(n)
+        if within:                  # a loop can make a thousand blocks
+            self.tasks, self.side = within.tasks, within.side
+            return
+        self.tasks = {n["addr"]: n for n in _walk(node)
+                      if n.get("type") in ("TASK", "FUNC")}
         # An if (or ?:) has one counter a side. Both are declared at the same
         # place, the taken side first, and only that order tells them apart:
         # Verilator turns `if (!a) X else Y` round after it placed them.
         self.side: dict[str, int] = {}
         placed: dict[str, int] = {}
-        for n in _walk(self.owner):
+        for n in _walk(node):
             if n.get("page", "").split("/")[0] in BRANCH_PAGES:
                 k = placed[n["loc"]] = placed.get(n["loc"], -1) + 1
                 self.side[n["addr"]] = k % 2
@@ -306,8 +320,10 @@ class _Module:
             return labels >= {_value(_one(i, "valuep"))
                               for i in dt.get("itemsp") or []}
         m = re.match(r"^(\d+):(\d+)$", dt.get("range", "0:0"))
-        return dt.get("keyword") in ("logic", "bit", "reg") and bool(m) \
-            and len(labels) == 2 ** (abs(int(m[1]) - int(m[2])) + 1)
+        if dt.get("keyword") not in ("logic", "bit", "reg") or not m:
+            return False
+        every = 2 ** (abs(int(m[1]) - int(m[2])) + 1)
+        return len({v for v in labels if v < every}) == every
 
     def _dtype(self, node: dict) -> dict:
         dt = self.idx.get(node.get("dtypep"), {})
@@ -666,6 +682,541 @@ class _Module:
             self._hidden(blk)))
 
 
+class _Unfollowed:
+    """The registers of one module that work as a state machine by what their
+    next value hangs on, whatever the source looks like. Expressions are
+    traced back through the module's own wires, and through the functions
+    and tasks it calls, to a comparison of the register with a constant. The
+    module is read once, whichever of its scopes mod is, and found() then
+    answers for one scope at a time."""
+
+    def __init__(self, mod: _Module):
+        self.mod = mod
+        # name -> [(lhs, rhs, what the write hangs on, is it clocked)], what
+        # it hangs on as (the IF or CASE condition, the branch taken). Each
+        # call has its own copy of the function's variables, `name#7`.
+        self.sets: dict[str, list[tuple]] = {}
+        self.local: dict[str, int] = {}     # such a copy -> depth of its call
+        self.shared: set[str] = set()
+        self.calls = 0
+        self.refs: dict[str, set[str]] = {}
+        tree = self._told_apart(mod.owner)
+        self.funcs = {n["addr"]: n for n in _walk(tree)
+                      if n.get("type") in ("TASK", "FUNC")}
+        blocks, rest = [], []               # rest: what no block holds
+        todo = [tree]
+        while todo:
+            n = todo.pop()
+            if n.get("type") == "ALWAYS":
+                blocks.append(n)
+            elif n.get("type") not in ("TASK", "FUNC", "COVERTOGGLE"):
+                rest.append(n)
+                todo += reversed(list(_kids(n)))
+        used = Counter(v for n in blocks for v in self._uses(n))
+        used.update({_var(n) for n in rest if _var(n)})
+        for n in blocks:
+            edge = any(s.get("edgeType") in ("POS", "NEG")
+                       for s in _walk(_one(n, "sentreep")))
+            passing = self._passing(n) if edge else set()
+            if any(used[v] > 1 for v in passing):
+                n, own = self._own_copies(n, {v for v in passing
+                                              if used[v] > 1})
+                passing = {v for v in passing if used[v] == 1} | own
+            before = {v: len(self.sets.get(v, [])) for v in passing}
+            self._gather(n.get("stmtsp"), (), edge, ())
+            for v in passing:
+                sets = self.sets.get(v, [])
+                sets[before[v]:] = [(*w[:3], False) for w in sets[before[v]:]]
+        self._gather([n for n in rest if n.get("type") == "ASSIGNW"], (),
+                     False, ())
+        self.wires = {name for name, sets in self.sets.items()
+                      if not any(edge for *_, edge in sets)}
+        self.given = {_var(n) for c in rest
+                      if c.get("type") == "CELL" for n in _walk(c)
+                      if n.get("access") not in (None, "RD")}
+        self.aliases: dict[tuple, list[str]] = {}
+        for name in self.sets:
+            at = _place(_plain_value(self._only(name) or {}))
+            if at[0]:
+                self.aliases.setdefault(at, []).append(name)
+        self.parts: dict[str, set] = {}     # the fixed parts that are read
+        for n in _walk(tree):
+            if n.get("type") == "SEL" and _place(n)[0]:
+                self.parts.setdefault(_place(n)[0], set()).add(_place(n))
+
+    def _told_apart(self, owner: dict) -> dict:
+        """The module with a name of its own for each variable that shares
+        one: every lane of a generate loop has its `state`. A function's own
+        variables keep theirs, for each call of it renames them."""
+        inside = {n["addr"] for f in _walk(owner)
+                  if f.get("type") in ("TASK", "FUNC") for n in _walk(f)
+                  if n.get("type") == "VAR"}
+        every = [n for n in _walk(owner) if n.get("type") == "VAR"]
+        often = Counter(n["name"] for n in every)
+        self.renamed = {n["addr"]: f"{n['name']}@{n['addr']}" for n in every
+                        if often[n["name"]] > 1 and n["addr"] not in inside}
+        return _renamed(owner, self.renamed) if self.renamed else owner
+
+    def _own_copies(self, block: dict, names: set[str]) \
+            -> tuple[dict, set[str]]:
+        """(a clocked block with a copy of its own of each named variable,
+        the copies). Such a variable is a wire in the block and a register to
+        whoever else reads it, so it gets one clocked write, from its copy.
+        One that a function called here also names stays as it is."""
+        names = names - {v for c in _walk(block) if c.get("type") in CALLS
+                         for v in self._uses(c) - {_var(n) for n in _walk(c)}}
+        refs = {n["varp"]: n for n in _walk(block) if _var(n) in names}
+        own = {at: f"{n['name']}%{block['addr']}" for at, n in refs.items()}
+        for at, n in refs.items():
+            self._put(n, {**n, "name": own[at], "access": "RD"}, (), True)
+        return (_renamed(block, own) if own else block), set(own.values())
+
+    def _flat(self, stmts: list[dict]) -> list[dict]:
+        """Statements in the order they run. A block's own variable gets the
+        value it is declared with each time round, unless it is static: that
+        one gets it once, before the first edge."""
+        out = []
+        for s in stmts:
+            if s.get("type") in ("BEGIN", "INITIALAUTOMATICSTMT"):
+                out += self._flat(s.get("stmtsp") or [])
+            elif s.get("type") != "INITIALSTATICSTMT":
+                out.append(s)
+        return out
+
+    def _gather(self, stmts, on: tuple, edge: bool, calls: tuple) -> None:
+        for s in self._flat(stmts or []):
+            kind = s.get("type", "")
+            if kind in ("ASSIGN", "ASSIGNDLY", "ASSIGNW"):
+                self._put(_one(s, "lhsp"), self._open(
+                    _one(s, "rhsp"), on, edge, calls), on, edge)
+            elif kind == "IF":
+                c = self._open(_one(s, "condp"), on, edge, calls)
+                for k in ("thensp", "elsesp"):
+                    self._gather(s.get(k), (*on, (c, k)), edge, calls)
+            elif kind == "CASE":
+                c = {**s, "exprp": [self._open(_one(s, "exprp"), on, edge,
+                                               calls)],
+                     "itemsp": [{**i, "condsp": [
+                         self._open(x, on, edge, calls)
+                         for x in i.get("condsp") or []]}
+                         for i in s.get("itemsp") or []]}
+                for i, item in enumerate(s.get("itemsp") or []):
+                    self._gather(item.get("stmtsp"), (*on, (c, i)), edge,
+                                 calls)
+            elif kind in CALLS:
+                self._open(s, on, edge, calls)
+            elif kind != "ALWAYS":          # a loop, or what holds a call
+                self._gather(list(_kids(s)), on, edge, calls)
+
+    def _put(self, lhs, rhs, on: tuple, edge: bool) -> None:
+        name = _place(lhs)[0]
+        if not name or rhs.get("type") == "CRESET":
+            return
+        if name in self.local:
+            on, edge = on[self.local[name]:], False
+        self.sets.setdefault(name, []).append((lhs, rhs, on, edge))
+
+    def _open(self, x: dict, on: tuple, edge: bool, calls: tuple) -> dict:
+        """x with each call in it replaced by the variable that holds what
+        the call gives back."""
+        if x.get("type") in CALLS:
+            return self._call(x, on, edge, calls)
+        if not any(n.get("type") in CALLS for n in _walk(x)):
+            return x
+        return {k: [self._open(n, on, edge, calls) if isinstance(n, dict)
+                    else n for n in v] if isinstance(v, list) else v
+                for k, v in x.items()}
+
+    def _call(self, x: dict, on: tuple, edge: bool, calls: tuple) -> dict:
+        at = x.get("taskp")
+        func = self.funcs.get(at) or self.mod.idx.get(at)
+        if not func or at in calls:
+            return x
+        self.calls += 1
+        # past the limit every call of a function shares one copy of it
+        tag = f"#{self.calls}" if self.calls <= MAX_COPIES else f"#{at}"
+        names = {n["addr"]: n["name"] + tag for n in _walk(func)
+                 if n.get("type") == "VAR"}
+        self.local.update({n: len(on) for n in names.values()
+                           if n not in self.local})
+        formals = [n for n in func.get("stmtsp") or []
+                   if n.get("type") == "VAR" and n["name"] != func["name"]
+                   and n.get("direction") not in (None, "NONE")]
+        args = x.get("argsp") or x.get("pinsp") or []
+        by_name = {a["name"]: a for a in args if a.get("name")}
+        for i, f in enumerate(formals):
+            arg = by_name.get(f["name"]) or (args[i] if i < len(args) else {})
+            arg = self._open(_one(arg, "exprp"), on, edge, calls)
+            var = {"type": "VARREF", "name": names[f["addr"]],
+                   "dtypep": f.get("dtypep")}
+            if f["direction"] != "OUTPUT" and arg:
+                self._put(var, arg, on, edge)
+            if f["direction"] in ("OUTPUT", "INOUT", "REF"):
+                self._put(arg, var, on, edge)
+        if tag not in self.shared:
+            self.shared.add(tag)
+            self._gather([_renamed(n, names) for n in
+                          func.get("stmtsp") or []], on, edge, (*calls, at))
+        return {"type": "VARREF", "name": func["name"] + tag,
+                "dtypep": x.get("dtypep")}
+
+    def _uses(self, node: dict) -> set[str]:
+        """The variables node names, in what it calls too."""
+        out = set()
+        for n in _walk(node):
+            if _var(n):
+                out.add(_var(n))
+            at = n.get("taskp") if n.get("type") in CALLS else None
+            func = self.funcs.get(at) or self.mod.idx.get(at)
+            if func:
+                if at not in self.refs:
+                    self.refs[at] = set()       # a function in itself
+                    self.refs[at] = self._uses(func) - {
+                        v["name"] for v in _walk(func)
+                        if v.get("type") == "VAR"}
+                out |= self.refs[at]
+        return out
+
+    def _passing(self, block: dict) -> set[str]:
+        """The variables a clocked block gives a value before it reads them,
+        whichever way it runs: they keep nothing from one edge to the next,
+        so they are wires."""
+        given, late = set(), set()
+
+        def run(stmts: list[dict], have: set[str]) -> set[str]:
+            """What has a value after stmts, from what has one before."""
+            for s in self._flat(stmts):
+                if s.get("type") == "STMTEXPR":     # a call of a task
+                    s = _one(s, "exprp")
+                kind, before = s.get("type"), have
+                if kind == "ASSIGN":
+                    lhs = _one(s, "lhsp")
+                    late.update(self._uses(_one(s, "rhsp")) - have)
+                    if _var(lhs):
+                        given.add(_var(lhs))
+                        have = have | {_var(lhs)}
+                    else:
+                        late.update(self._uses(lhs) - have)
+                elif kind == "IF":
+                    late.update(self._uses(_one(s, "condp")) - have)
+                    have = run(s.get("thensp") or [], before) \
+                        & run(s.get("elsesp") or [], before)
+                elif kind == "CASE":
+                    items = s.get("itemsp") or []
+                    for x in (_one(s, "exprp"),
+                              *(c for i in items for c in i.get("condsp")
+                                or [])):
+                        late.update(self._uses(x) - have)
+                    ends = [run(i.get("stmtsp") or [], before)
+                            for i in items]
+                    if ends and self.mod._full(s):
+                        have = set.intersection(*ends)
+                elif kind in CALLS:         # an output gets its value
+                    args = s.get("argsp") or []
+                    out = {_var(x) for a in args for x in [_one(a, "exprp")]
+                           if x.get("access") == "WR"} - {None}
+                    late.update(self._uses({**s, "argsp": [
+                        a for a in args
+                        if _one(a, "exprp").get("access") != "WR"]}) - have)
+                    given.update(out)
+                    have = have | out
+                elif kind in ("ASSIGNDLY", "VARREF"):
+                    late.update(self._uses(s) - have)
+                else:                       # a loop may not run at all
+                    run(list(_kids(s)), before)
+            return have
+
+        run(block.get("stmtsp") or [], set())
+        return given - late
+
+    def found(self, scope: dict) -> list[tuple[str, dict]]:
+        """[(register, its declaration)] of a scope; `r[3:2]` for a field of
+        a struct r. A one-bit register is left out: its two jumps are its two
+        toggles, which toggle coverage counts."""
+        out = []
+        for decl in _variables(scope):
+            name = self.renamed.get(decl["addr"], decl["name"])
+            keys = {_place(lhs) for lhs, _, _, edge in self.sets.get(name, [])
+                    if edge}
+            whole = (name, None, 0)
+            if whole in keys:               # and each field that is read
+                keys |= self.parts.get(name, set())
+            if not keys:
+                continue
+            if whole in keys and self._steers_itself(whole) \
+                    or self._by_bits(name):
+                out.append((decl["name"], decl))
+                continue
+            for _, low, width in sorted(k for k in keys - {whole}
+                                        if k[2] != 1):
+                if self._steers_itself((name, low, width)):
+                    out.append((f"{decl['name']}[{low + width - 1}:{low}]",
+                                decl))
+        return out
+
+    def _only(self, name: str) -> dict | None:
+        """What a wire always is, if one place alone gives it a value."""
+        sets = self.sets.get(name, [])
+        if len(sets) == 1 and _var(sets[0][0]) and not sets[0][2] \
+                and not sets[0][3]:
+            return sets[0][1]
+        return None
+
+    def _names(self, key: tuple) -> set[tuple]:
+        """key, and the wires that only repeat it."""
+        out, todo = {key}, [key]
+        while todo:
+            name, low, width = todo.pop()
+            more = [(x, None, 0) for x in
+                    self.aliases.get((name, low, width), [])]
+            if width:
+                more += [(x, low, width) for x in
+                         self.aliases.get((name, None, 0), [])]
+            todo += [k for k in more if k not in out]
+            out.update(more)
+        return out
+
+    def _steers_itself(self, key: tuple) -> bool:
+        names = self._names(key)
+        got = {"const": set(), "own": False, "other": False}
+        test = {"const": set(), "bits": set(), "wild": []}
+        self._trace(self._writes(key), names, got, test, set())
+        states = got["const"]
+        hit = {v for v in states if v in test["const"]
+               or any(v & m == x for m, x in test["wild"])}
+        if all(v & (v - 1) == 0 for v in states):
+            hit |= {v for v in states if v and v.bit_length() - 1
+                    in test["bits"]}
+        if len(states) < 2:
+            return False
+        # A counter compares itself too, with the values it wraps at: one,
+        # two when it counts both ways, four when it has two ranges. States
+        # are numbered in a row, or one bit each.
+        if got["own"]:
+            return any({v + 1, v + 2} <= hit or v and {2 * v, 4 * v} <= hit
+                       for v in hit)
+        return len(hit) >= (2 if got["other"] else 1)
+
+    def _writes(self, key: tuple) -> list[tuple]:
+        """[(value, bits of it to take, conditions)] of the writes to key."""
+        out = []
+        for lhs, rhs, on, _ in self.sets.get(key[0], []):
+            at = _place(lhs)
+            if at == key:
+                out.append((rhs, None, on))
+            elif at[1] is None:             # the whole struct, for a field
+                out.append((rhs, key[1:], on))
+        return out
+
+    def _by_bits(self, name: str) -> bool:
+        """A one-hot register whose next value is cleared and then given one
+        bit, by which bit is set now. Flags that are set and stay set are not
+        cleared first, so they are not one."""
+        names = self._names((name, None, 0))
+        nexts = [name]
+        for var in nexts:                   # through each wire it comes by
+            nexts += {_var(rhs) for lhs, rhs, *_ in self.sets.get(var, [])
+                      if _var(lhs) and _var(rhs) in self.wires} - {*nexts}
+        for var in nexts:
+            sets = self.sets[var]
+            clear = [on for lhs, rhs, on, _ in sets
+                     if _var(lhs) and _value(_plain_value(rhs)) == 0]
+            given, done = set(), set()
+            test = {"const": set(), "bits": set(), "wild": []}
+            for lhs, rhs, on, _ in sets:
+                _, low, width = _place(lhs)
+                if width == 1 and _value(rhs) == 1 and any(
+                        _same(on[:len(c)], c) for c in clear):
+                    given.add(low)
+                    for c, _ in on:
+                        self._tests(c, names, test, done)
+            if len(given & test["bits"]) > 1:
+                return True
+        return False
+
+    def _trace(self, writes, names, got, test, done) -> None:
+        for rhs, part, on in writes:
+            for c, _ in on:
+                self._tests(c, names, test, done)
+            self._values(rhs, part, names, got, test, done)
+
+    def _values(self, x, part, names, got, test, done) -> None:
+        """Sort what a next value can be into got: a constant, something made
+        from the register itself, or something else."""
+        x = _plain_value(x)
+        kind = x.get("type", "")
+        if kind == "COND":
+            self._tests(_one(x, "condp"), names, test, done)
+            for k in ("thenp", "elsep"):
+                self._values(_one(x, k), part, names, got, test, done)
+            return
+        if kind == "CONST":
+            v = _value(x)
+            if v is not None:
+                got["const"].add(v if part is None else
+                                 v >> part[0] & (1 << part[1]) - 1)
+            return
+        at = (_var(x), *part) if part and _var(x) else _place(x)
+        if at in names:
+            return                          # it holds
+        if at[0] and at[0] in self.wires:
+            if ("value", at) not in done:
+                done.add(("value", at))
+                self._trace(self._writes(at), names, got, test, done)
+            return
+        if at[0] in self.sets:              # `ret`, a state to go back to
+            back = [_value(_plain_value(rhs)) for rhs, *_ in
+                    self._writes(at)]
+            got["const"].update(back if None not in back else ())
+        self._tests(x, names, test, done)
+        got["own" if self._made_from(x, names) else "other"] = True
+
+    def _made_from(self, x: dict, names: set) -> bool:
+        """Is x worked out from the register, or by a module below, which may
+        be handed the register?"""
+        todo, done = [x], set()
+        while todo:
+            for n in _walk(todo.pop()):
+                if _place(n) in names or _var(n) in self.given:
+                    return True
+                if _var(n) not in done and _var(n) in self.wires:
+                    done.add(_var(n))
+                    todo += [rhs for _, rhs, *_ in self.sets[_var(n)]]
+        return False
+
+    def _tests(self, x, names, test, done) -> None:
+        """Every comparison of the register that x reads, through wires."""
+        if id(x) in done:                   # every arm of a `case` asks
+            return
+        done.add(id(x))
+        if x.get("type") == "CASE":
+            sel = _chosen(x)
+            labels = [c for i in x.get("itemsp") or []
+                      for c in i.get("condsp") or []]
+            for part in self._within(sel, names):
+                for c in labels:
+                    self._constant(c, part, test)
+            todo = [sel, *labels]
+        else:
+            todo = [x]
+        for n in (n for t in todo for n in _walk(t)):
+            kind, name = n.get("type", ""), _var(n)
+            if kind in ("EQ", "EQCASE", "EQWILD", "NEQ", "NEQCASE",
+                        "NEQWILD"):
+                a, b = (_plain_value(_one(n, k)) for k in ("lhsp", "rhsp"))
+                for p, q in ((a, b), (b, a)):
+                    for part in self._within(p, names):
+                        self._constant(q, part, test)
+            elif kind == "SEL":
+                at = _place(n)
+                if at[2] == 1 and (at[0], None, 0) in names:
+                    test["bits"].add(at[1])
+            elif name in self.wires and ("test", name) not in done:
+                done.add(("test", name))
+                for _, rhs, on, _ in self.sets[name]:
+                    for c in (*(c for c, _ in on), rhs):
+                        self._tests(c, names, test, done)
+
+    def _within(self, x: dict, names: set, low: int = 0,
+                deep: int = 0) -> list[tuple]:
+        """[(lowest bit, width)] of the register in x: x itself, or a part of
+        `{state, go, stop}`. The width is None where it is all of x."""
+        if _place(x) in names:
+            return [(low, self._width(x) if deep else None)]
+        if deep > 20:
+            return []
+        if x.get("type") == "CONCAT":
+            right = _one(x, "rhsp")
+            out = self._within(right, names, low, deep + 1)
+            width = self._width(right)
+            return out if width is None else out + self._within(
+                _one(x, "lhsp"), names, low + width, deep + 1)
+        only = self._only(_var(x)) if _var(x) else None
+        return self._within(only, names, low, deep + 1) \
+            if only and only.get("type") == "CONCAT" else []
+
+    def _width(self, x: dict) -> int | None:
+        if x.get("type") == "CONCAT":
+            both = [self._width(_one(x, k)) for k in ("lhsp", "rhsp")]
+            return None if None in both else sum(both)
+        if x.get("widthConst"):
+            return x["widthConst"]
+        dt = self.mod._dtype(x)
+        while dt.get("type") == "ENUMDTYPE":
+            dt = self.mod._dtype({"dtypep": dt.get("refDTypep")})
+        if dt.get("type") != "BASICDTYPE":
+            return None
+        m = re.match(r"(\d+):(\d+)$", dt.get("range", "0:0"))
+        return abs(int(m[1]) - int(m[2])) + 1 if m else None
+
+    def _constant(self, x: dict, part: tuple, test: dict) -> None:
+        """Note the constant x, or the part of it that lines up with the
+        register."""
+        low, width = part
+        x = _plain_value(x)
+        for _ in range(20):                 # a function's argument, a wire
+            only = self._only(_var(x)) if _var(x) else None
+            if not only:
+                break
+            x = _plain_value(only)
+        v = _value(x)
+        if v is not None:
+            test["const"].add(v >> low & (1 << width) - 1 if width else v)
+            return
+        m = WILD_RE.match(x.get("name", "")) if x.get("type") == "CONST" \
+            else None
+        if m:
+            bits = m[1][:len(m[1]) - low][-width if width else 0:]
+            mask = int("".join("01"[b in "01"] for b in bits) or "0", 2)
+            if mask:
+                test["wild"].append((mask, int(
+                    "".join("01"[b == "1"] for b in bits), 2)))
+
+
+def _renamed(node: dict, names: dict[str, str]) -> dict:
+    """A copy of node whose variables have the names given for them."""
+    out = {k: [_renamed(n, names) if isinstance(n, dict) else n for n in v]
+           if isinstance(v, list) else v for k, v in node.items()}
+    at = node.get("varp") if node.get("type") == "VARREF" else node.get("addr")
+    if at in names:
+        out["name"] = names[at]
+    return out
+
+
+def _same(a: tuple, b: tuple) -> bool:
+    """Do two writes hang on the same branches?"""
+    return len(a) == len(b) and all(
+        p[0] is q[0] and p[1] == q[1] for p, q in zip(a, b))
+
+
+def _plain_value(x: dict) -> dict:
+    """x less what Verilator wraps round it: a widening, a cut to the
+    register's width, a counter."""
+    while True:
+        kind = x.get("type")
+        if kind in ("EXTEND", "EXTENDS"):
+            x = _one(x, "lhsp")
+        elif kind == "EXPRSTMT":
+            x = _one(x, "resultp")
+        elif kind == "SEL" and _value(_one(x, "lsbp")) == 0 \
+                and _one(x, "fromp").get("type") in ("COND", "FUNCREF"):
+            x = _one(x, "fromp")
+        else:
+            return x
+
+
+def _place(x: dict) -> tuple:
+    """(variable, None, 0), or (variable, lowest bit, width) for a fixed
+    part of one; (None, None, 0) for anything else."""
+    if _var(x):
+        return (x["name"], None, 0)
+    if x.get("type") == "SEL" and _var(_one(x, "fromp")):
+        low = _value(_one(x, "lsbp"))
+        if low is not None and x.get("widthConst"):
+            return (_one(x, "fromp")["name"], low, x["widthConst"])
+    return (None, None, 0)
+
+
 def _decode(name: str) -> str:
     """A name as the source has it: Verilator writes the second of two
     underscores as `__05F` in some names, any odd character likewise."""
@@ -720,7 +1271,8 @@ class Design:
                     if n["name"].startswith(own[2] + "["):
                         name = f"{own[0]}.{n['name']}"
                     todo.append((name, _Module(
-                        n, idx, files, scope.name, scope.owner)))
+                        n, idx, files, scope.name,
+                        self.modules[scope.name])))
                 else:
                     stack += _kids(n)
 
@@ -806,6 +1358,36 @@ class Design:
                     "var": full, "from": a, "to": b, "reset": False,
                     "hier": path})
         return extra, seen, unclear
+
+    def unfollowed(self, points: list[dict]) -> dict[tuple, str]:
+        """{(file, line, register): full name} of the state machines whose
+        jumps neither Verilator nor add_arcs() lists. The place is the
+        register's declaration, so the copies of a module give one."""
+        states = {p["var"]: {} for p in points if p["kind"] == "fsm_state"}
+        # With the place of the declaration, where it is known: the lanes of
+        # a generate loop need not hold the same `state`.
+        known = set()
+        for full, path, var, mod in self._machines(states):
+            f = mod.fsm(var) if mod else None
+            if full in states or f and not _arcs(f)[1]:
+                at = [mod.at(n) for n in _variables(mod.node)
+                      if n["name"] == var] if mod else []
+                known |= {(re.sub(r"\[\d+\]", "", path), var, x)
+                          for x in at or [None]}
+        out: dict[tuple, str] = {}
+        read: dict[int, _Unfollowed] = {}   # by module
+        found: dict[int, list] = {}         # by scope, for all its copies
+        for path, mod in sorted(self.hier.items()):
+            if id(mod.owner) not in read:
+                read[id(mod.owner)] = _Unfollowed(mod)
+            if id(mod.node) not in found:
+                found[id(mod.node)] = read[id(mod.owner)].found(mod.node)
+            for var, node in found[id(mod.node)]:
+                bare = re.sub(r"\[\d+\]", "", path)
+                if not known & {(bare, var, None), (bare, var, mod.at(node))}:
+                    name, line, _ = mod.at(node)
+                    out.setdefault((name, line, var), f"{path}.{var}")
+        return out
 
     def _machines(self, found) -> list[tuple]:
         """(full name, path, register, scope) of the state registers

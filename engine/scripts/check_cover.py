@@ -39,6 +39,9 @@ that half; multiple rtl/ files are each counted by their own `SF:` block.
 line and/or `{file, line, label, reason}` for one toggle edge) removes
 exactly the named point from both the covered and total counts - "exclusions
 carry reasons" (gates.yaml) mirrors check_lint.py's own `lint_allow.yaml`.
+A `// verilator coverage_off` in the design would take lines out of the count
+with no reason given, so each one is a `coverage_off_comment` error that no
+entry excuses.
 
 State machines and conditions (#80): line and toggle saturate early - a
 test can visit every state of a state machine and flip every bit of its
@@ -66,7 +69,10 @@ cover module bound into this build (log/cover_fsm_arcs.sv), which sees what
 the register did; in a one-block FSM the branch that asks for the jump must
 have run too. They join the fsm count like any other transition. A state with a transition even that cannot count
 (a next state that is not a constant, say) is a `fsm_arcs_not_seen` error,
-so a missing count is never mistaken for coverage. Making every state
+so a missing count is never mistaken for coverage. A register that works as
+a state machine in a form neither can follow (an if chain on it, a one-hot
+`case (1'b1)`, a next state from a function) is a `fsm_not_followed` error at
+its declaration, excluded with `label` the register's name. Making every state
 Verilator is blind to an error would fail ordinary RTL (#524: the riscv
 reference); counting them does not. The same `rtl/cover_exclude.yaml` entry
 (`file`, `line`, `label`, `reason`) excludes one of these points; an
@@ -131,6 +137,7 @@ REPO = ENGINE.parent
 sys.path.insert(0, str(ENGINE / "lib"))
 import checklib  # noqa: E402
 import cocotblib  # noqa: E402
+import commentlib  # noqa: E402
 import fsmlib  # noqa: E402
 import speclib  # noqa: E402
 from checklib import CheckError  # noqa: E402
@@ -170,6 +177,9 @@ DEFAULT_EXPR_MIN = 90.0
 # sooner when it stops making progress (checklib.STALL_S).
 TIMEOUT_S = 2400.0
 
+# What verilator 5.052 obeys, by experiment: it needs no space after its name
+OFF_COMMENT_RE = re.compile(r"/[/*]\s*verilator\s*coverage_(?:block_)?off",
+                            re.I)
 TOGGLE_LABEL_RE = re.compile(r":[01]->[01]$")
 DA_RE = re.compile(r"^DA:(\d+),(-?\d+)")
 BRDA_RE = re.compile(r"^BRDA:(\d+),(\d+),([^,]+),(-|\d+)")
@@ -356,6 +366,23 @@ def read_design(ws: Path, top: str, sources: list[Path]) -> fsmlib.Design:
                              json.loads(meta.read_text(encoding="utf-8")))
     finally:
         shutil.rmtree(tree_dir, ignore_errors=True)
+
+
+def coverage_off_findings(ws: Path, sources: list[Path]) -> list[dict]:
+    """One `coverage_off_comment` per directive in the design that takes lines
+    out of the count."""
+    violations = []
+    for name, text, tokens, code in commentlib.walk(ws, sources):
+        hits = commentlib.comments(tokens, OFF_COMMENT_RE) \
+            + commentlib.config_blocks(code)
+        violations += [checklib.violation(
+            "cover", "error", name, None, "coverage_off_comment", [],
+            f"{what} takes lines out of the coverage count, so nobody has to "
+            "give a reason for a line the tests never reach: delete it, then "
+            f"test each line it hid or name that line in {EXCLUDE_REL} with a "
+            "reason", SCRIPT, line=text.count("\n", 0, at) + 1)
+            for at, what in sorted(hits)]
+    return violations
 
 
 def merge_coverage(ws: Path, dats: list[Path]) -> tuple[Path, Path]:
@@ -610,12 +637,17 @@ def run(argv=None):
 
     violations, counts = count_coverage(per_file, rtl_names, excludes,
                                         line_min, toggle_min)
+    violations += coverage_off_findings(ws, sources)
     points = parse_dat(ws / DAT_NAME)
     extra, seen, unclear = design.add_arcs(
         points, parse_branches(ws / DAT_NAME))
     points += extra
+    # by file, but not only the files compiled by name: a register can be
+    # declared in one that rtl/ includes
+    unfollowed = {at: var for at, var in design.unfollowed(points).items()
+                  if at[0] not in cover_names}
     more, fe_counts = count_fsm_expr(points, rtl_names, excludes, fsm_min,
-                                     expr_min, seen, unclear)
+                                     expr_min, seen, unclear, unfollowed)
     violations += more
     more, req_counts = count_requirement_covers(
         points, rtl_names | cover_names, spec.get("requirements") or [])
@@ -723,13 +755,15 @@ def count_coverage(per_file: dict[str, dict], rtl_names: set[str],
 def count_fsm_expr(points: list[dict], rtl_names: set[str],
                    excludes: dict[str, dict], fsm_min: float,
                    expr_min: float, seen: set = frozenset(),
-                   unclear: dict | None = None) -> tuple[list[dict], dict]:
+                   unclear: dict | None = None,
+                   unfollowed: dict | None = None) -> tuple[list[dict], dict]:
     """fsm and expr counts over parse_dat()'s points, pure like
     count_coverage(). A design with no state machine (or no logical
     expression) has nothing to miss there: its pct is null and its
     threshold does not apply. seen and unclear are fsmlib's: the (register,
     state) pairs whose jumps are all accounted for, and {(register, state):
-    (file, line)} with a jump nothing can count."""
+    (file, line)} with a jump nothing can count; unfollowed is {(file, line,
+    register): full name} of the machines none of whose jumps are listed."""
     tally = {"fsm": [0, 0], "expr": [0, 0]}  # [covered, total]
     missed = {"fsm": [], "expr": []}
     violations = []
@@ -788,6 +822,19 @@ def count_fsm_expr(points: list[dict], rtl_names: set[str],
             "case, one item per state, or name each state in "
             f"{EXCLUDE_REL} with a reason",
             "verilator", line=found[blind[0]], fsm=var, states=blind))
+    for (name, line, reg), var in sorted((unfollowed or {}).items()):
+        if excludes["toggle"].get((name, line, reg)):
+            continue
+        violations.append(checklib.violation(
+            "cover", "error", name, None, "fsm_not_followed", [],
+            f"{name}:{line} {var} works as a state machine (its next value "
+            "is one of several constants, picked by comparing it with them), "
+            "but not in a form this gate can follow, so nobody would hear of "
+            "a transition the tests never take; keep the state in a register "
+            "of its own, written by one `case` on it with a constant next "
+            f"state in each branch, or name {reg} in {EXCLUDE_REL} with a "
+            "reason",
+            "verilator", line=line, fsm=var, label=reg))
 
     out = {}
     for group, floor in (("fsm", fsm_min), ("expr", expr_min)):

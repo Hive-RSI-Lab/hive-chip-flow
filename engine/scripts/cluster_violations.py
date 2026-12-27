@@ -195,6 +195,9 @@ FIXER_HINTS: dict[str, str] = {
     "expr_not_covered": "testbench",
     # the state machine is written so that no count of a jump exists
     "fsm_arcs_not_seen": "rtl",
+    "fsm_not_followed": "rtl",
+    # a comment in the design takes lines out of the coverage count
+    "coverage_off_comment": "rtl",
     # #80b: a requirement's SV cover point never hit, or not written at all
     "requirement_cover_not_hit": "testbench",
     "requirement_cover_label_missing": "testbench",
