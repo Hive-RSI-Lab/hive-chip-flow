@@ -1,7 +1,7 @@
 {
  "skill": "vde",
  "block": "r2r_dac",
- "ts": "2026-12-27T04:29:50",
+ "ts": "2026-12-27T04:51:34",
  "pdk": {
   "name": "gf180mcuD",
   "open_pdks": "1689ac3f2dc763876eaf967227c7dfe831b031ae",
@@ -35,8 +35,8 @@
    "tool": "cover",
    "version": 1,
    "status": "pass",
-   "attempts": 14,
-   "ts": "2026-12-27T04:25:37",
+   "attempts": 15,
+   "ts": "2026-12-27T04:49:58",
    "inputs": {
     "rtl": "dir_text:860c50b565f75723f1b0e83db10b1d3a1344384904f2517c97529b5b50baee13",
     "tb": "dir_text:04af66bc6eb7fca3a2248c8ba77586ee3233d41be6fc978dfde7a7fb936be615",
@@ -416,7 +416,7 @@
    "pin": "a329b99ef7e38e8c7953c06e2a02fb94bf67dbdd",
    "upstream_ref": "main",
    "head": "18d837117bb87eb958fb0bd8702b498aed1652f7",
-   "generated_at": "2026-12-27T09:29:38+00:00",
+   "generated_at": "2026-12-27T09:50:13+00:00",
    "report": "reports/precheck_drift.json"
   },
   "signoff_tools": {
@@ -432,7 +432,7 @@
    }
   },
   "manifest": "release/manifest.json",
-  "manifest_sha256": "04dfa53ae8029f662d26a68506fef19b587f1d206c1464a8b674bf18ef6af574"
+  "manifest_sha256": "da38b46275a4d6ff37477fb661321821e25afbc1f0d2a3e2f72cf38bc9044858"
  },
- "attestation_sha256": "d552c5ee3a145e9942618a5e7d38a03054f5f0f528d42ee592dc9f3c16a7f4d7"
+ "attestation_sha256": "3a4d8f7ce76a6d7e9d2630dbe714b8c062aad4e19d163856d89950620bf3388b"
 }
