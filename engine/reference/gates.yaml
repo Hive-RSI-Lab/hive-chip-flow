@@ -522,6 +522,9 @@ gates:
       # or no bench runs (pex_rc_knobs_without_corners; spec_lint says it
       # first). No block's spec used the knobs when this was added, so neither
       # row's strength changed.
+      # A layout with no fresh drc and lvs pass in state.json is not extracted
+      # (pex_without_signoff). Release already needs both passes fresh, so no
+      # recorded pass a release can use turns into a fail: strength is unchanged.
       phase: P5
       tool: pex_sim
       strength: 0

@@ -96,22 +96,124 @@ def test_find_bench_prefers_tb_dir(tmp_path):
     assert bounds == canon_bounds
 
 
-def run_json(args, tmp_path):
+def run_json(args, tmp_path, extra=("--no-signoff",)):
+    # make_ws has no drc or lvs record: the tests of what this gate itself
+    # catches run it alone, as faults.py does
     # --out, not capsys - see test_check_analog_drc.py's own run_json for
     # why (a vendor GF180 pymacros import prints a stray line the first
     # time any test in the session imports it).
     out_path = tmp_path / "result.json"
-    code = check_pex_sim.main([*args, "--out", str(out_path)])
+    code = check_pex_sim.main([*args, *extra, "--out", str(out_path)])
     return code, json.loads(out_path.read_text(encoding="utf-8"))
+
 
 def run_err(args, capsys):
     """An exit-2 refusal goes to stdout whether or not --out is given
     (checklib.cli_wrap).
     Only for runs that never import the GF180 pymacros, whose first import
     prints a stray line."""
-    code = check_pex_sim.main(args)
+    code = check_pex_sim.main([*args, "--no-signoff"])
     return code, json.loads(capsys.readouterr().out)
 
+
+
+class _Extracted(Exception):
+    """The gate got as far as magic."""
+
+
+@pytest.fixture
+def signoff_ws(tmp_path, monkeypatch):
+    """A mirror whose GDS is already drawn, with extraction stubbed to raise
+    _Extracted: what is tested is whether the gate gets that far."""
+    import state as state_mod
+    ws = make_ws(tmp_path, "mirror")
+    (ws / "state.json").unlink()
+    state_mod.State.init(ws, "ade", "mirror")
+    gds = ws / "layout" / "mirror.gds"
+    gds.write_bytes(b"")
+    monkeypatch.setattr(check_pex_sim.layout_gen, "build",
+                        lambda ws_, block=None: (gds, "mirror", None, {}))
+
+    def extract(*a, **k):
+        raise _Extracted
+    monkeypatch.setattr(check_pex_sim.layoutlib, "run_magic_extract", extract)
+    return ws
+
+
+def _record(ws, **statuses):
+    import state as state_mod
+    st = state_mod.State.load(ws / "state.json")
+    for name, status in statuses.items():
+        st.record_gate(name, {"status": status, "failing_count":
+                              int(status == "fail")})
+    st.save()
+
+
+def _edit_generator(ws):
+    gen = ws / "layout" / "gen_mirror.py"
+    gen.write_text(gen.read_text(encoding="utf-8") + "\nX = 1\n",
+                   encoding="utf-8")
+
+
+def _other_block(ws):
+    path = ws / "state.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps({**data, "block": "other"}), encoding="utf-8")
+
+
+@pytest.mark.parametrize("records, after, refs, says", [
+    ({}, None, ["drc", "lvs"], "drc has no recorded result"),
+    ({"drc": "pass"}, None, ["lvs"], "lvs has no recorded result"),
+    ({"lvs": "pass"}, None, ["drc"], "drc has no recorded result"),
+    ({"drc": "pass", "lvs": "fail"}, None, ["lvs"], "lvs last recorded fail"),
+    ({"drc": "fail", "lvs": "pass"}, None, ["drc"], "drc last recorded fail"),
+    ({"drc": "pass", "lvs": "pass"}, _edit_generator, ["drc", "lvs"],
+     "layout changed"),
+    # the records are the state.json block's, not the one --block names
+    ({"drc": "pass", "lvs": "pass"}, _other_block, ["drc", "lvs"],
+     "drc has no recorded result"),
+])
+def test_a_layout_with_no_fresh_drc_and_lvs_pass_is_not_extracted(
+        signoff_ws, tmp_path, records, after, refs, says):
+    _record(signoff_ws, **records)
+    if after:
+        after(signoff_ws)
+    code, payload = run_json(["--workspace", str(signoff_ws), "--block",
+                              "mirror"], tmp_path, extra=())
+    assert code == 1 and payload["status"] == "violations"
+    (v,) = payload["violations"]
+    assert (v["kind"], v["severity"], v["refs"]) == (
+        "pex_without_signoff", "error", refs)
+    assert says in v["msg"]
+    assert payload["signoff"]["required"] is True
+    assert [g for g in ("drc", "lvs")
+            if payload["signoff"][g] != "fresh pass"] == refs
+    assert not (signoff_ws / "log" / "pex_sim").exists()
+
+
+def test_a_layout_with_both_fresh_passes_is_extracted(signoff_ws):
+    _record(signoff_ws, drc="pass", lvs="pass")
+    with pytest.raises(_Extracted):
+        check_pex_sim.run(["--workspace", str(signoff_ws)])
+
+
+def test_no_signoff_extracts_without_the_records(signoff_ws):
+    with pytest.raises(_Extracted):
+        check_pex_sim.run(["--workspace", str(signoff_ws), "--no-signoff"])
+
+
+def test_gate_py_and_a_plain_run_gate_never_skip_the_signoff(
+        signoff_ws, capsys):
+    """Only a harness that says `alone` benches a layout with no records."""
+    import faults
+    assert gate.main(["--gate", "pex_sim", "--workspace",
+                      str(signoff_ws)]) == 1
+    capsys.readouterr()
+    gates = gate.load_gates(GATES_YAML)
+    _, result = faults.run_gate(signoff_ws, "pex_sim", gates, "ade")
+    assert [v["kind"] for v in result["failing"]] == ["pex_without_signoff"]
+    with pytest.raises(_Extracted):
+        faults.run_gate(signoff_ws, "pex_sim", gates, "ade", alone=True)
 
 
 def test_reorder_pins_puts_extracted_pins_in_reference_order():
@@ -795,7 +897,7 @@ def test_a_corner_that_errors_keeps_the_crosscheck_and_is_still_refused(
         return "x = 2.0\n"
     monkeypatch.setattr(layoutlib, "run_ngspice", sim)
     with pytest.raises(CheckError, match="at corner ss") as err:
-        check_pex_sim.run(["--workspace", str(ws)])
+        check_pex_sim.run(["--workspace", str(ws), "--no-signoff"])
     assert err.value.partial["extractor_crosscheck"]["nets"] == xcc["nets"]
     assert err.value.partial["parasitics"] == {"r": 1, "c": 1}
     code, out = run_err(["--workspace", str(ws)], capsys)
@@ -805,7 +907,7 @@ def test_a_corner_that_errors_keeps_the_crosscheck_and_is_still_refused(
     (ws / "layout_ref" / "blk_pex_tb.bounds.json").write_text(
         json.dumps({"measures": {}}), encoding="utf-8")
     with pytest.raises(CheckError) as err:
-        check_pex_sim.run(["--workspace", str(ws)])
+        check_pex_sim.run(["--workspace", str(ws), "--no-signoff"])
     assert err.value.partial is None
 
 

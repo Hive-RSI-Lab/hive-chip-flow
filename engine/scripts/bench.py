@@ -248,7 +248,9 @@ def bench(fx: Path, meta: dict, gates: dict) -> dict:
                                  f"for skill {meta['skill']!r}")
             t0 = time.monotonic()
             try:
-                report = gate.run_report_for_gate(rows[name], ws)
+                report = gate.run_report_for_gate(
+                    rows[name], ws, extra_args=gate.HARNESS_ARGS.get(
+                        rows[name].get("tool")))
                 if report.get("status") == "error":
                     raise CheckError(report.get("error"))
             except Exception as exc:  # noqa: BLE001  a gate that did not run

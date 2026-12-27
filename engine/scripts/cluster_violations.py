@@ -427,6 +427,8 @@ FIXER_HINTS: dict[str, str] = {
     "pex_field_reference_disagree": "review",
     # one GDS, two extractions: the extractor, not the layout
     "pex_not_repeatable": "review",
+    # drc or lvs has no fresh pass on this layout: run them, no file to edit
+    "pex_without_signoff": "review",
     "measure_out_of_bounds": "layout",
     "measure_missing": "testbench",
     "pex_bench_not_corner_aware": "testbench",

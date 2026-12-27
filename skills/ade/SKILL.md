@@ -125,7 +125,7 @@ P6 -> done and never visits P7/P8.
 | lvs | P5 | netgen: the generated layout matches `netlist/<block>.cir` at its sizing | layout/, netlist/, sizing |
 | erc | P5 | CVC on the extracted layout: no unwaived device over its rating (gate oxide, junctions), wrong well or bulk tie, floating gate or forward-biased diode; pins at `supply.vdd`, or `erc_nets`; waivers in `spec/erc_waivers.yaml` need a reason and an owner | layout/, spec/erc_waivers.yaml |
 | layout_match | P5 | each `matching:` group's row in the extracted layout: unit centroids within `tol_um`, one unit W/L, one orientation mix, a dummy or equal device beside every end unit; not applicable when the spec declares no `matching:` | layout/, netlist/, spec matching |
-| pex_sim | P5 | magic extraction with R and C, then the pex bench at typical inside its bounds | layout/, layout_ref/ |
+| pex_sim | P5 | `drc` and `lvs` fresh-pass on this layout, then magic extraction with R and C and the pex bench at typical inside its bounds | layout/, layout_ref/, state.json's drc and lvs |
 | em_ir | P5 | the operating-point bench (`<block>_emir_tb.cir`, the heaviest DC state) on magic's extraction at every corner: no wire over its mA/um or cut array over its mA a cut (the DRM's DC limits at 125 C, `engine/reference/em_limits.yaml`), a net magic leaves without a wire resistor included (`em_net_unsplit`), each wire taken at the width drawn on the GDS, every rail's static drop inside `ir_drop_mv` (default 2 % of supply.vdd); `ir_rails: []` for a block with no supply pin | layout/, layout_ref/ or tb/, spec |
 | release | P6 | every gate above fresh-pass on the current inputs (`mc` may be declared not applicable) | state.json |
 
@@ -227,6 +227,8 @@ On gate fail (exit 1, `failing` findings with `kind`/`file`/`module`):
   `pex_step_unresolved`.
 - **`pex_sim`'s `pex_not_repeatable` is magic's**, not the layout's: it read
   one GDS two ways. Take an error to a review; never rerun until it passes.
+- **`pex_sim`'s `pex_without_signoff`** is no layout defect: `drc` or `lvs` has
+  no fresh pass on this layout. Run them first, then `pex_sim`.
 - **`release`'s `gate_not_ready`** is attest.py's coverage refusal, not a
   defect: read which gate is missing or stale and re-enter its phase.
 - **A topology that cannot meet the spec at any size** (optimise tops out

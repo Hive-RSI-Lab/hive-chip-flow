@@ -162,7 +162,7 @@ def test_run_rung_flags_a_holdout_fault_that_also_breaks_sim(tmp_path, monkeypat
     rung = make_holdout_rung(tmp_path)
     calls: list[str] = []
 
-    def fake_run_gate(ws, gate_name, gates, skill):
+    def fake_run_gate(ws, gate_name, gates, skill, alone=False):
         calls.append(gate_name)
         if gate_name == "holdout" and calls.count("holdout") == 1:
             return {}, {"status": "pass", "failing": []}   # clean reference
@@ -185,7 +185,7 @@ def test_run_rung_does_not_flag_a_holdout_fault_that_leaves_sim_passing(
     rung = make_holdout_rung(tmp_path)
     calls: list[str] = []
 
-    def fake_run_gate(ws, gate_name, gates, skill):
+    def fake_run_gate(ws, gate_name, gates, skill, alone=False):
         calls.append(gate_name)
         if gate_name == "holdout" and calls.count("holdout") == 1:
             return {}, {"status": "pass", "failing": []}
@@ -209,7 +209,7 @@ def test_run_rung_does_not_check_sim_for_a_non_holdout_fault(tmp_path, monkeypat
         "def plant(ws):\n    pass\n", encoding="utf-8")
     calls: list[str] = []
 
-    def fake_run_gate(ws, gate_name, gates, skill):
+    def fake_run_gate(ws, gate_name, gates, skill, alone=False):
         calls.append(gate_name)
         return {}, {"status": "fail", "failing": [{"kind": "LATCH"}]}
 
@@ -228,7 +228,7 @@ def test_run_rung_restores_env_a_plant_sets(tmp_path, monkeypatch):
         encoding="utf-8")
     seen: list = []
 
-    def fake_run_gate(ws, gate_name, gates, skill):
+    def fake_run_gate(ws, gate_name, gates, skill, alone=False):
         seen.append(os.environ.get("CHIP_FLOW_TEST_PLANT_ENV"))
         return {}, {"status": "fail", "failing": [{"kind": "LATCH"}]}
 
@@ -269,7 +269,7 @@ def test_run_rung_excludes_release_from_the_untouched_reference_precheck(
     rung = make_release_rung(tmp_path)
     calls: list[str] = []
 
-    def fake_run_gate(ws, gate_name, gates, skill):
+    def fake_run_gate(ws, gate_name, gates, skill, alone=False):
         calls.append(gate_name)
         assert gate_name == "release"
         return {}, {"status": "fail", "failing": [{"kind": "gate_not_ready"}]}
@@ -298,7 +298,7 @@ def _refusal_run(tmp_path, monkeypatch, outcome):
         "def plant(ws):\n    pass\n", encoding="utf-8")
     calls: list[str] = []
 
-    def fake_run_gate(ws, gate_name, gates, skill):
+    def fake_run_gate(ws, gate_name, gates, skill, alone=False):
         calls.append(gate_name)
         if len(calls) == 1:
             return {}, {"status": "pass", "failing": []}   # clean reference
