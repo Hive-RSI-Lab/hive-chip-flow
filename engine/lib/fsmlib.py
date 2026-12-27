@@ -9,22 +9,29 @@ there and counts each one exactly:
   one-block FSM   the state is assigned in the clocked block. Every branch
                   has its own line/branch counter in coverage.dat, and it
                   runs once per clock, so the counter of the branch that
-                  holds `state <= T` is the number of times F->T was taken.
+                  holds `state <= T` says how often the jump was asked for.
+                  bind_source() also watches the register itself, because a
+                  branch may serve two states (`IDLE, DONE:`) or lose to a
+                  write after the case. A jump needs both.
   two-block FSM   the clocked block has `state <= nxt` and a combinational
                   block assigns nxt. That block is evaluated several times
                   per clock on passing values, so its branch counters are
-                  not transitions: bind_source() writes a small module bound
-                  into the design instead, with one SV cover per jump that is
-                  hit when the register changes from F to T.
+                  not transitions: only bind_source()'s module, bound into
+                  the design with one SV cover per jump, counts them. A cover
+                  is hit when the register changes from F to T.
 
 What neither can count (a target that is not a constant, part of the state
-register assigned, a branch with coverage turned off, a state picked by
-something other than a `case` on it, a two-block FSM inside a generate block)
-is reported as unseen, never guessed.
+register assigned, a state written through a task, a branch with coverage
+turned off, a state picked by something other than one `case` on it, a
+two-block FSM inside a generate block) is reported as unseen, never guessed.
+A register Verilator does not take for a state machine is counted too when one
+`case` on it gives it constants only. One with a computed next state is left
+alone there, since a plain counter looks the same.
 Verilator adds the counters of a module's copies together, so a jump one copy
 takes counts for every copy, as a line or a condition already does.
-An assignment outside the `case`, a flush before it say, is not a jump out of
-one state and is not listed.
+A conditional assignment outside the `case`, a flush say, is not a jump out of
+one state and is not listed. A synchronous reset that lands on a jump's target
+in the cycle that jump was asked for counts as the jump.
 """
 
 from __future__ import annotations
@@ -36,6 +43,7 @@ ARC_PREFIX = "cover_fsm_arcs"
 ARC_FILE = ARC_PREFIX + ".sv"
 CONST_RE = re.compile(r"^\d+'s?h([0-9a-f]+)$")
 BRANCH_PAGES = ("v_line", "v_branch")
+WATCH = ("watch",)      # a jump no branch holds: only the bound module sees it
 IDENT_RE = re.compile(r"^[A-Za-z_]\w*$")
 
 
@@ -62,6 +70,14 @@ def _var(node: dict) -> str | None:
     return node.get("name") if node.get("type") == "VARREF" else None
 
 
+def _chosen(case: dict) -> dict:
+    """What a case chooses on, less the widening unsized labels cause."""
+    x = _one(case, "exprp")
+    while x.get("type") in ("EXTEND", "EXTENDS"):
+        x = _one(x, "lhsp")
+    return x
+
+
 def _value(node: dict) -> int | None:
     m = CONST_RE.match(node.get("name", "")) \
         if node.get("type") == "CONST" else None
@@ -70,10 +86,18 @@ def _value(node: dict) -> int | None:
 
 def _assigns(node: dict, var: str) -> bool:
     """Is any of `var` (a bit of it too) written under node?"""
-    return any(n.get("type", "").startswith("ASSIGN")
-               and any(_var(x) == var and x.get("access") != "RD"
-                       for x in _walk(_one(n, "lhsp")))
+    return any(_var(n) == var and n.get("access") != "RD"
                for n in _walk(node))
+
+
+def _holds(stmts, node: dict) -> bool:
+    return any(n is node for s in stmts or [] for n in _walk(s))
+
+
+def _lists(s: dict) -> list[list[dict]]:
+    """The statement lists an if or a case chooses between."""
+    return [s.get("thensp") or [], s.get("elsesp") or []] + [
+        i.get("stmtsp") or [] for i in s.get("itemsp") or []]
 
 
 def _declared(scope: dict) -> set[str]:
@@ -98,6 +122,8 @@ class _Module:
         self.node, self.idx, self.files = node, idx, files
         self.owner = owner or node
         self.name, self.whole = name, node.get("type") == "MODULE"
+        self.tasks = {n["addr"]: n for n in _walk(self.owner)
+                      if n.get("type") in ("TASK", "FUNC")}
         self.always = [n for n in _walk(node) if n.get("type") == "ALWAYS"]
         self.vars = _declared(node)
         for n in _walk(node):       # a name a generate block takes over
@@ -112,6 +138,20 @@ class _Module:
             if n.get("page", "").split("/")[0] in BRANCH_PAGES:
                 k = placed[n["loc"]] = placed.get(n["loc"], -1) + 1
                 self.side[n["addr"]] = k % 2
+
+    def writes(self, node: dict, var: str) -> bool:
+        """_assigns, through the tasks node calls as well."""
+        todo, done = [node], set()
+        while todo:
+            n = todo.pop()
+            if _assigns(n, var):
+                return True
+            for c in _walk(n):
+                t = c.get("taskp")
+                if t in self.tasks and t not in done:
+                    done.add(t)
+                    todo.append(self.tasks[t])
+        return False
 
     def at(self, node: dict) -> tuple[str, int, int]:
         letter, start = node["loc"].split(",")[:2]
@@ -155,7 +195,7 @@ class _Module:
         return self.leaves(stmts, var, self._counter(self._flat(stmts)))
 
     def _leaves_of(self, s: dict, var: str, key) -> list[tuple]:
-        if not _assigns(s, var):
+        if not self.writes(s, var):
             return []
         kind = s.get("type")
         if kind in ("ASSIGNDLY", "ASSIGN"):
@@ -190,16 +230,32 @@ class _Module:
                     return True
         return False
 
-    def _default(self, block: dict, case: dict, var: str) -> dict | None:
-        """The value a combinational block gives var before the case."""
+    def _default(self, stmts, case: dict, var: str) -> dict | None:
+        """The value the statements before the case give var."""
         found = None
-        for s in self._flat(block.get("stmtsp") or []):
-            if any(n is case for n in _walk(s)):
-                return found
-            if _assigns(s, var):
-                found = _one(s, "rhsp") if s.get("type") == "ASSIGN" \
+        for s in self._flat(stmts or []):
+            if _holds([s], case):
+                inner = [self._default(x, case, var)
+                         for x in _lists(s) if _holds(x, case)]
+                return inner[0] if inner and inner[0] is not None else found
+            if self.writes(s, var):
+                found = _one(s, "rhsp") \
+                    if s.get("type") in ("ASSIGN", "ASSIGNDLY") \
                     and _var(_one(s, "lhsp")) == var else {}
         return found
+
+    def _written_after(self, stmts, case: dict, var: str) -> bool:
+        """Can a statement after the case replace what the case gave var?"""
+        past = False
+        for s in self._flat(stmts or []):
+            if past and self.writes(s, var):
+                return True
+            if _holds([s], case):
+                past = True
+                if any(self._written_after(x, case, var)
+                       for x in _lists(s) if _holds(x, case)):
+                    return True
+        return False
 
     def _value_leaves(self, rhs: dict, key) -> list[tuple]:
         if rhs.get("type") == "COND":
@@ -213,35 +269,55 @@ class _Module:
             return out
         return [(rhs, key, ())]
 
-    def _names(self, case: dict) -> dict[int, str]:
+    def _consts(self, case: dict, var: str) -> list[dict]:
+        """The constants that are states: the case's labels, then every
+        constant the module assigns to var. Another constant in the case's
+        body (a count, a limit) is not one."""
+        labels = [c for i in case.get("itemsp") or []
+                  for c in i.get("condsp") or []]
+        given = [t for blk in self.always for n in _walk(blk)
+                 if n.get("type") in ("ASSIGN", "ASSIGNDLY")
+                 and _var(_one(n, "lhsp")) == var
+                 for t, _, _ in self._value_leaves(_one(n, "rhsp"), None)]
+        return [n for n in labels + given if _value(n) is not None]
+
+    def _names(self, case: dict, consts: list[dict]) -> dict[int, str]:
         """{value: state name}, as Verilator's fsm points name them."""
         out = {}
-        dt = self.idx.get(_one(case, "exprp").get("dtypep"), {})
+        dt = self.idx.get(_chosen(case).get("dtypep"), {})
         while dt.get("type") == "REFDTYPE" and dt.get("refDTypep") in self.idx:
             dt = self.idx[dt["refDTypep"]]
         if dt.get("type") == "ENUMDTYPE":
             for item in dt.get("itemsp") or []:
                 out[_value(_one(item, "valuep"))] = item["name"]
-        for n in _walk(case):
-            if n.get("type") == "CONST" and n.get("origParamName"):
+        for n in consts:
+            if n.get("origParamName"):
                 out.setdefault(_value(n), n["origParamName"])
         return out
 
     def _cases(self, block: dict, var: str, target: str) -> list[dict]:
         return [n for n in _walk(block) if n.get("type") == "CASE"
-                and _var(_one(n, "exprp")) == var and _assigns(n, target)]
+                and _var(_chosen(n)) == var
+                and self.writes(n, target)]
+
+    def registers(self) -> list[str]:
+        """The variables some `case` chooses on."""
+        return sorted({_var(_chosen(n)) for n in _walk(self.node)
+                       if n.get("type") == "CASE"} - {None})
 
     def fsm(self, var: str) -> dict | None:
-        """{"clock": (edge, name) | None, "next": nxt | None, "names",
-        "items": [(state values or None for default, leaves)]}, or None
-        when no `case` on var decides its next value."""
+        """{"clock": (edge, name), "next": nxt | None, "names", "values":
+        the states, "after": is var written after the case, "at": {state or
+        None for default: (file, line, column)}, "items": [(state values or
+        None for default, leaves)]}, or None when no single `case` on var
+        decides its next value."""
         if var not in self.vars:
             return None
         for blk in self.always:
             senses = [n for n in _walk(_one(blk, "sentreep"))
                       if n.get("type") == "SENITEM"]
             if not any(s.get("edgeType") in ("POS", "NEG") for s in senses) \
-                    or not _assigns(blk, var):
+                    or not self.writes(blk, var):
                 continue
             nxt, home, cases = None, blk, self._cases(blk, var, var)
             if not cases:
@@ -258,22 +334,31 @@ class _Module:
             if len(cases) != 1:
                 return None
             # what a path that writes nothing leaves as the next state
-            rest = self._default(home, cases[0], nxt) if nxt else None
-            items = []
+            rest = self._default(home.get("stmtsp"), cases[0], nxt or var)
+            if not nxt and rest is not None and _value(rest) is None:
+                rest = None             # a flush, not a default
+            items, at = [], {}
             for item in cases[0].get("itemsp") or []:
                 conds = [_value(c) for c in item.get("condsp") or []]
                 if None in conds:
                     return None
                 leaves = self._branch(item.get("stmtsp"), nxt or var)
                 if rest is not None and not self._always_assigns(
-                        item.get("stmtsp"), nxt):
-                    leaves.append((rest, None, ()))
+                        item.get("stmtsp"), nxt or var):
+                    leaves.append((rest, WATCH, ()))
                 items.append((conds or None, leaves))
+                at.update((c, self.at(item)) for c in conds or [None])
+            consts = self._consts(cases[0], nxt or var) \
+                + (self._consts(cases[0], var) if nxt else [])
             first = senses[0]
             return {"clock": (first["edgeType"],
                               _var(_one(first, "sensp")) or ""),
-                    "var": var, "next": nxt, "names": self._names(cases[0]),
-                    "items": items}
+                    "var": var, "next": nxt,
+                    "names": self._names(cases[0], consts),
+                    "values": {_value(c) for c in consts},
+                    "after": self._written_after(
+                        home.get("stmtsp"), cases[0], nxt or var),
+                    "at": at, "items": items}
         return None
 
 
@@ -318,20 +403,17 @@ class Design:
                 else:
                     stack += _kids(n)
 
-    def two_block(self) -> list[dict]:
-        """The two-block FSMs whose jumps a cover module can watch, one per
-        source module and state register: {"module", "var", "next",
-        "clock", "arcs": {(from, to)}}."""
+    def watchable(self) -> list[dict]:
+        """The FSMs whose jumps a bound cover module can watch, one per
+        source module and state register: {"module", "var", "next" (None for
+        a one-block FSM), "clock", "arcs": {(from, to)}}."""
         out: dict[tuple, dict] = {}
         for name, mod in sorted(self.modules.items()):
-            regs = {_var(_one(n, "exprp")) for n in _walk(mod.node)
-                    if n.get("type") == "CASE"} - {None}
-            for var in sorted(regs):
+            for var in mod.registers():
                 f = mod.fsm(var)
-                if not f or not f["next"] or not all(
-                        IDENT_RE.match(x) for x in (
-                            self.origin[name], var, f["next"],
-                            f["clock"][1])):
+                if not f or not all(IDENT_RE.match(x) for x in (
+                        self.origin[name], var, f["next"] or var,
+                        f["clock"][1])):
                     continue
                 row = out.setdefault((self.origin[name], var), {
                     "module": self.origin[name], "var": var,
@@ -340,10 +422,10 @@ class Design:
         return [r for r in out.values() if r["arcs"]]
 
     def add_arcs(self, points: list[dict],
-                 branches: dict[tuple, int]) -> tuple[list[dict], set, set]:
-        """For each state register Verilator found an FSM on: (points of the
-        jumps it did not extract, {(register, state)} this tree accounts
-        for, {(register, state)} with a jump nothing can count).
+                 branches: dict[tuple, int]) -> tuple[list[dict], set, dict]:
+        """For each state register: (points of the jumps Verilator did not
+        extract, {(register, state)} this tree accounts for, {(register,
+        state): (file, line)} with a jump nothing can count).
         branches is {(module, file, line, column): count}."""
         states: dict[str, dict[str, dict]] = {}
         have: dict[str, set] = {}
@@ -357,34 +439,37 @@ class Design:
             if p["kind"] == "user" and Path(p["file"]).name == ARC_FILE:
                 watched[p["label"]] = watched.get(p["label"], 0) + p["count"]
         extra: list[dict] = []
-        seen, unclear = set(), set()
-        for full, found in states.items():
-            path, _, var = full.rpartition(".")
-            mod = self.hier.get(path) or self.hier.get(
-                re.sub(r"\[\d+\]", "", path))    # an array of instances
+        seen: set = set()
+        unclear: dict[tuple, tuple] = {}
+        for full, path, var, mod in self._machines(states):
             f = mod.fsm(var) if mod else None
             if not f:
                 continue
+            found = states.get(full, {})
             names = dict(f["names"])
             for label in found:        # a state written as a plain number
                 m = CONST_RE.match(label)
                 if m:
                     names[int(m.group(1), 16)] = label
             arcs, lost = _arcs(f)
+            if not found and lost:
+                continue               # a counter, as far as anyone can tell
             seen |= {(full, s) for s in found}
-            unclear |= {(full, names.get(s, str(s))) for s in lost}
+            where = {s: f["at"].get(s, f["at"].get(None))[:2]
+                     for s in {*lost, *(a for a, _ in arcs)}}
+            for s in lost:
+                unclear[full, names.get(s, str(s))] = where[s]
             for (src, dst), ways in sorted(arcs.items()):
                 a, b = names.get(src, str(src)), names.get(dst, str(dst))
                 if (a, b) in have.get(full, ()):
                     continue
-                if f["next"]:
-                    count = watched.get(_label(
-                        self.origin[mod.name], var, src, dst)) \
-                        if mod.whole else None
-                else:
-                    count = _taken(ways, branches, mod.name)
+                count = watched.get(_label(
+                    self.origin[mod.name], var, src, dst)) \
+                    if mod.whole else None
+                if not f["next"]:
+                    count = _taken(f, src, ways, branches, mod.name, count)
                 if count is None:
-                    unclear.add((full, a))
+                    unclear[full, a] = where[src]
                     continue
                 name, line, _ = mod.at(ways[0][0])
                 extra.append({
@@ -393,6 +478,20 @@ class Design:
                     "var": full, "from": a, "to": b, "reset": False,
                     "hier": path})
         return extra, seen, unclear
+
+    def _machines(self, found) -> list[tuple]:
+        """(full name, path, register, scope) of the state registers
+        Verilator found, then of every other one a `case` chooses on."""
+        out, done = [], set()
+        for full in found:
+            path, _, var = full.rpartition(".")
+            bare = re.sub(r"\[\d+\]", "", path)    # an array of instances
+            at = path if path in self.hier else bare
+            out.append((full, path, var, self.hier.get(at)))
+            done.add((at, var))
+        return out + [(f"{path}.{var}", path, var, mod)
+                      for path, mod in sorted(self.hier.items())
+                      for var in mod.registers() if (path, var) not in done]
 
 
 def _instance(var: str) -> str:
@@ -414,32 +513,38 @@ def _count(branches: dict, module: str, key: tuple | None) -> int | None:
         here[0] if here[1] is None else here[1]
 
 
-def _taken(ways: list[tuple], branches: dict, module: str) -> int | None:
+def _taken(f: dict, src: int, ways: list[tuple], branches: dict,
+           module: str, watched: int | None) -> int | None:
     """How often a one-block jump was taken, over every branch that makes
     it. A later write in the same pass replaces an earlier one, so its count
-    comes off: the result is exact, or too low when two later writes run
-    together, and never too high."""
+    comes off: exact, or too low when two later writes run together. watched
+    is how often the register itself made the jump. Without it (a generate
+    block, which nothing can be bound into) a branch two states share and a
+    case with a write after it have no count."""
+    if watched is None and (f["after"] or any(
+            src not in (conds or ()) or len(conds) > 1
+            for conds, leaves in f["items"]
+            if any(leaf is w for leaf in leaves for w in ways))):
+        return None
     total = 0
     for _, key, over in ways:
+        if key is WATCH:
+            return watched
         counts = [_count(branches, module, k) for k in (key, *over)]
         if None in counts:
             return None
         total += max(0, counts[0] - sum(counts[1:]))
-    return total
+    return total if watched is None else min(total, watched)
 
 
 def _arcs(f: dict) -> tuple[dict, set[int]]:
     """({(from, to): [(target node, counter, later counters)]}, states with
     a target that is not a constant). Staying in a state is no jump."""
-    values = set(f["names"]) - {None}
-    for conds, leaves in f["items"]:
-        values |= set(conds or ())
-        values |= {_value(t) for t, _, _ in leaves} - {None}
     named = {v for conds, _ in f["items"] for v in conds or ()}
     arcs: dict[tuple, list] = {}
     unclear: set[int] = set()
     for conds, leaves in f["items"]:
-        for src in (conds if conds is not None else values - named):
+        for src in (conds if conds is not None else f["values"] - named):
             for leaf in leaves:
                 dst = _value(leaf[0])
                 if dst is None:
@@ -451,16 +556,18 @@ def _arcs(f: dict) -> tuple[dict, set[int]]:
 
 
 def bind_source(fsms: list[dict]) -> str:
-    """SystemVerilog that watches the jumps of two-block FSMs: a cover is
-    hit when the register went F->T on a clock edge the design had asked
-    for T on, so a reset out of F is not taken for a jump."""
+    """SystemVerilog that watches the jumps of these FSMs: a cover is hit
+    when the register went F->T on a clock edge. In a two-block FSM the next
+    state must have been T as well, so a reset out of F is only taken for a
+    jump when F was about to jump there anyway."""
     out = []
     for f in fsms:
         name = f"{ARC_PREFIX}_{f['module']}_{f['var']}"
         edge = {"POS": "posedge", "NEG": "negedge"}[f["clock"][0]]
+        want = "want == W'({b}) && " if f["next"] else ""
         covers = "".join(
             f"    {_label(f['module'], f['var'], a, b)}: cover (was == W'({a}) "
-            f"&& want == W'({b}) && st == W'({b}));\n"
+            f"&& {want.format(b=b)}st == W'({b}));\n"
             for a, b in sorted(f["arcs"]))
         out.append(
             f"module {name} #(parameter W = 1)\n"
@@ -472,5 +579,5 @@ def bind_source(fsms: list[dict]) -> str:
             f"bind {f['module']} {name} #(.W($bits({f['var']}))) "
             f"{_instance(f['var'])}\n"
             f"  (.clk({f['clock'][1]}), .st({f['var']}), "
-            f".nx({f['next']}));\n")
+            f".nx({f['next'] or f['var']}));\n")
     return "".join(out)

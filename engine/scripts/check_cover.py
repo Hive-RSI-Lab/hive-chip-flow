@@ -597,12 +597,12 @@ def run(argv=None):
     design = read_design(ws, top, sources + cover_sources)
     arcs_file = ws / ARC_REL
     arcs_file.unlink(missing_ok=True)
-    two_block = design.two_block()
-    if two_block:
-        arcs_file.write_text(fsmlib.bind_source(two_block), encoding="utf-8")
+    watch = design.watchable()
+    if watch:
+        arcs_file.write_text(fsmlib.bind_source(watch), encoding="utf-8")
     (info_path, holdout_dat), verilator_cost = timed(
         run_coverage, ws, top, sources, seed,
-        cover_sources + ([arcs_file] if two_block else []),
+        cover_sources + ([arcs_file] if watch else []),
         holdout_seed)
     per_file = parse_info(info_path)
     rtl_names = {f.name for f in sources}
@@ -723,13 +723,13 @@ def count_coverage(per_file: dict[str, dict], rtl_names: set[str],
 def count_fsm_expr(points: list[dict], rtl_names: set[str],
                    excludes: dict[str, dict], fsm_min: float,
                    expr_min: float, seen: set = frozenset(),
-                   unclear: set = frozenset()) -> tuple[list[dict], dict]:
+                   unclear: dict | None = None) -> tuple[list[dict], dict]:
     """fsm and expr counts over parse_dat()'s points, pure like
     count_coverage(). A design with no state machine (or no logical
     expression) has nothing to miss there: its pct is null and its
-    threshold does not apply. seen and unclear are fsmlib's (register,
-    state) sets: states whose jumps are all accounted for, and states with
-    a jump nothing can count."""
+    threshold does not apply. seen and unclear are fsmlib's: the (register,
+    state) pairs whose jumps are all accounted for, and {(register, state):
+    (file, line)} with a jump nothing can count."""
     tally = {"fsm": [0, 0], "expr": [0, 0]}  # [covered, total]
     missed = {"fsm": [], "expr": []}
     violations = []
@@ -765,6 +765,10 @@ def count_fsm_expr(points: list[dict], rtl_names: set[str],
             f"{name}:{p['line']} {what} by tb/", "verilator",
             line=p["line"], label=p["label"]))
 
+    unclear = unclear or {}
+    for (var, state), (name, line) in unclear.items():
+        if name in rtl_names:       # one Verilator names otherwise, or not
+            states.setdefault((name, var), {}).setdefault(state, line)
     for (name, var), found in sorted(states.items()):
         blind = sorted(s for s in found
                        if s != "ANY" and (

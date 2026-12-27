@@ -385,6 +385,86 @@ def test_uncountable_transition_fails_until_excluded_with_a_reason(
     assert gate.evaluate("cover", _cover_gate_row(), out)["status"] == "pass"
 
 
+# four ways a jump can look taken, or be left out, when it is not. The suite
+# never raises stop, and raises go halfway.
+RTL_FSM_FOUR = """\
+module top (input wire clk, input wire rst, input wire go, input wire stop,
+            output reg [1:0] a, output reg [1:0] b, output reg [1:0] c,
+            output reg [1:0] d, output reg [1:0] n);
+  localparam IDLE = 2'd0, RUN = 2'd1, DONE = 2'd2, HOLD = 2'd3;
+  localparam [1:0] STEP = 2'd1;
+  localparam WAIT = 0, WORK = 1, OVER = 2;
+  always @(posedge clk)
+    if (rst) a <= IDLE;
+    else case (a)
+      IDLE: a <= RUN;
+      RUN: a <= DONE;
+      DONE, HOLD: if (go) a <= IDLE;
+    endcase
+  always @(posedge clk)
+    if (rst) b <= IDLE;
+    else begin
+      case (b)
+        IDLE: b <= RUN;
+        RUN: b <= DONE;
+        DONE: if (go) b <= HOLD; else b <= IDLE;
+        HOLD: b <= IDLE;
+      endcase
+      if (b == DONE && go) b <= IDLE;
+    end
+  task leave(input [1:0] s); c <= s; endtask
+  always @(posedge clk)
+    if (rst) c <= IDLE;
+    else case (c)
+      IDLE: c <= RUN;
+      RUN: if (stop) leave(IDLE); else leave(DONE);
+      DONE: c <= IDLE;
+      default: ;
+    endcase
+  always @(posedge clk)
+    if (rst) begin d <= WAIT; n <= 0; end
+    else case (d)
+      WAIT: begin n <= STEP; d <= WORK; end
+      WORK: if (stop) d <= WAIT; else begin n <= n + STEP; d <= OVER; end
+      OVER: d <= WAIT;
+      default: ;
+    endcase
+endmodule
+"""
+TB_FSM_FOUR = """\
+import cocotb
+from cocotb.clock import Clock
+from cocotb.triggers import ClockCycles
+
+@cocotb.test()
+async def test_runs(dut):
+    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
+    dut.go.value, dut.stop.value, dut.rst.value = 0, 0, 1
+    await ClockCycles(dut.clk, 2)
+    dut.rst.value = 0
+    await ClockCycles(dut.clk, 12)
+    dut.go.value = 1
+    await ClockCycles(dut.clk, 12)
+"""
+
+
+@pytest.mark.slow
+def test_a_jump_only_the_source_text_made_is_not_counted(tmp_path, capsys):
+    _, out, status = _cover(tmp_path, capsys, RTL_FSM_FOUR, TB_FSM_FOUR)
+    missed = {v["label"] for v in out["violations"]
+              if v["kind"] == "fsm_arc_not_covered"}
+    assert {
+        "top.a::HOLD->IDLE",      # DONE's branch, shared with HOLD
+        "top.b::DONE->HOLD",      # the write after the case wins
+        "top.d::WORK->WAIT",      # unsized names: Verilator finds no fsm
+    } <= missed, out
+    assert not any("STEP" in x for x in missed), missed
+    blind = {v["fsm"]: v["states"] for v in out["violations"]
+             if v["kind"] == "fsm_arcs_not_seen"}
+    assert blind == {"top.c": ["RUN"]}
+    assert status == "fail"
+
+
 @pytest.mark.slow
 def test_same_fsm_as_one_choice_per_state_passes(tmp_path, capsys):
     ws = make_ws(tmp_path, RTL_FSM_CASE)
@@ -500,10 +580,11 @@ def test_only_an_uncountable_state_is_blind_once_the_tree_is_read():
     pts = _blind_fsm(4)
     every = {("top.s", x) for x in "ABCD"}
     v, _ = check_cover.count_fsm_expr(pts, {"top.v"}, NO_EXCLUDES, 100.0,
-                                      90.0, every, set())
+                                      90.0, every, {})
     assert v == []
     v, _ = check_cover.count_fsm_expr(pts, {"top.v"}, NO_EXCLUDES, 100.0,
-                                      90.0, every, {("top.s", "C")})
+                                      90.0, every,
+                                      {("top.s", "C"): ("top.v", 3)})
     assert [(x["kind"], x["severity"], x["states"]) for x in v] == [
         ("fsm_arcs_not_seen", "error", ["C"])]
 
@@ -527,13 +608,30 @@ def test_a_jump_is_counted_on_its_own_side_and_less_what_replaced_it():
          ("m", "t.v", 8, 5): 1}                          # an if alone
     taken, other = ("t.v", 7, 9, 0), ("t.v", 7, 9, 1)
     lone = ("t.v", 8, 5, 0)
-    assert fsmlib._taken([({}, taken, ())], n, "m") == 6
-    assert fsmlib._taken([({}, other, ())], n, "m") == 2
-    assert fsmlib._taken([({}, taken, (lone,))], n, "m") == 5
-    assert fsmlib._taken([({}, taken, ()), ({}, lone, ())], n, "m") == 7
+    f = {"after": False, "items": []}
+
+    def count(ways, watched=99):
+        return fsmlib._taken(f, 0, ways, n, "m", watched)
+    assert count([({}, taken, ())]) == 6
+    assert count([({}, other, ())]) == 2
+    assert count([({}, taken, (lone,))]) == 5
+    assert count([({}, taken, ()), ({}, lone, ())]) == 7
+    # the branch ran, but the register never made the jump
+    assert count([({}, taken, ())], 0) == 0
     # no counter, or one the run did not write: unknown, never zero
-    assert fsmlib._taken([({}, None, ())], n, "m") is None
-    assert fsmlib._taken([({}, ("t.v", 99, 1, 0), ())], n, "m") is None
+    assert count([({}, None, ())]) is None
+    assert count([({}, ("t.v", 99, 1, 0), ())]) is None
+
+
+def test_an_unwatched_jump_counts_only_from_a_branch_of_its_own():
+    import fsmlib
+    n, way = {("m", "t.v", 7, 9): 6}, ({}, ("t.v", 7, 9, 0), ())
+    own = {"after": False, "items": [([0], [way]), ([1], [])]}
+    assert fsmlib._taken(own, 0, [way], n, "m", None) == 6
+    for f in ({"after": False, "items": [([0, 1], [way])]},
+              {"after": False, "items": [(None, [way])]},
+              {**own, "after": True}):
+        assert fsmlib._taken(f, 0, [way], n, "m", None) is None
 
 
 def _blind_fsm(n_blind):
