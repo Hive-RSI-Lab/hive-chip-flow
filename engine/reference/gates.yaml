@@ -293,7 +293,7 @@ gates:
     glsim:
       phase: P6
       tool: glsim
-      strength: 0
+      strength: 1
       fail_severities: [error]
       max_count: 0
       fault: >-
@@ -301,7 +301,8 @@ gates:
         exposes
       description: >-
         Every test passes both ways: functional, and with SDF at the nominal,
-        ff and ss corners.
+        ff and ss corners, where a flop's async clear takes the time OpenSTA
+        gives it.
     lec:
       phase: P6
       tool: lec

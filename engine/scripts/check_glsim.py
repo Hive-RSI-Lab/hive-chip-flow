@@ -36,6 +36,16 @@ hardened gate-level netlist, functional once and with SDF at three corners:
   times the bench clock (xmonlib.clock_verilog, #523), and one that runs
   faster than period_ns is `bench_clock_faster_than_spec`, once per run.
 
+Each sdf pass also needs the time a flop takes to clear. LibreLane writes
+its SDF with OpenSTA's preset/clear arcs off, OpenSTA's default, so every
+RN -> Q and SETN -> Q in it is 0.000 and a slow or rippling async clear
+looked instant. The gate has OpenSTA time those arcs on the same netlist,
+SPEF and SDC at the pass's corner, and fills only the zero IOPATHs of its
+own copy (fill_zero_arcs). One still zero after that is a CheckError. The
+report's `sdf.corners[*].clear_arcs` holds how many were filled and the
+slowest. The timing gate leaves these arcs off too, so this gate, against
+the tb, is the only one that sees how long a reset takes to clear a flop.
+
 The harness (`ttlib.generate_glsim_harness`) is the tt_pins map read in
 reverse: a module named exactly spec['top'], the original RTL's own port
 list, wrapping the hardened `tt_um_<top>` netlist - so tb/*.py drives and
@@ -126,6 +136,15 @@ ZERO_INTERCONNECT_RE = re.compile(
     r"(?:\s+\(\s*0(?:\.0*)?(?::0(?:\.0*)?){0,2}\s*\))+\s*\)\s*$")
 UNSUPPORTED_PATH_RE = re.compile(
     r"^(\S+?):(\d+): sorry: ifnone with an edge-sensitive path is not supported")
+# An IOPATH line of either writer: LibreLane's OpenSTA fills all three slots
+# of a triple, `()` is an edge the arc does not have. SDF_VALUE_RE is one
+# value; IOPATH_RE's group 1 is all that names the arc (the COND, if any, and
+# its pins).
+SDF_VALUE_RE = re.compile(r"\(([-\d.]*(?::[-\d.]*){0,2})\)")
+IOPATH_RE = re.compile(
+    r"^\s*((?:\(COND\s.*?\s)?\(IOPATH\s+\S+\s+\S+)"
+    r"((?:\s+\([-\d.:]*\))+)\s*\)+\s*$")
+CLEAR_ARCS_TIMEOUT_S = 600.0
 # An SDF error is attributed by the SDF file and line Icarus names, never by
 # the instance at the end of its text: cocotb's stdout shares the sim log
 # and can tear a line anywhere after that. The text is only checked to be
@@ -274,6 +293,106 @@ def sdf_for_icarus(src: Path, dest: Path,
     return dropped
 
 
+def _values(text: str) -> list[float]:
+    """The delays on an IOPATH line, one per edge it has."""
+    return [max(float(x) for x in v.split(":") if x)
+            for v in SDF_VALUE_RE.findall(text) if v.strip(":")]
+
+
+def sdf_iopaths(lines: list[str]):
+    """(line index, instance, arc, value text) of every IOPATH, the arc and
+    instance without escapes so two OpenSTA versions compare."""
+    inst = ""
+    for i, line in enumerate(lines):
+        m = INSTANCE_RE.search(line)
+        if m:
+            inst = m.group(1).replace("\\", "")
+        if "IOPATH" not in line:
+            continue
+        m = IOPATH_RE.match(line)
+        if not m:
+            raise CheckError(f"cannot read the SDF's line {i + 1}: "
+                             f"{line.strip()}")
+        yield i, inst, " ".join(m.group(1).split()), m.group(2)
+
+
+def has_zero_arcs(sdf_text: str) -> bool:
+    """Whether any IOPATH has an edge at zero delay."""
+    return any(0.0 in _values(v)
+               for _i, _inst, _arc, v in sdf_iopaths(sdf_text.splitlines()))
+
+
+def fill_zero_arcs(sdf_text: str, timed_text: str) -> tuple[str, dict]:
+    """sdf_text with each IOPATH that has a zero edge given timed_text's
+    values for the same arc of the same instance, and the facts for the
+    report. CheckError when one has no counterpart or is zero there too: a
+    cell never switches in no time, so the pass would prove nothing about it."""
+    lines = sdf_text.splitlines()
+    timed = {(inst, arc): v
+             for _i, inst, arc, v in sdf_iopaths(timed_text.splitlines())}
+    filled, left = [], []
+    for i, inst, arc, values in list(sdf_iopaths(lines)):
+        if 0.0 not in _values(values):
+            continue
+        new = timed.get((inst, arc))
+        pins = " -> ".join(arc.split()[-2:])
+        if new is None or 0.0 in _values(new) or not _values(new):
+            left.append(f"{inst} {pins}")
+            continue
+        lines[i] = lines[i].replace(values, new)
+        filled.append((max(_values(new)), inst, pins))
+    if left:
+        raise CheckError(
+            f"{len(left)} cell arc(s) still have zero delay after OpenSTA "
+            f"timed the preset/clear arcs, first {left[0]}: the pass would "
+            "simulate them as instant")
+    worst = max(filled, default=None)
+    return "\n".join(lines) + "\n", {
+        "filled": len(filled),
+        "slowest": worst and {"instance": worst[1], "arc": worst[2],
+                              "delay_ns": worst[0]}}
+
+
+def time_clear_arcs(final_dir: Path, dut_module: str, corner: str,
+                    pdk_root: Path, work_dir: Path) -> str:
+    """The SDF OpenSTA writes for the hardened design at corner with its
+    preset/clear arcs on. Scratch goes under work_dir (log/), never harden/,
+    which is hashed for freshness."""
+    bucket = corner.split("_", 1)[0]
+    lib = ttlib.stdcell_liberty_path(corner, pdk_root)
+    nl = final_dir / "nl" / f"{dut_module}.nl.v"
+    sdc = final_dir / "sdc" / f"{dut_module}.sdc"
+    spef = final_dir / "spef" / bucket / f"{dut_module}.{bucket}.spef"
+    for label, p in (("liberty", lib), ("netlist", nl), ("sdc", sdc),
+                     ("spef", spef)):
+        if not p.is_file():
+            raise CheckError(f"corner {corner}: no {label} at {p}, needed to "
+                             "time the flops' preset/clear arcs")
+    out = work_dir / f"clear_arcs_{corner}.sdf"
+    tcl = work_dir / f"clear_arcs_{corner}.tcl"
+    tcl.write_text(
+        f"read_liberty {{{lib}}}\nread_verilog {{{nl}}}\n"
+        f"link_design {dut_module}\nread_sdc {{{sdc}}}\n"
+        f"read_spef {{{spef}}}\n"
+        "set sta_preset_clear_arcs_enabled 1\n"
+        f"write_sdf -include_typ -divider . {{{out}}}\nexit\n",
+        encoding="utf-8")
+    try:
+        proc = checklib.run_tool(
+            [str(EDA_BIN), "sta", "-no_splash", "-exit", str(tcl)],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True,
+            encoding="utf-8", errors="replace", wall=CLEAR_ARCS_TIMEOUT_S)
+    except subprocess.TimeoutExpired as exc:
+        raise CheckError(f"corner {corner}: eda sta "
+                         f"{checklib.timeout_why(exc)}") from exc
+    log = (proc.stdout or "") + (proc.stderr or "")
+    if proc.returncode != 0 or "Error:" in log or not out.is_file():
+        raise CheckError(f"corner {corner}: eda sta did not time the "
+                         f"preset/clear arcs (exit {proc.returncode}): "
+                         f"{log[-1500:]}")
+    return out.read_text(encoding="utf-8", errors="replace")
+
+
 def unsupported_cells(build_log_text: str) -> set[str]:
     """Cell modules whose specify paths Icarus refused at build time, from
     the "sorry: ifnone ..." lines' file:line mapped to the enclosing
@@ -405,7 +524,7 @@ def run_pass(name: str, ws: Path, spec: dict, final_dir: Path,
             cell_sources: list[Path], build_dir: Path,
             functional: bool, sdf: Path | None,
             delay_selection: str = "typ",
-            seed: int | None = None) -> dict:
+            seed: int | None = None, pdk_root: Path | None = None) -> dict:
     top = spec["top"]
     dut_module = ttlib.wrapper_name(spec)
     nl = (final_dir / "nl" / f"{dut_module}.nl.v" if sdf is not None
@@ -415,9 +534,16 @@ def run_pass(name: str, ws: Path, spec: dict, final_dir: Path,
                          "gate run?")
     harness = build_dir / f"{top}_glsim_{name}.v"
     dropped, renames = 0, {}
+    clear_arcs = {"filled": 0, "slowest": None}
     if sdf is not None:
         icarus_sdf = build_dir / f"{name}_icarus.sdf"
         icarus_nl = build_dir / f"{name}_icarus.nl.v"
+        text = sdf.read_text(encoding="utf-8", errors="replace")
+        if has_zero_arcs(text):
+            text, clear_arcs = fill_zero_arcs(text, time_clear_arcs(
+                final_dir, dut_module, sdf.parent.name, pdk_root, build_dir))
+            sdf = build_dir / f"{name}_filled.sdf"
+            sdf.write_text(text, encoding="utf-8")
         renames = escaped_dot_renames(
             sdf.read_text(encoding="utf-8", errors="replace"),
             nl.read_text(encoding="utf-8", errors="replace"))
@@ -478,7 +604,8 @@ def run_pass(name: str, ws: Path, spec: dict, final_dir: Path,
                          f"{results_xml}")
     notes = {"zero_interconnects_dropped": dropped,
              "sdf_unannotated": waived,
-             "instances_renamed": renames}
+             "instances_renamed": renames,
+             "clear_arcs": clear_arcs}
     notes["clock_findings"] = xmonlib.clock_findings(
         sim_log, "glsim", clkmon, glsim_pass=name)
     if sdf is not None:
@@ -538,7 +665,8 @@ def run(argv=None):
     ):
         results, sdf_notes = run_pass(name, ws, spec, final_dir, cell_sources,
                                       build_root, functional, sdf_path,
-                                      sel or "typ", seed=seed)
+                                      sel or "typ", seed=seed,
+                                      pdk_root=pdk_root)
         clock_found = sdf_notes.pop("clock_findings")
         if clock_found and not any(
                 v["kind"] == "bench_clock_faster_than_spec"
