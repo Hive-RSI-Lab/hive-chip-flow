@@ -48,7 +48,7 @@ from `coverage.dat` itself (copied to log/coverage.dat), because
 `--write-info` drops the state register's name and the reset mark from
 them:
   - fsm: every state Verilator found in each state machine and every
-    transition it extracted, `cover.fsm_min` (default 100%). Each missed
+    transition out of them, `cover.fsm_min` (default 100%). Each missed
     one is a `fsm_state_not_covered`/`fsm_arc_not_covered` finding, labeled
     as `coverage.dat` labels it (`top.state::RUN->IDLE`).
   - expr: every term of each logical expression that alone decides its
@@ -59,15 +59,19 @@ Verilator 5.052 extracts a transition only where a case item's whole body
 is one state assignment: a plain if/else of them, one ?:, or a lone
 `state <= X;`. An else-if chain, an if with no else, a nested case, or a
 begin block that also assigns another register hides that state's
-transitions, so the usual one-block FSM (state and datapath together) is
-blind. A state with no transition out of it other than reset is named in
-an info `fsm_arcs_not_seen` finding, so a missing count is never mistaken
-for coverage; line and branch coverage still see that code. It stays info
-(#524 found that making it an error would fail the riscv reference, whose
-control FSM is that ordinary style). The same `rtl/cover_exclude.yaml`
-entry (`file`, `line`, `label`, `reason`) excludes one of these points; a
-blind state is excluded with its own state line and `label` the bare state
-name (`RUN`).
+transitions, so the usual one-block FSM (state and datapath together) used
+to pass its 100% floor with jumps nobody had counted. lib/fsmlib.py lists
+the hidden ones from Verilator's elaborated tree and counts them, by the
+branch counters or by a small cover module bound into this build
+(log/cover_fsm_arcs.sv, only for a two-block FSM). They join the fsm count
+like any other transition. A state with a transition even that cannot count
+(a next state that is not a constant, say) is a `fsm_arcs_not_seen` error,
+so a missing count is never mistaken for coverage. Making every state
+Verilator is blind to an error would fail ordinary RTL (#524: the riscv
+reference); counting them does not. The same `rtl/cover_exclude.yaml` entry
+(`file`, `line`, `label`, `reason`) excludes one of these points; an
+uncountable state is excluded with its own state line and `label` the bare
+state name (`RUN`).
 
 Requirement cover points (#80b): the build also takes `--coverage-user`,
 so every SV `cover property` and immediate `cover` is counted - in rtl/
@@ -112,6 +116,7 @@ every test inside one simulator process.
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import resource
 import shutil
@@ -126,6 +131,7 @@ REPO = ENGINE.parent
 sys.path.insert(0, str(ENGINE / "lib"))
 import checklib  # noqa: E402
 import cocotblib  # noqa: E402
+import fsmlib  # noqa: E402
 import speclib  # noqa: E402
 from checklib import CheckError  # noqa: E402
 
@@ -146,6 +152,15 @@ HOLDOUT_DAT_NAME = "log/coverage_holdout.dat"
 MERGED_DAT_NAME = "log/coverage_merged.dat"
 MERGED_INFO_NAME = "log/coverage_merged.info"
 EXCLUDE_REL = "rtl/cover_exclude.yaml"
+TREE_SUBDIR = "log/cover_tree"
+ARC_REL = f"log/{fsmlib.ARC_FILE}"
+COVER_ARGS = ["--coverage", "--coverage-line", "--coverage-toggle",
+              "--coverage-fsm", "--coverage-expr", "--coverage-user",
+              # a construct --coverage-fsm/-expr cannot model (a state
+              # reached only through `default`, say) is left uncounted, not
+              # a build failure: line and toggle still count it, and the
+              # lint gate owns warnings
+              "-Wno-COVERIGN"]
 COVER_DIR = "cover"  # bind files of SV cover points, Verilator cover only
 DEFAULT_LINE_MIN = 95.0
 DEFAULT_TOGGLE_MIN = 90.0
@@ -251,15 +266,7 @@ hashed artifact, like tb/)."""
                                   list(sources) + list(cover_sources or [])],
                         hdl_toplevel=top,
                         build_dir=str(build_dir), always=True,
-                        build_args=["--coverage", "--coverage-line",
-                                    "--coverage-toggle", "--coverage-fsm",
-                                    "--coverage-expr", "--coverage-user",
-                                    # a construct --coverage-fsm/-expr cannot
-                                    # model (a state reached only through
-                                    # `default`, say) is left uncounted, not a
-                                    # build failure: line and toggle still
-                                    # count it, and the lint gate owns warnings
-                                    "-Wno-COVERIGN"], log_file=log_file)
+                        build_args=COVER_ARGS, log_file=log_file)
             # A failing cocotb TEST is never this gate's concern (that is
             # `sim`'s job) - only coverage is, and coverage.dat is written
             # regardless of whether the test's own assertions held. No
@@ -324,6 +331,33 @@ hashed artifact, like tb/)."""
         coverage_dat.unlink(missing_ok=True)
 
 
+def read_design(ws: Path, top: str, sources: list[Path]) -> fsmlib.Design:
+    """The tree Verilator elaborates for the coverage build (same sources
+    and coverage flags, no compile), for the FSM jumps its own fsm coverage
+    leaves out."""
+    tree_dir = ws / TREE_SUBDIR
+    shutil.rmtree(tree_dir, ignore_errors=True)
+    tree_dir.mkdir(parents=True)
+    try:
+        proc = checklib.run_tool(
+            [str(EDA_BIN), "verilator", "--json-only", "-Wno-fatal",
+             *COVER_ARGS, "--Mdir", str(tree_dir), "--prefix", "Vtop",
+             "--top-module", top, *map(str, sources)],
+            cwd=str(ws), capture_output=True, text=True, encoding="utf-8",
+            errors="replace", wall=TIMEOUT_S)
+        tree = tree_dir / "Vtop.tree.json"
+        meta = tree_dir / "Vtop.tree.meta.json"
+        if proc.returncode != 0 or not (tree.is_file() and meta.is_file()):
+            raise CheckError("cocotb-over-verilator coverage run failed: "
+                             "verilator --json-only exited "
+                             f"{proc.returncode}: "
+                             f"{(proc.stderr or proc.stdout)[-2000:]}")
+        return fsmlib.Design(json.loads(tree.read_text(encoding="utf-8")),
+                             json.loads(meta.read_text(encoding="utf-8")))
+    finally:
+        shutil.rmtree(tree_dir, ignore_errors=True)
+
+
 def merge_coverage(ws: Path, dats: list[Path]) -> tuple[Path, Path]:
     """`verilator_coverage --write` the points of several coverage.dat
     files summed into log/coverage_merged.dat, then `--write-info` it to
@@ -343,13 +377,16 @@ def merge_coverage(ws: Path, dats: list[Path]) -> tuple[Path, Path]:
 
 def merged_counts(info_path: Path, dat_path: Path, rtl_names: set[str],
                   cover_names: set[str], excludes: dict[str, dict],
-                  requirements: list) -> dict:
+                  requirements: list,
+                  design: fsmlib.Design | None = None) -> dict:
     """Counts and percentages only over the tb+holdout merge: the
     findings are dropped, so no holdout point, label or test reaches the
     report, and the gate's verdict stays the tb-only one."""
     _, c = count_coverage(parse_info(info_path), rtl_names, excludes,
                           0.0, 0.0)
     points = parse_dat(dat_path)
+    if design is not None:
+        points += design.add_arcs(points, parse_branches(dat_path))[0]
     _, fe = count_fsm_expr(points, rtl_names, excludes, 0.0, 0.0)
     _, req = count_requirement_covers(points, rtl_names | cover_names,
                                       requirements)
@@ -476,6 +513,32 @@ def parse_info(info_path: Path) -> dict[str, dict]:
     return out
 
 
+def _dat_records(dat_path: Path):
+    """(keys, count) of each point in a Verilator coverage.dat."""
+    for raw in dat_path.read_text(encoding="utf-8",
+                                  errors="replace").splitlines():
+        m = DAT_RE.match(raw)
+        if m:
+            keys = {}
+            for part in m.group(1).split("\x01"):
+                k, sep, v = part.partition("\x02")
+                if sep:
+                    keys[k] = v
+            yield keys, int(m.group(2))
+
+
+def parse_branches(dat_path: Path) -> dict[tuple, int]:
+    """{(module, file, line, column): count} of the line and branch
+    points, over every instance of the module."""
+    out: dict[tuple, int] = {}
+    for k, count in _dat_records(dat_path):
+        page, _, module = k.get("page", "").partition("/")
+        if page in fsmlib.BRANCH_PAGES and k.keys() >= {"f", "l", "n"}:
+            key = (module, Path(k["f"]).name, int(k["l"]), int(k["n"]))
+            out[key] = out.get(key, 0) + count
+    return out
+
+
 def parse_dat(dat_path: Path) -> list[dict]:
     """The fsm, expr and user (SV cover) points of a Verilator coverage.dat:
     [{"kind" ("fsm_state"|"fsm_arc"|"expr"|"user"), "file", "line", "label",
@@ -484,22 +547,13 @@ def parse_dat(dat_path: Path) -> list[dict]:
     key (a cover's statement label), with a reset arc's `[reset]` mark
     kept; hier is the `h` key (`TOP.counter8.u_cov.WRAP`)."""
     points = []
-    for raw in dat_path.read_text(encoding="utf-8",
-                                  errors="replace").splitlines():
-        m = DAT_RE.match(raw)
-        if not m:
-            continue
-        keys = {}
-        for part in m.group(1).split("\x01"):
-            k, sep, v = part.partition("\x02")
-            if sep:
-                keys[k] = v
+    for keys, count in _dat_records(dat_path):
         kind = keys.get("t")
         if kind not in DAT_KINDS or "f" not in keys or "l" not in keys:
             continue
         points.append({
             "kind": kind, "file": keys["f"], "line": int(keys["l"]),
-            "label": keys.get("o", ""), "count": int(m.group(2)),
+            "label": keys.get("o", ""), "count": count,
             "var": keys.get("Fv"), "from": keys.get("Ff"),
             "to": keys.get("Ft"), "reset": keys.get("Fg") == "reset",
             "hier": keys.get("h", "")})
@@ -540,8 +594,16 @@ def run(argv=None):
     seed = cocotblib.sim_seed(spec, ws / "tb", args.seed)
     holdout_seed = cocotblib.sim_seed(spec, ws / HOLDOUT_SUBDIR, args.seed) \
         if (ws / HOLDOUT_SUBDIR).is_dir() else None
+    design = read_design(ws, top, sources + cover_sources)
+    arcs_file = ws / ARC_REL
+    arcs_file.unlink(missing_ok=True)
+    two_block = design.two_block()
+    if two_block:
+        arcs_file.write_text(fsmlib.bind_source(two_block), encoding="utf-8")
     (info_path, holdout_dat), verilator_cost = timed(
-        run_coverage, ws, top, sources, seed, cover_sources, holdout_seed)
+        run_coverage, ws, top, sources, seed,
+        cover_sources + ([arcs_file] if two_block else []),
+        holdout_seed)
     per_file = parse_info(info_path)
     rtl_names = {f.name for f in sources}
     cover_names = {f.name for f in cover_sources}
@@ -549,8 +611,11 @@ def run(argv=None):
     violations, counts = count_coverage(per_file, rtl_names, excludes,
                                         line_min, toggle_min)
     points = parse_dat(ws / DAT_NAME)
+    extra, seen, unclear = design.add_arcs(
+        points, parse_branches(ws / DAT_NAME))
+    points += extra
     more, fe_counts = count_fsm_expr(points, rtl_names, excludes, fsm_min,
-                                     expr_min)
+                                     expr_min, seen, unclear)
     violations += more
     more, req_counts = count_requirement_covers(
         points, rtl_names | cover_names, spec.get("requirements") or [])
@@ -562,7 +627,7 @@ def run(argv=None):
             ws, [ws / DAT_NAME, holdout_dat])
         merged = merged_counts(merged_info, merged_dat, rtl_names,
                                cover_names, excludes,
-                               spec.get("requirements") or [])
+                               spec.get("requirements") or [], design)
 
     icarus_xml, icarus_cost = timed(run_icarus, ws, top, sources, seed)
     diffs, per_test = simdiff({
@@ -657,11 +722,14 @@ def count_coverage(per_file: dict[str, dict], rtl_names: set[str],
 
 def count_fsm_expr(points: list[dict], rtl_names: set[str],
                    excludes: dict[str, dict], fsm_min: float,
-                   expr_min: float) -> tuple[list[dict], dict]:
+                   expr_min: float, seen: set = frozenset(),
+                   unclear: set = frozenset()) -> tuple[list[dict], dict]:
     """fsm and expr counts over parse_dat()'s points, pure like
     count_coverage(). A design with no state machine (or no logical
     expression) has nothing to miss there: its pct is null and its
-    threshold does not apply."""
+    threshold does not apply. seen and unclear are fsmlib's (register,
+    state) sets: states whose jumps are all accounted for, and states with
+    a jump nothing can count."""
     tally = {"fsm": [0, 0], "expr": [0, 0]}  # [covered, total]
     missed = {"fsm": [], "expr": []}
     violations = []
@@ -699,17 +767,21 @@ def count_fsm_expr(points: list[dict], rtl_names: set[str],
 
     for (name, var), found in sorted(states.items()):
         blind = sorted(s for s in found
-                       if s != "ANY" and s not in arcs_out.get((name, var), ())
+                       if s != "ANY" and (
+                           (var, s) in unclear
+                           or (var, s) not in seen
+                           and s not in arcs_out.get((name, var), ()))
                        and not excludes["toggle"].get((name, found[s], s)))
         if not blind:
             continue
         violations.append(checklib.violation(
-            "cover", "info", name, None, "fsm_arcs_not_seen", [],
-            f"{name}: Verilator extracted no transition out of state(s) "
-            f"{', '.join(blind)} of {var} (an else-if chain, an if with no "
-            "else, a nested case, or a begin block that also assigns "
-            "another register), so fsm coverage does not count them; line "
-            "and branch coverage still do",
+            "cover", "error", name, None, "fsm_arcs_not_seen", [],
+            f"{name}: the transitions out of state(s) {', '.join(blind)} of "
+            f"{var} cannot be counted (a next state that is not a constant, "
+            "or one not chosen by a single `case` on the register), so fsm "
+            "coverage says nothing about them; write them as constant "
+            "assignments in that case, or name each state in "
+            f"{EXCLUDE_REL} with a reason",
             "verilator", line=found[blind[0]], fsm=var, states=blind))
 
     out = {}
