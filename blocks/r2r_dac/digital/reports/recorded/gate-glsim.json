@@ -82,10 +82,11 @@
    "instances_renamed": {},
    "clear_arcs": {
     "filled": 10,
+    "tied": 0,
     "slowest": {
      "instance": "_625_",
      "arc": "RN -> Q",
-     "delay_ns": 0.387
+     "delay_ns": 0.388
     }
    },
    "timing_checks": "not simulated (Icarus: \"Timing checks are not supported\")",
@@ -109,10 +110,11 @@
      "instances_renamed": {},
      "clear_arcs": {
       "filled": 10,
+      "tied": 0,
       "slowest": {
        "instance": "_625_",
        "arc": "RN -> Q",
-       "delay_ns": 0.387
+       "delay_ns": 0.388
       }
      },
      "timing_checks": "not simulated (Icarus: \"Timing checks are not supported\")"
@@ -136,10 +138,11 @@
      "instances_renamed": {},
      "clear_arcs": {
       "filled": 10,
+      "tied": 0,
       "slowest": {
        "instance": "_625_",
        "arc": "RN -> Q",
-       "delay_ns": 0.228
+       "delay_ns": 0.229
       }
      },
      "timing_checks": "not simulated (Icarus: \"Timing checks are not supported\")"
@@ -163,10 +166,11 @@
      "instances_renamed": {},
      "clear_arcs": {
       "filled": 10,
+      "tied": 0,
       "slowest": {
        "instance": "_625_",
        "arc": "RN -> Q",
-       "delay_ns": 0.758
+       "delay_ns": 0.76
       }
      },
      "timing_checks": "not simulated (Icarus: \"Timing checks are not supported\")"
@@ -192,10 +196,10 @@
  },
  "strength_at_start": 1,
  "engine": {
-  "commit": "276e74c00995",
-  "tree": "3d36885b1593",
+  "commit": "d7156d758111",
+  "tree": "a9024b35c19a",
   "dirty": []
  },
- "recorded_ts": "2026-12-26T22:37:56",
- "attempts": 31
+ "recorded_ts": "2026-12-26T23:11:59",
+ "attempts": 32
 }
