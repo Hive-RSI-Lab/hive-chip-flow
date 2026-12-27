@@ -123,6 +123,28 @@ def _known(cond: dict, var: str, src: int) -> bool | None:
     return None
 
 
+def _unread(cond: dict, var: str) -> bool:
+    """Does a condition use var in a way _known() cannot tell?"""
+    if cond.get("type", "") in ("EQ", "EQCASE", "NEQ", "NEQCASE") \
+            and _known(cond, var, 0) is not None:
+        return False                    # known for one state, so for each
+    return _var(cond) == var or any(_unread(n, var) for n in _kids(cond))
+
+
+def _choices(rhs: dict, on: tuple = ()) -> list[tuple]:
+    """[(value, the (condition, side) pairs a ?: picks it by)]"""
+    if rhs.get("type") == "SEL" and _value(_one(rhs, "lsbp")) == 0 \
+            and _one(rhs, "fromp").get("type") == "COND":
+        rhs = _one(rhs, "fromp")        # unsized states cut to the register
+    if rhs.get("type") == "EXPRSTMT":
+        rhs = _one(rhs, "resultp")
+    if rhs.get("type") != "COND":
+        return [(rhs, on)]
+    c = _one(rhs, "condp")
+    return [x for k, side in (("thenp", True), ("elsep", False))
+            for x in _choices(_one(rhs, k), (*on, (c, side)))]
+
+
 def _value(node: dict) -> int | None:
     m = CONST_RE.match(node.get("name", "")) \
         if node.get("type") == "CONST" else None
@@ -391,7 +413,8 @@ class _Module:
 
     def _given(self, stmts, var: str, hidden: set[str]) -> list[tuple]:
         """Every assignment to var in a list: (target, the (condition, side)
-        pairs it hangs on, can each of those be written down)."""
+        pairs it hangs on, can each `if` of those be written down). The side
+        is None for the labels of a case, any of which may be the one."""
         out = []
         for s in self._flat(stmts or []):
             if not self.writes(s, var):
@@ -399,8 +422,7 @@ class _Module:
             kind = s.get("type")
             if kind in ("ASSIGN", "ASSIGNDLY") \
                     and _var(_one(s, "lhsp")) == var:
-                out += [(t, (), True) for t, _, _ in self._value_leaves(
-                    _one(s, "rhsp"), None, ("", 0))]
+                out += [(t, on, True) for t, on in _choices(_one(s, "rhsp"))]
             elif kind == "IF":
                 c = _one(s, "condp")
                 sure = self._render(c, hidden) is not None
@@ -408,7 +430,9 @@ class _Module:
                         for k, side in (("thensp", True), ("elsesp", False))
                         for t, on, ok in self._given(s.get(k), var, hidden)]
             elif kind == "CASE":
-                out += [(t, on, False) for x in _lists(s)
+                c = tuple((n, None) for i in s.get("itemsp") or []
+                          for n in i.get("condsp") or [])
+                out += [(t, (*c, *on), False) for x in _lists(s)
                         for t, on, _ in self._given(x, var, hidden)]
             else:
                 out.append(({}, (), False))
@@ -437,21 +461,24 @@ class _Module:
             else:
                 plain = s.get("type") in ("ASSIGN", "ASSIGNDLY")
                 out += [(t, on, past and ok) for t, on, ok in self._given(
-                    [s], var, hidden) if past or not plain]
+                    [s], var, hidden) if past or on or not plain]
         return out
 
     def _singled(self, writes: list[tuple], var: str,
                  values: set) -> set[int]:
         """The states a write outside the case is for, where its conditions
         read the register. One that only spares the state it goes to is a
-        flush."""
+        flush, and one that holds the register is no jump."""
         out = set()
         for t, on, _ in writes:
-            if not any(_var(n) == var for c, _ in on for n in _walk(c)):
+            if _var(t) == var or not any(
+                    _var(n) == var for c, _ in on for n in _walk(c)):
                 continue
             off = {v for v in values
-                   if any(_known(c, var, v) is (not side) for c, side in on)}
-            if not off or off - {_value(t)}:
+                   if any(side is not None and _known(c, var, v) is (not side)
+                          for c, side in on)}
+            if not off or off - {_value(t)} \
+                    or any(_unread(c, var) for c, _ in on):
                 out |= values - off - {_value(t)}
         return out
 
@@ -514,6 +541,13 @@ class _Module:
         return [n for n in _walk(block) if n.get("type") == "CASE"
                 and _var(_chosen(n)) == var
                 and self.writes(n, target)]
+
+    def params(self) -> dict[str, str]:
+        """{parameter: its value in this copy}, those that are not real."""
+        return {n["name"]: _one(n, "valuep")["name"]
+                for n in self.node.get("stmtsp") or []
+                if n.get("varType") == "GPARAM" and IDENT_RE.match(n["name"])
+                and _value(_one(n, "valuep")) is not None}
 
     def registers(self) -> list[str]:
         """The variables some `case` chooses on."""
@@ -687,6 +721,7 @@ class Design:
         source module and state register: {"module", "var", "next" (None for
         a one-block FSM), "clock", "ran", "live", "arcs": {(from, to)}}."""
         out: dict[tuple, dict] = {}
+        copies: dict[tuple, list] = {}
         for name, mod in sorted(self.modules.items()):
             for var in mod.registers():
                 f = mod.fsm(var)
@@ -696,13 +731,13 @@ class Design:
                     continue
                 row = out.setdefault((self.origin[name], var), {
                     "module": self.origin[name], "var": var,
-                    "next": f["next"], "clock": f["clock"], "ran": f["ran"],
-                    "live": f["live"], "arcs": set()})
-                for k in ("ran", "live"):   # variants that differ: all hold
-                    if row[k] != f[k]:
-                        row[k] = _and(row[k], f[k])
+                    "next": f["next"], "clock": f["clock"], "arcs": set()})
                 row["arcs"] |= set(_arcs(f)[0])
-        return [r for r in out.values() if r["arcs"]]
+                copies.setdefault((self.origin[name], var), []).append(
+                    (mod.params(), {k: f[k] for k in ("ran", "live")}))
+        for key, row in out.items():
+            row.update(_per_copy(copies[key]))
+        return [r for r in out.values() if r["arcs"] and "ran" in r]
 
     def add_arcs(self, points: list[dict],
                  branches: dict[tuple, int]) -> tuple[list[dict], set, dict]:
@@ -777,6 +812,28 @@ class Design:
         return out + [(f"{path}.{var}", path, var, mod)
                       for path, mod in sorted(self.hier.items())
                       for var in mod.registers() if (path, var) not in done]
+
+
+def _per_copy(copies: list[tuple[dict, dict]]) -> dict:
+    """The conditions of one FSM over the parameterised copies of its module,
+    from each copy's (parameters, conditions). They share one bound module, so
+    where they differ each condition goes with its own parameter values. {} if
+    the parameters cannot tell two of them apart."""
+    if all(conds == copies[0][1] for _, conds in copies):
+        return copies[0][1]
+    told: dict[tuple, dict] = {}
+    for params, conds in copies:
+        if told.setdefault(tuple(sorted(params.items())), conds) != conds:
+            return {}
+    out = {}
+    for k in copies[0][1]:
+        out[k] = "0"
+        for params, conds in told.items():
+            mine = conds[k]
+            for name, value in params:
+                mine = _and(f"({name} == {value})", mine)
+            out[k] = _or(out[k], mine)
+    return out
 
 
 def _label(module: str, var: str, src: int, dst: int) -> str:

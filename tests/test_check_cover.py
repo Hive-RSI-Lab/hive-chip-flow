@@ -653,6 +653,95 @@ def test_a_flush_does_not_pass_for_a_jump_never_taken(tmp_path, capsys):
     assert status == "fail"
 
 
+# u0 and u1 step on a divider of their own; h holds in RUN from outside the
+# case, which is no jump. a, b, c and d leave a state from outside the case.
+_FOUR = """\
+      case (S)
+        IDLE: if (go) S <= RUN;
+        RUN: if (go) S <= DONE;
+        DONE: S <= HOLD;
+        HOLD: S <= IDLE;
+      endcase"""
+_STEP = """\
+  always @(posedge clk) if (rst) S <= IDLE;
+    else begin
+      BEFORE
+CASE
+      AFTER
+    end
+"""
+
+
+def _step(name, before="", after=""):
+    return _STEP.replace("CASE", _FOUR).replace("BEFORE", before) \
+        .replace("AFTER", after).replace("S <=", f"{name} <=") \
+        .replace("(S)", f"({name})")
+
+
+RTL_FSM_OUTSIDE = """\
+module kid #(parameter DIV = 2) (input wire clk, input wire rst,
+             input wire go, input wire stop, output reg [1:0] s);
+  localparam IDLE = 2'd0, RUN = 2'd1, DONE = 2'd2, HOLD = 2'd3;
+  reg [3:0] cnt;
+  always @(posedge clk) if (rst) begin s <= IDLE; cnt <= 0; end
+    else if (cnt == DIV - 1) begin
+      cnt <= 0;
+      case (s)
+        IDLE: if (go) s <= RUN;
+        RUN: if (stop) s <= IDLE; else if (go) s <= DONE;
+        DONE: s <= HOLD;
+        HOLD: s <= IDLE;
+      endcase
+    end else cnt <= cnt + 4'd1;
+endmodule
+module top (input wire clk, input wire rst, input wire go, input wire stop,
+            input wire x, output reg [1:0] h, output reg [1:0] a,
+            output reg [1:0] b, output reg [1:0] c, output reg [1:0] d,
+            output wire [3:0] k);
+  localparam IDLE = 2'd0, RUN = 2'd1, DONE = 2'd2, HOLD = 2'd3;
+""" + _step("h", after="if (h == RUN && x) h <= h;") \
+    + _step("a", after="case (1'b1) a == RUN && x: a <= IDLE; "
+                       "default: ; endcase") \
+    + _step("b", after="if (x) b <= (b == RUN) ? IDLE : b;") \
+    + _step("c", before="c <= (c == RUN && x) ? IDLE : c;") \
+    + _step("d", after="if (d != IDLE && d[1] && x) d <= IDLE;") + """\
+  kid #(.DIV(2)) u0 (.clk(clk), .rst(rst), .go(go), .stop(stop), .s(k[1:0]));
+  kid #(.DIV(3)) u1 (.clk(clk), .rst(rst), .go(go), .stop(stop), .s(k[3:2]));
+endmodule
+"""
+TB_FSM_OUTSIDE = """\
+import cocotb
+from cocotb.clock import Clock
+from cocotb.triggers import FallingEdge
+
+@cocotb.test()
+async def test_runs(dut):
+    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
+    for rst, go, stop, clocks in [(1, 0, 0, 2), (0, 1, 0, 30), (0, 1, 1, 30)]:
+        dut.rst.value, dut.go.value = rst, go
+        dut.stop.value, dut.x.value = stop, 0
+        for _ in range(clocks):
+            await FallingEdge(dut.clk)
+"""
+
+
+@pytest.mark.slow
+def test_a_write_outside_the_case_is_named_and_a_divider_or_hold_is_not(
+        tmp_path, capsys):
+    _, out, status = _cover(tmp_path, capsys, RTL_FSM_OUTSIDE, TB_FSM_OUTSIDE)
+    blind = {v["fsm"]: v["states"] for v in out["violations"]
+             if v["kind"] == "fsm_arcs_not_seen"}
+    # which states a and d mean is not known, so all but their target are named
+    assert blind == {"top.a": ["DONE", "HOLD", "RUN"], "top.b": ["RUN"],
+                     "top.c": ["RUN"], "top.d": ["DONE", "HOLD", "RUN"]}, out
+    assert not [v for v in out["violations"]
+                if v["kind"] == "fsm_arc_not_covered"], out
+    # 28 states, and the jumps out of the states not named above: 4 in h,
+    # 1 in a and in d, 3 in b and in c, 5 in each copy of kid
+    assert out["fsm_covered"] == out["fsm_total"] == 28 + 22
+    assert status == "fail"
+
+
 @pytest.mark.slow
 def test_same_fsm_as_one_choice_per_state_passes(tmp_path, capsys):
     ws = make_ws(tmp_path, RTL_FSM_CASE)
@@ -825,6 +914,30 @@ def test_a_condition_that_cannot_be_written_down_is_none():
     # a bit select, and a node with no operand at all
     assert mod._render({"type": "SEL", "fromp": [ref]}, set()) is None
     assert mod._render({}, set()) is None
+
+
+def test_each_parameterised_copy_keeps_its_own_condition():
+    import fsmlib
+    two, three = {"ran": "cnt == 1", "live": "1"}, {"ran": "cnt == 2",
+                                                    "live": "1"}
+    assert fsmlib._per_copy([({"W": "2"}, two), ({"W": "3"}, two)]) == two
+    got = fsmlib._per_copy([({"DIV": "2"}, two), ({"DIV": "3"}, three)])
+    assert got["ran"].count("DIV == ") == 2 and "||" in got["ran"]
+    # two copies the parameters do not tell apart: not known
+    assert fsmlib._per_copy([({"W": "2"}, two), ({"W": "2"}, three)]) == {}
+    assert fsmlib._per_copy([({}, two), ({}, three)]) == {}
+
+
+def test_a_condition_reads_the_register_in_a_way_that_is_known_or_not():
+    import fsmlib
+    s = {"type": "VARREF", "name": "s"}
+    idle = {"type": "NEQ", "lhsp": [s],
+            "rhsp": [{"type": "CONST", "name": "2'h0"}]}
+    bit = {"type": "SEL", "fromp": [s]}
+    assert not fsmlib._unread(idle, "s")
+    # false in state 0 by itself, and still unknown in the others
+    assert fsmlib._unread({"type": "LOGAND", "lhsp": [idle], "rhsp": [bit]},
+                          "s")
 
 
 def test_an_unwatched_jump_counts_only_from_a_branch_of_its_own():

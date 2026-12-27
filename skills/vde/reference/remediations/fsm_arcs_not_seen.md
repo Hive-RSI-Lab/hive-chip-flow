@@ -27,13 +27,16 @@ It cannot count these:
 - a `casez` with `?` in its labels
 - a state register that is a field of a struct (`case (r.state)`)
 - an assignment outside the `case` that is for some states only
-  (`if (state == RUN && stop) state <= IDLE;` after it). Move it into the
-  case item of each of those states
+  (`if (state == RUN && stop) state <= IDLE;` after it, or the same written
+  with `?:` or a second `case`). Move it into the case item of each of those
+  states
 - a jump out of a case item that names two states (`RUN, DONE:`), when a flush
   before the `case`, another item of a `case` around it, or a reset of the
   kind above goes to the same state. Give each state its own item
 - in a two-block machine, a next state set under an `if` before the `case`.
-  Set it after the `case`, or in the clocked block
+  Set it after the `case`, or in the clocked block. After the `case` it still
+  fails when its condition is a function call, arithmetic, or a value that
+  block computes itself: move it to the clocked block
 - inside a generate block: a two-block machine, a case item that names two
   states, an assignment that a later one replaces, and a machine with an
   assignment after its `case`, or a branch between `// verilator coverage_off`
