@@ -48,7 +48,7 @@ checked:
 
 Two things that few would call a state machine work like one and get named: an
 error code that keeps the first error (`if (err == 0) err <= 2;`), and a
-one-hot grant held until it is acknowledged.
+grant or priority level held until it is acknowledged.
 
 **What the gate still does not name.** Check these in the tb yourself:
 
@@ -61,6 +61,7 @@ one-hot grant held until it is acknowledged.
 - a state told apart by single bits of a code that is not one-hot
   (`!s[1] && s[0]`), by `s < 2'd1` or by `~|s`
 - a one-hot machine that moves its bit (`s[0] <= 0; s[1] <= 1;`), or whose next
-  states are equations (`n[1] = s[0] & go | s[1] & ~stop;`)
+  states are equations (`n[1] = s[0] & go | s[1] & ~stop;`), or that works out
+  which bit to set (`n[go ? RUN : IDLE] = 1;`)
 - a next state from a table or through a mask (`{2{idle}} & RUN | ...`)
 - a register written together with others (`{state, out} <= ...;`)

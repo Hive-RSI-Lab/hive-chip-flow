@@ -180,16 +180,20 @@ def _lists(s: dict) -> list[list[dict]]:
         i.get("stmtsp") or [] for i in s.get("itemsp") or []]
 
 
-def _declared(scope: dict) -> set[str]:
+def _variables(scope: dict) -> list[dict]:
     """The variables a scope declares, outside its generate blocks."""
-    out, todo = set(), [scope]
+    out, todo = [], [scope]
     while todo:
         for n in _kids(todo.pop()):
             if n.get("type") == "VAR":
-                out.add(n["name"])
+                out.append(n)
             elif n.get("type") != "GENBLOCK":
                 todo.append(n)
     return out
+
+
+def _declared(scope: dict) -> set[str]:
+    return {n["name"] for n in _variables(scope)}
 
 
 class _Module:
@@ -198,23 +202,26 @@ class _Module:
     module's either way."""
 
     def __init__(self, node: dict, idx: dict, files: dict, name: str,
-                 owner: dict | None = None):
+                 within: _Module | None = None):
         self.node, self.idx, self.files = node, idx, files
-        self.owner = owner or node
+        self.owner = within.owner if within else node
         self.name, self.whole = name, node.get("type") == "MODULE"
-        self.tasks = {n["addr"]: n for n in _walk(self.owner)
-                      if n.get("type") in ("TASK", "FUNC")}
         self.always = [n for n in _walk(node) if n.get("type") == "ALWAYS"]
         self.vars = _declared(node)
         for n in _walk(node):       # a name a generate block takes over
             if n is not node and n.get("type") == "GENBLOCK":
                 self.vars -= _declared(n)
+        if within:                  # a loop can make a thousand blocks
+            self.tasks, self.side = within.tasks, within.side
+            return
+        self.tasks = {n["addr"]: n for n in _walk(node)
+                      if n.get("type") in ("TASK", "FUNC")}
         # An if (or ?:) has one counter a side. Both are declared at the same
         # place, the taken side first, and only that order tells them apart:
         # Verilator turns `if (!a) X else Y` round after it placed them.
         self.side: dict[str, int] = {}
         placed: dict[str, int] = {}
-        for n in _walk(self.owner):
+        for n in _walk(node):
             if n.get("page", "").split("/")[0] in BRANCH_PAGES:
                 k = placed[n["loc"]] = placed.get(n["loc"], -1) + 1
                 self.side[n["addr"]] = k % 2
@@ -674,10 +681,12 @@ class _Module:
 
 
 class _Unfollowed:
-    """The registers of one scope that work as a state machine by what their
+    """The registers of one module that work as a state machine by what their
     next value hangs on, whatever the source looks like. Expressions are
     traced back through the module's own wires, and through the functions
-    and tasks it calls, to a comparison of the register with a constant."""
+    and tasks it calls, to a comparison of the register with a constant. The
+    module is read once, whichever of its scopes mod is, and found() then
+    answers for one scope at a time."""
 
     def __init__(self, mod: _Module):
         self.mod = mod
@@ -688,21 +697,36 @@ class _Unfollowed:
         self.local: dict[str, int] = {}     # such a copy -> depth of its call
         self.shared: set[str] = set()
         self.calls = 0
-        self.refs: dict[str, Counter] = {}
-        blocks = [n for n in _walk(mod.owner) if n.get("type") == "ALWAYS"]
+        self.refs: dict[str, set[str]] = {}
+        tree = self._told_apart(mod.owner)
+        self.funcs = {n["addr"]: n for n in _walk(tree)
+                      if n.get("type") in ("TASK", "FUNC")}
+        blocks, rest = [], []               # rest: what no block holds
+        todo = [tree]
+        while todo:
+            n = todo.pop()
+            if n.get("type") == "ALWAYS":
+                blocks.append(n)
+            elif n.get("type") not in ("TASK", "FUNC", "COVERTOGGLE"):
+                rest.append(n)
+                todo += reversed(list(_kids(n)))
+        used = Counter(v for n in blocks for v in self._uses(n))
+        used.update({_var(n) for n in rest if _var(n)})
         for n in blocks:
             edge = any(s.get("edgeType") in ("POS", "NEG")
                        for s in _walk(_one(n, "sentreep")))
-            passing = self._passing(n) if edge else set()
+            passing = {v for v in self._passing(n) if used[v] == 1} \
+                if edge else set()
             before = {v: len(self.sets.get(v, [])) for v in passing}
             self._gather(n.get("stmtsp"), (), edge, ())
             for v in passing:
                 sets = self.sets.get(v, [])
                 sets[before[v]:] = [(*w[:3], False) for w in sets[before[v]:]]
-        inside = {id(n) for b in blocks for n in _walk(b)}
-        self._gather([n for n in _walk(mod.owner) if id(n) not in inside
-                      and n.get("type") == "ASSIGNW"], (), False, ())
-        self.given = {_var(n) for c in _walk(mod.owner)
+        self._gather([n for n in rest if n.get("type") == "ASSIGNW"], (),
+                     False, ())
+        self.wires = {name for name, sets in self.sets.items()
+                      if not any(edge for *_, edge in sets)}
+        self.given = {_var(n) for c in rest
                       if c.get("type") == "CELL" for n in _walk(c)
                       if n.get("access") not in (None, "RD")}
         self.aliases: dict[tuple, list[str]] = {}
@@ -710,9 +734,38 @@ class _Unfollowed:
             at = _place(_plain_value(self._only(name) or {}))
             if at[0]:
                 self.aliases.setdefault(at, []).append(name)
+        self.parts: dict[str, set] = {}     # the fixed parts that are read
+        for n in _walk(tree):
+            if n.get("type") == "SEL" and _place(n)[0]:
+                self.parts.setdefault(_place(n)[0], set()).add(_place(n))
+
+    def _told_apart(self, owner: dict) -> dict:
+        """The module with a name of its own for each variable that shares
+        one: every lane of a generate loop has its `state`. A function's own
+        variables keep theirs, for each call of it renames them."""
+        inside = {n["addr"] for f in _walk(owner)
+                  if f.get("type") in ("TASK", "FUNC") for n in _walk(f)
+                  if n.get("type") == "VAR"}
+        every = [n for n in _walk(owner) if n.get("type") == "VAR"]
+        often = Counter(n["name"] for n in every)
+        self.renamed = {n["addr"]: f"{n['name']}@{n['addr']}" for n in every
+                        if often[n["name"]] > 1 and n["addr"] not in inside}
+        return _renamed(owner, self.renamed) if self.renamed else owner
+
+    def _flat(self, stmts: list[dict]) -> list[dict]:
+        """Statements in the order they run. A block's own variable gets the
+        value it is declared with each time round, unless it is static: that
+        one gets it once, before the first edge."""
+        out = []
+        for s in stmts:
+            if s.get("type") in ("BEGIN", "INITIALAUTOMATICSTMT"):
+                out += self._flat(s.get("stmtsp") or [])
+            elif s.get("type") != "INITIALSTATICSTMT":
+                out.append(s)
+        return out
 
     def _gather(self, stmts, on: tuple, edge: bool, calls: tuple) -> None:
-        for s in self.mod._flat(stmts or []):
+        for s in self._flat(stmts or []):
             kind = s.get("type", "")
             if kind in ("ASSIGN", "ASSIGNDLY", "ASSIGNW"):
                 self._put(_one(s, "lhsp"), self._open(
@@ -757,7 +810,7 @@ class _Unfollowed:
 
     def _call(self, x: dict, on: tuple, edge: bool, calls: tuple) -> dict:
         at = x.get("taskp")
-        func = self.mod.idx.get(at)
+        func = self.funcs.get(at) or self.mod.idx.get(at)
         if not func or at in calls:
             return x
         self.calls += 1
@@ -788,71 +841,85 @@ class _Unfollowed:
         return {"type": "VARREF", "name": func["name"] + tag,
                 "dtypep": x.get("dtypep")}
 
-    def _count(self, node: dict) -> Counter:
-        """How often node names each variable, in what it calls too."""
-        out: Counter = Counter()
+    def _uses(self, node: dict) -> set[str]:
+        """The variables node names, in what it calls too."""
+        out = set()
         for n in _walk(node):
             if _var(n):
-                out[_var(n)] += 1
+                out.add(_var(n))
             at = n.get("taskp") if n.get("type") in CALLS else None
-            if at in self.mod.idx:
+            func = self.funcs.get(at) or self.mod.idx.get(at)
+            if func:
                 if at not in self.refs:
-                    self.refs[at] = Counter()       # a function in itself
-                    self.refs[at] = self._count(self.mod.idx[at])
-                out += self.refs[at]
+                    self.refs[at] = set()       # a function in itself
+                    self.refs[at] = self._uses(func)
+                out |= self.refs[at]
         return out
 
     def _passing(self, block: dict) -> set[str]:
-        """The variables a clocked block gives a value before it reads them:
-        they keep nothing from one edge to the next, so they are wires."""
-        out, total = set(), self._count(block)
-        todo = [block.get("stmtsp") or []]
-        while todo:
-            stmts = self.mod._flat(todo.pop())
-            for s in stmts:
-                inner = _lists(s) if s.get("type") in ("IF", "CASE") else \
-                    [[n] for n in _kids(s)] if s.get("type") not in (
-                        "ASSIGN", "ASSIGNDLY") else []
-                todo += [x for x in inner if x]
-            if not any(s.get("type") == "ASSIGN" for s in stmts):
-                continue
-            after: Counter = Counter()
-            for s in reversed(stmts):
-                after.update(self._count(s))
-                v = _var(_one(s, "lhsp")) if s.get("type") == "ASSIGN" \
-                    else None
-                if v and after[v] == total[v] \
-                        and not self._count(_one(s, "rhsp"))[v]:
-                    out.add(v)
-        return out
+        """The variables a clocked block gives a value before it reads them,
+        whichever way it runs: they keep nothing from one edge to the next,
+        so they are wires."""
+        given, late = set(), set()
 
-    def found(self) -> dict[str, dict]:
-        """{register: its declaration}; `r[3:2]` for a field of a struct r. A
-        one-bit register is left out: its two jumps are its two toggles,
-        which toggle coverage counts."""
-        out = {}
-        decl = {n["name"]: n for n in _walk(self.mod.node)
-                if n.get("type") == "VAR"}
-        parts: dict[str, set] = {}
-        for n in _walk(self.mod.owner):
-            if n.get("type") == "SEL" and _place(n)[0]:
-                parts.setdefault(_place(n)[0], set()).add(_place(n))
-        for name in sorted(self.mod.vars & set(self.sets)):
-            keys = {_place(lhs) for lhs, _, _, edge in self.sets[name]
+        def run(stmts: list[dict], have: set[str]) -> set[str]:
+            """What has a value after stmts, from what has one before."""
+            for s in self._flat(stmts):
+                kind, before = s.get("type"), have
+                if kind == "ASSIGN":
+                    lhs = _one(s, "lhsp")
+                    late.update(self._uses(_one(s, "rhsp")) - have)
+                    if _var(lhs):
+                        given.add(_var(lhs))
+                        have = have | {_var(lhs)}
+                    else:
+                        late.update(self._uses(lhs) - have)
+                elif kind == "IF":
+                    late.update(self._uses(_one(s, "condp")) - have)
+                    have = run(s.get("thensp") or [], before) \
+                        & run(s.get("elsesp") or [], before)
+                elif kind == "CASE":
+                    items = s.get("itemsp") or []
+                    for x in (_one(s, "exprp"),
+                              *(c for i in items for c in i.get("condsp")
+                                or [])):
+                        late.update(self._uses(x) - have)
+                    ends = [run(i.get("stmtsp") or [], before)
+                            for i in items]
+                    if ends and self.mod._full(s):
+                        have = set.intersection(*ends)
+                elif kind in (*CALLS, "ASSIGNDLY", "VARREF"):
+                    late.update(self._uses(s) - have)
+                else:                       # a loop may not run at all
+                    run(list(_kids(s)), before)
+            return have
+
+        run(block.get("stmtsp") or [], set())
+        return given - late
+
+    def found(self, scope: dict) -> list[tuple[str, dict]]:
+        """[(register, its declaration)] of a scope; `r[3:2]` for a field of
+        a struct r. A one-bit register is left out: its two jumps are its two
+        toggles, which toggle coverage counts."""
+        out = []
+        for decl in _variables(scope):
+            name = self.renamed.get(decl["addr"], decl["name"])
+            keys = {_place(lhs) for lhs, _, _, edge in self.sets.get(name, [])
                     if edge}
             whole = (name, None, 0)
             if whole in keys:               # and each field that is read
-                keys |= parts.get(name, set())
+                keys |= self.parts.get(name, set())
             if not keys:
                 continue
             if whole in keys and self._steers_itself(whole) \
                     or self._by_bits(name):
-                out[name] = decl[name]
+                out.append((decl["name"], decl))
                 continue
             for _, low, width in sorted(k for k in keys - {whole}
                                         if k[2] != 1):
                 if self._steers_itself((name, low, width)):
-                    out[f"{name}[{low + width - 1}:{low}]"] = decl[name]
+                    out.append((f"{decl['name']}[{low + width - 1}:{low}]",
+                                decl))
         return out
 
     def _only(self, name: str) -> dict | None:
@@ -916,18 +983,19 @@ class _Unfollowed:
         names = self._names((name, None, 0))
         for var in {name} | {_var(rhs) for lhs, rhs, _, edge in
                              self.sets[name] if edge and _var(lhs)
-                             and self._is_wire(_var(rhs))}:
+                             and _var(rhs) in self.wires}:
             sets = self.sets[var]
             clear = [on for lhs, rhs, on, _ in sets
                      if _var(lhs) and _value(_plain_value(rhs)) == 0]
-            given, test = set(), {"const": set(), "bits": set(), "wild": []}
+            given, done = set(), set()
+            test = {"const": set(), "bits": set(), "wild": []}
             for lhs, rhs, on, _ in sets:
                 _, low, width = _place(lhs)
                 if width == 1 and _value(rhs) == 1 and any(
                         _same(on[:len(c)], c) for c in clear):
                     given.add(low)
                     for c, _ in on:
-                        self._tests(c, names, test, set())
+                        self._tests(c, names, test, done)
             if len(given & test["bits"]) > 1:
                 return True
         return False
@@ -957,7 +1025,7 @@ class _Unfollowed:
         at = (_var(x), *part) if part and _var(x) else _place(x)
         if at in names:
             return                          # it holds
-        if at[0] and self._is_wire(at[0]):
+        if at[0] and at[0] in self.wires:
             if ("value", at) not in done:
                 done.add(("value", at))
                 self._trace(self._writes(at), names, got, test, done)
@@ -977,17 +1045,16 @@ class _Unfollowed:
             for n in _walk(todo.pop()):
                 if _place(n) in names or _var(n) in self.given:
                     return True
-                if _var(n) and _var(n) not in done and self._is_wire(_var(n)):
+                if _var(n) not in done and _var(n) in self.wires:
                     done.add(_var(n))
                     todo += [rhs for _, rhs, *_ in self.sets[_var(n)]]
         return False
 
-    def _is_wire(self, name: str) -> bool:
-        sets = self.sets.get(name)
-        return bool(sets) and not any(edge for *_, edge in sets)
-
     def _tests(self, x, names, test, done) -> None:
         """Every comparison of the register that x reads, through wires."""
+        if id(x) in done:                   # every arm of a `case` asks
+            return
+        done.add(id(x))
         if x.get("type") == "CASE":
             sel = _chosen(x)
             labels = [c for i in x.get("itemsp") or []
@@ -1010,8 +1077,7 @@ class _Unfollowed:
                 at = _place(n)
                 if at[2] == 1 and (at[0], None, 0) in names:
                     test["bits"].add(at[1])
-            elif name and ("test", name) not in done \
-                    and self._is_wire(name):
+            elif name in self.wires and ("test", name) not in done:
                 done.add(("test", name))
                 for _, rhs, on, _ in self.sets[name]:
                     for c in (*(c for c, _ in on), rhs):
@@ -1171,7 +1237,8 @@ class Design:
                     if n["name"].startswith(own[2] + "["):
                         name = f"{own[0]}.{n['name']}"
                     todo.append((name, _Module(
-                        n, idx, files, scope.name, scope.owner)))
+                        n, idx, files, scope.name,
+                        self.modules[scope.name])))
                 else:
                     stack += _kids(n)
 
@@ -1269,8 +1336,14 @@ class Design:
             if full in states or f and not _arcs(f)[1]:
                 known.add((re.sub(r"\[\d+\]", "", path), var))
         out: dict[tuple, str] = {}
+        read: dict[int, _Unfollowed] = {}   # by module
+        found: dict[int, list] = {}         # by scope, for all its copies
         for path, mod in sorted(self.hier.items()):
-            for var, node in _Unfollowed(mod).found().items():
+            if id(mod.owner) not in read:
+                read[id(mod.owner)] = _Unfollowed(mod)
+            if id(mod.node) not in found:
+                found[id(mod.node)] = read[id(mod.owner)].found(mod.node)
+            for var, node in found[id(mod.node)]:
                 if (re.sub(r"\[\d+\]", "", path), var) not in known:
                     name, line, _ = mod.at(node)
                     out.setdefault((name, line, var), f"{path}.{var}")

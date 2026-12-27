@@ -544,6 +544,72 @@ endmodule
     endcase
 endmodule
 """),
+    "alias_in_a_generated_lane": (["c[0].s"], "module top " + _IO + """\
+  for (genvar g = 0; g < 2; g++) begin : c
+    wire [1:0] st;
+    logic [1:0] s;
+    assign st = s;
+    assign o[2*g+:2] = st;
+    always_ff @(posedge clk)
+      if (rst) s <= 0;
+      else if (st == 0) begin if (d[g]) s <= 1; end
+      else if (st == 1) s <= 2;
+      else s <= 0;
+  end
+endmodule
+"""),
+    "name_used_again_in_a_block": (["s"], "module top " + _IO + """\
+  logic [1:0] s;
+  assign o[1:0] = s;
+  always_ff @(posedge clk)
+    if (rst) s <= 0;
+    else if (s == 0) begin if (go) s <= 1; end
+    else if (s == 1) s <= 2;
+    else s <= 0;
+  if (1) begin : g
+    logic [1:0] s;
+    assign o[3:2] = s;
+    always_ff @(posedge clk) s <= d[1:0];
+  end
+endmodule
+"""),
+    "next_state_in_a_block_local": (["s"], "module top " + _IO + """\
+  logic [1:0] s;
+  assign o = {2'b0, s};
+  always_ff @(posedge clk) begin
+    automatic logic [1:0] n = s;
+    if (s == 0 && go) n = 1;
+    else if (s == 1) n = 2;
+    else if (s == 2) n = 0;
+    if (rst) n = 0;
+    s <= n;
+  end
+endmodule
+"""),
+    "state_kept_in_a_block_local": (["st"], "module top " + _IO + """\
+  logic q;
+  assign o = {3'b0, q};
+  always @(posedge clk) begin : b
+    static logic [1:0] st = 0;
+    if (st == 0 && go) st = 1;
+    else if (st == 1 && stop) st = 2;
+    else if (st == 2) st = 0;
+    q <= st == 2;
+  end
+endmodule
+"""),
+    "blocking_two_process": (["s"], "module top " + _IO + """\
+  reg [1:0] s, n;
+  assign o = {2'b0, s};
+  always @(posedge clk) if (rst) s = 0; else s = n;
+  always @* begin
+    n = s;
+    if (s == 0 && go) n = 1;
+    else if (s == 1 && stop) n = 2;
+    else if (s == 2) n = 0;
+  end
+endmodule
+"""),
 }
 NO_MACHINE = {
     "clock_12h_24h": """\
@@ -597,6 +663,80 @@ endmodule
   end
 endmodule
 """,
+    "lane_counter_that_starts_at_its_own_number": """\
+  wire [7:0] all;
+  assign o = all[3:0] ^ all[7:4];
+  for (genvar g = 0; g < 4; g++) begin : lane
+    logic [1:0] cnt;
+    assign all[2*g+:2] = cnt;
+    always_ff @(posedge clk)
+      if (rst) cnt <= g;
+      else if (cnt == g && go) cnt <= 0;
+      else cnt <= cnt + 1;
+  end
+endmodule
+""",
+    "same_name_in_two_blocks": """\
+  if (1) begin : rx
+    logic [1:0] mode;
+    logic b;
+    wire busy = mode == 1 || mode == 2;
+    assign o[1:0] = mode ^ {1'b0, b};
+    always_ff @(posedge clk) begin
+      b <= busy;
+      if (!busy | stop) mode <= d[1:0];
+    end
+  end
+  if (1) begin : tx
+    logic [1:0] mode;
+    assign o[3:2] = mode;
+    always_ff @(posedge clk)
+      if (rst) mode <= 0;
+      else if (go) mode <= 1;
+      else if (stop) mode <= 2;
+  end
+endmodule
+""",
+    "temporary_declared_in_the_block": """\
+  logic [3:0] q;
+  assign o = q;
+  always_ff @(posedge clk) begin
+    automatic logic [1:0] sel = 0;
+    if (go) sel = 1; else if (stop) sel = 2;
+    if (sel == 0 && d[0]) sel = 3;
+    q <= d >> sel;
+  end
+endmodule
+""",
+    "temporary_set_on_each_path": """\
+  logic [2:0] sel, pick;
+  logic [3:0] q, r;
+  assign o = q ^ r;
+  always_ff @(posedge clk) begin
+    if (go) sel = 1; else if (stop) sel = 2; else sel = 0;
+    if (sel == 0) sel = 3;
+    q <= d >> sel;
+  end
+  always_ff @(posedge clk) begin
+    case (d[1:0]) 0: pick = 1; 1: pick = 2; default: pick = 0; endcase
+    if (pick == 2) pick = 1;
+    r <= d >> pick;
+  end
+endmodule
+""",
+    "temporary_set_by_a_task": """\
+  reg [1:0] t;
+  reg [3:0] q;
+  assign o = q;
+  task choose(input [1:0] a, output [1:0] b);
+    b = a == 0 ? 2'd1 : 2'd2;
+  endtask
+  always @(posedge clk) begin
+    choose(d[1:0], t);
+    if (t == 1) q <= d;
+  end
+endmodule
+""",
 }
 
 
@@ -604,7 +744,8 @@ def _named(ws):
     src = ws / "rtl" / "top.v"
     sv = src.rename(src.with_suffix(".sv"))
     design = check_cover.read_design(ws, "top", [sv])
-    return sorted(at[2] for at in design.unfollowed([]))
+    return sorted(full.removeprefix("top.")
+                  for full in design.unfollowed([]).values())
 
 
 @pytest.mark.slow
@@ -620,6 +761,34 @@ def test_a_next_state_through_a_call_or_a_joined_case_is_named(tmp_path,
 def test_a_register_that_only_counts_or_selects_is_not_named(tmp_path, form):
     assert _named(make_ws(tmp_path, "module top " + _IO
                           + NO_MACHINE[form])) == []
+
+
+@pytest.mark.slow
+def test_a_design_of_many_generated_blocks_is_read_quickly(tmp_path,
+                                                           monkeypatch):
+    # about 250 thousand nodes; 35 million if each block reads the module again
+    ws = make_ws(tmp_path, "module top " + _IO + """\
+  wire [3:0] r [256];
+  assign o = r[{d, d}];
+  for (genvar i = 0; i < 256; i++) begin : g
+    reg [3:0] v;
+    assign r[i] = v;
+    always @(posedge clk)
+      if (rst) v <= 0; else if (go && {d, d} == i) v <= d;
+  end
+endmodule
+""")
+    walked = 0
+    walk = check_cover.fsmlib._walk
+
+    def counting(node):
+        nonlocal walked
+        for n in walk(node):
+            walked += 1
+            yield n
+    monkeypatch.setattr(check_cover.fsmlib, "_walk", counting)
+    assert _named(ws) == []
+    assert walked < 1_000_000
 
 
 @pytest.mark.slow
