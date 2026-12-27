@@ -21,7 +21,7 @@
  "violations": [],
  "facts": {
   "attestation": "reports/checks.json",
-  "attestation_sha256": "f0d8518828ca02f1d5a8716b907e9374f174e8d61da450022eac2a7ccb09fa14",
+  "attestation_sha256": "cdf4b70d682466e6aac55b1916dbf5204188f572624dd577e4f5b90fa848e070",
   "disposition": "gates-green",
   "waived": [],
   "tt_submission": {
@@ -113,7 +113,7 @@
    {
     "kind": "engine_mixed",
     "file": "state.json",
-    "msg": "the gates ran on different engine code: 2bdf65677f4c (commit a173d1ab836d): this release, cover; a9024b35c19a (commit d7156d758111): glsim; 3b7dc3aaca6a (commit 22df7651a2a0): lint"
+    "msg": "the gates ran on different engine code: 27de645e54e4 (commit 010c1951674c): this release, cover; a9024b35c19a (commit d7156d758111): glsim; 3b7dc3aaca6a (commit 22df7651a2a0): lint"
    },
    {
     "kind": "engine_unrecorded",
@@ -133,10 +133,10 @@
  },
  "strength_at_start": 0,
  "engine": {
-  "commit": "a173d1ab836d",
-  "tree": "2bdf65677f4c",
+  "commit": "010c1951674c",
+  "tree": "27de645e54e4",
   "dirty": []
  },
- "recorded_ts": "2026-12-27T09:26:18",
- "attempts": 51
+ "recorded_ts": "2026-12-27T09:35:53",
+ "attempts": 52
 }

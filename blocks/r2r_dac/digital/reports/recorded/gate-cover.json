@@ -293,27 +293,27 @@
     "test_ramp_all_codes_and_wrap": {
      "icarus": {
       "result": "pass",
-      "wall_s": 0.018
+      "wall_s": 0.008
      },
      "verilator": {
       "result": "pass",
-      "wall_s": 0.003
+      "wall_s": 0.002
      }
     },
     "test_random_mode_switching_against_model": {
      "icarus": {
       "result": "pass",
-      "wall_s": 0.386
+      "wall_s": 0.211
      },
      "verilator": {
       "result": "pass",
-      "wall_s": 0.065
+      "wall_s": 0.05
      }
     },
     "test_register_capture": {
      "icarus": {
       "result": "pass",
-      "wall_s": 0.002
+      "wall_s": 0.0
      },
      "verilator": {
       "result": "pass",
@@ -323,7 +323,7 @@
     "test_registered_output": {
      "icarus": {
       "result": "pass",
-      "wall_s": 0.001
+      "wall_s": 0.0
      },
      "verilator": {
       "result": "pass",
@@ -333,7 +333,7 @@
     "test_reset_clears": {
      "icarus": {
       "result": "pass",
-      "wall_s": 0.003
+      "wall_s": 0.001
      },
      "verilator": {
       "result": "pass",
@@ -343,32 +343,32 @@
     "test_sine_table_all_entries": {
      "icarus": {
       "result": "pass",
-      "wall_s": 0.015
+      "wall_s": 0.006
      },
      "verilator": {
       "result": "pass",
-      "wall_s": 0.002
+      "wall_s": 0.001
      }
     },
     "test_slow_prescale": {
      "icarus": {
       "result": "pass",
-      "wall_s": 0.041
+      "wall_s": 0.016
      },
      "verilator": {
       "result": "pass",
-      "wall_s": 0.006
+      "wall_s": 0.004
      }
     }
    },
    "runs": {
     "icarus": {
-     "wall_s": 4.1819,
-     "cpu_s": 1.6717
+     "wall_s": 1.695,
+     "cpu_s": 1.4825
     },
     "verilator": {
-     "wall_s": 5.9327,
-     "cpu_s": 2.6354
+     "wall_s": 3.2571,
+     "cpu_s": 2.5017
     }
    }
   }
@@ -382,10 +382,10 @@
  },
  "strength_at_start": 2,
  "engine": {
-  "commit": "a173d1ab836d",
-  "tree": "2bdf65677f4c",
+  "commit": "010c1951674c",
+  "tree": "27de645e54e4",
   "dirty": []
  },
- "recorded_ts": "2026-12-27T09:26:05",
- "attempts": 18
+ "recorded_ts": "2026-12-27T09:35:50",
+ "attempts": 19
 }
