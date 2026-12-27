@@ -45,7 +45,7 @@
   "top": "r2r_dac_digital",
   "run_tag": "run",
   "resumed": false,
-  "wall_s": 81.14,
+  "wall_s": 84.07,
   "signoff_metrics": {
    "antenna__violating__nets": {
     "value": 0,
@@ -310,12 +310,12 @@
     }
    },
    "config_sha256": "bdeb61490c86ee753764c8c89df36ac1ed0fd15e661d1561bcf86382e738ca05",
-   "resolved_sha256": "b652c96b318303432af5cdd56a88014d130b0801d68a77de275844fa8ebda55d",
-   "wall_s": 81.14
+   "resolved_sha256": "7f64ba8b2eb0ec916f24ba044176bef5eb9800e212e176ea168f7dd72226c623",
+   "wall_s": 84.07
   },
   "qor_diff": {
    "baseline": "recorded",
-   "baseline_ts": "2026-12-26T11:22:05",
+   "baseline_ts": "2026-12-26T22:43:26",
    "summary": "no regressions in 124 compared metric(s)",
    "compared": 124,
    "regressions": [],
@@ -330,7 +330,7 @@
     "count_abs": 0
    },
    "qor_baseline": {
-    "recorded_ts": "2026-12-26T11:22:05",
+    "recorded_ts": "2026-12-26T22:43:26",
     "qor": {
      "metrics": {
       "die_area": 112783,
@@ -490,8 +490,8 @@
       }
      },
      "config_sha256": "bdeb61490c86ee753764c8c89df36ac1ed0fd15e661d1561bcf86382e738ca05",
-     "resolved_sha256": "c7a8c60233fcc59f9c97edcf03075d3162093169f187d3e4d6ec5190038396d2",
-     "wall_s": 108.72
+     "resolved_sha256": "b652c96b318303432af5cdd56a88014d130b0801d68a77de275844fa8ebda55d",
+     "wall_s": 81.14
     }
    }
   },
@@ -663,13 +663,13 @@
   "power_feed": {
    "u_analog": {
     "corner": "ff_125c",
-    "current_from": "2026-12-22T00:35:52",
+    "current_from": "2026-12-27T17:42:00",
     "VPWR": {
-     "current_ma": 1.0133469639,
-     "ir_ma": 10.133469639,
+     "current_ma": 1.0133469502,
+     "ir_ma": 10.133469502000002,
      "taps": 2,
      "sources": 18,
-     "drop_mv": 9.35078626794163,
+     "drop_mv": 9.350786141523159,
      "wires_over": 0,
      "cuts_over": 0,
      "worst_wire": {
@@ -682,10 +682,10 @@
        121.98,
        266.1375
       ],
-      "ma": 0.046282682606400574,
+      "ma": 0.04628268198070751,
       "width_um": 0.22999999070707106,
       "limit_ma": 0.15409999377373762,
-      "ratio": 0.30034188498642417
+      "ratio": 0.3003418809261185
      },
      "worst_cut": {
       "cut": "via3",
@@ -694,19 +694,19 @@
        240.4
       ],
       "cuts": 15,
-      "ma": 0.34659629522852864,
+      "ma": 0.34659629054270047,
       "limit_ma": 2.6999999999999997,
-      "ratio": 0.1283689982327884
+      "ratio": 0.12836899649729647
      },
      "ir_v": 0.009517,
      "ir_limit_v": 0.165008
     },
     "VGND": {
-     "current_ma": 1.0220911213000001,
-     "ir_ma": 10.220911213,
+     "current_ma": 1.0220911079000001,
+     "ir_ma": 10.220911079,
      "taps": 2,
      "sources": 18,
-     "drop_mv": 9.056545175741237,
+     "drop_mv": 9.056545057006513,
      "wires_over": 0,
      "cuts_over": 0,
      "worst_wire": {
@@ -719,10 +719,10 @@
        178.46,
        87.64
       ],
-      "ma": 0.47303722005973203,
+      "ma": 0.4730372138580353,
       "width_um": 2.799999632907292,
       "limit_ma": 1.8759997540478857,
-      "ratio": 0.25215206933745554
+      "ratio": 0.25215206603164664
      },
      "worst_cut": {
       "cut": "via3",
@@ -731,9 +731,9 @@
        87.64
       ],
       "cuts": 15,
-      "ma": 0.2992564542177518,
+      "ma": 0.29925645029438736,
       "limit_ma": 2.6999999999999997,
-      "ratio": 0.11083572378435252
+      "ratio": 0.11083572233125459
      },
      "ir_v": 0.009223,
      "ir_limit_v": 0.165008
@@ -756,7 +756,7 @@
   "digital_override": "json_canonical:287e8a2e466f0d26930245056d99dcc9dec4f71d106936c4f0bee579012017eb",
   "analog_tb": "dir_text:b0cefb3731f4b3ce1262e4a17578da18761c0bb9e4647f0ad11db73a345f8b0c",
   "analog_layout_ref": "dir_text:66fc2e14f47f6a8c8cccf61874b2661d3a783d7ef98028090f709998a05683f9",
-  "analog_em_ir": "json_canonical:97f544d152f984759bbbe5bfb058ced9f1c560a040a35f9295bc039733be781e",
+  "analog_em_ir": "json_canonical:110e38aca6d0018489b3810ed51086982bb1c951aa41b144a98aee2681da0a37",
   "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
   "pdk_models": "dir_text:84e0f27991c27acae27ec5243fd0d1587f7bfb2655e802ed0eb92a811cf5f7f8",
   "pdk_liberty": "dir_bytes:f09377f057ab484ec9e5a45b205c99a5de399e2bdca886531bf9eefa57783f32",
@@ -767,10 +767,10 @@
  },
  "strength_at_start": 3,
  "engine": {
-  "commit": "778307d491d3",
-  "tree": "3d36885b1593",
+  "commit": "a31d29d55879",
+  "tree": "e45e484d6649",
   "dirty": []
  },
- "recorded_ts": "2026-12-26T22:43:26",
- "attempts": 48
+ "recorded_ts": "2026-12-27T17:56:11",
+ "attempts": 49
 }

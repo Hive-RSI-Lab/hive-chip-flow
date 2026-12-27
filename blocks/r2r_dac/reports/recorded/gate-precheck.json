@@ -3,7 +3,7 @@
  "gate": "precheck",
  "phase": "P3",
  "tool": "precheck",
- "input_digest": "dir_text:6884711cc9841f70dff16edf85fdd53567c03b1e659450b8320871f9fb493835",
+ "input_digest": "dir_text:8f69529adcd85019caca9cd21b6d513a2b7df5a4ef0c2abe690f83ad18a8215d",
  "status": "pass",
  "criteria": {
   "fail_severities": [
@@ -29,7 +29,7 @@
   }
  },
  "inputs_at_start": {
-  "top_gds": "dir_text:6884711cc9841f70dff16edf85fdd53567c03b1e659450b8320871f9fb493835",
+  "top_gds": "dir_text:8f69529adcd85019caca9cd21b6d513a2b7df5a4ef0c2abe690f83ad18a8215d",
   "top_lef": "dir_text:4cc7c6fb7c5c25386f1e687e40357690485c5fadebe3ad28a35060ad57d8fff8",
   "top_pnl": "dir_text:d06a160c5445858331b4bb32d96cadd531988e185c82faa8d11d68d00f217426",
   "top_spec": "json_canonical:ff2d62a33d88a82f3f7624df32fffda80a96e3ae13a19e611ccafbc1dafb330b",
@@ -40,10 +40,10 @@
  },
  "strength_at_start": 0,
  "engine": {
-  "commit": "5376fc8cbca7",
-  "tree": "3d36885b1593",
+  "commit": "a31d29d55879",
+  "tree": "e45e484d6649",
   "dirty": []
  },
- "recorded_ts": "2026-12-26T22:44:58",
- "attempts": 42
+ "recorded_ts": "2026-12-27T17:57:51",
+ "attempts": 43
 }
