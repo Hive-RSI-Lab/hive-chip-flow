@@ -4,7 +4,7 @@
  "block": "counter",
  "workspace": "blocks/counter",
  "created": "2026-10-29T09:54:57",
- "updated": "2026-12-27T04:51:34",
+ "updated": "2026-12-27T06:01:28",
  "phase": "P0",
  "toolchain": null,
  "gates": {
@@ -70,9 +70,9 @@
   "lint": {
    "phase": "P4",
    "status": "pass",
-   "attempts": 3,
+   "attempts": 4,
    "last": {
-    "ts": "2026-11-01T11:10:23",
+    "ts": "2026-12-27T06:01:28",
     "status": "pass",
     "failing_count": 0,
     "total": 0,
@@ -80,7 +80,13 @@
      "rtl": "dir_text:aa4436b381bcec7f90468678cdd7f947f043ff26c9e6434a4f318d1428e1b97f",
      "spec_yaml_sans_formal": "json_canonical_sans_formal:ec426c58dd9f2334b09759284010f4068e5638e331ac28be8742ab3fee1e7b69"
     },
-    "job": null
+    "strength": 1,
+    "job": null,
+    "engine": {
+     "commit": "3b678d27f25e",
+     "tree": "549a410d0eb5",
+     "dirty": []
+    }
    },
    "history": [
     {
@@ -115,6 +121,23 @@
       "spec_yaml_sans_formal": "json_canonical_sans_formal:ec426c58dd9f2334b09759284010f4068e5638e331ac28be8742ab3fee1e7b69"
      },
      "job": null
+    },
+    {
+     "ts": "2026-12-27T06:01:28",
+     "status": "pass",
+     "failing_count": 0,
+     "total": 0,
+     "inputs": {
+      "rtl": "dir_text:aa4436b381bcec7f90468678cdd7f947f043ff26c9e6434a4f318d1428e1b97f",
+      "spec_yaml_sans_formal": "json_canonical_sans_formal:ec426c58dd9f2334b09759284010f4068e5638e331ac28be8742ab3fee1e7b69"
+     },
+     "strength": 1,
+     "job": null,
+     "engine": {
+      "commit": "3b678d27f25e",
+      "tree": "549a410d0eb5",
+      "dirty": []
+     }
     }
    ]
   },
@@ -7457,13 +7480,13 @@
    "path": "rtl",
    "kind": "rtl",
    "sha256": "dir_text:aa4436b381bcec7f90468678cdd7f947f043ff26c9e6434a4f318d1428e1b97f",
-   "hashed": "2026-12-27T04:51:34"
+   "hashed": "2026-12-27T06:01:28"
   },
   "spec_yaml_sans_formal": {
    "path": "spec/spec.yaml",
    "kind": "spec_yaml_sans_formal",
    "sha256": "json_canonical_sans_formal:ec426c58dd9f2334b09759284010f4068e5638e331ac28be8742ab3fee1e7b69",
-   "hashed": "2026-12-26T23:11:57"
+   "hashed": "2026-12-27T06:01:28"
   },
   "tb": {
    "path": "tb",
@@ -9837,6 +9860,14 @@
    "gate": "release",
    "status": "pass",
    "attempt": 44,
+   "failing_count": 0
+  },
+  {
+   "ts": "2026-12-27T06:01:28",
+   "event": "gate",
+   "gate": "lint",
+   "status": "pass",
+   "attempt": 4,
    "failing_count": 0
   }
  ]

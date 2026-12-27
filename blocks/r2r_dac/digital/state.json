@@ -4,7 +4,7 @@
  "block": "r2r_dac",
  "workspace": "blocks/r2r_dac/digital",
  "created": "2026-09-25T08:51:49",
- "updated": "2026-12-27T04:51:35",
+ "updated": "2026-12-27T06:01:25",
  "phase": "P8",
  "toolchain": null,
  "gates": {
@@ -136,9 +136,9 @@
   "lint": {
    "phase": "P4",
    "status": "pass",
-   "attempts": 12,
+   "attempts": 13,
    "last": {
-    "ts": "2026-11-30T15:39:03",
+    "ts": "2026-12-27T06:01:25",
     "status": "pass",
     "failing_count": 0,
     "total": 0,
@@ -146,8 +146,13 @@
      "rtl": "dir_text:860c50b565f75723f1b0e83db10b1d3a1344384904f2517c97529b5b50baee13",
      "spec_yaml_sans_formal": "json_canonical_sans_formal:9e9f14b5081707356099aa8748b81b20b2ff8b7da4f932d97d0083f497e6c127"
     },
-    "strength": 0,
-    "job": null
+    "strength": 1,
+    "job": null,
+    "engine": {
+     "commit": "3b678d27f25e",
+     "tree": "549a410d0eb5",
+     "dirty": []
+    }
    },
    "history": [
     {
@@ -289,6 +294,23 @@
      },
      "strength": 0,
      "job": null
+    },
+    {
+     "ts": "2026-12-27T06:01:25",
+     "status": "pass",
+     "failing_count": 0,
+     "total": 0,
+     "inputs": {
+      "rtl": "dir_text:860c50b565f75723f1b0e83db10b1d3a1344384904f2517c97529b5b50baee13",
+      "spec_yaml_sans_formal": "json_canonical_sans_formal:9e9f14b5081707356099aa8748b81b20b2ff8b7da4f932d97d0083f497e6c127"
+     },
+     "strength": 1,
+     "job": null,
+     "engine": {
+      "commit": "3b678d27f25e",
+      "tree": "549a410d0eb5",
+      "dirty": []
+     }
     }
    ]
   },
@@ -10443,7 +10465,7 @@
    "path": "rtl",
    "kind": "rtl",
    "sha256": "dir_text:860c50b565f75723f1b0e83db10b1d3a1344384904f2517c97529b5b50baee13",
-   "hashed": "2026-12-27T04:51:35"
+   "hashed": "2026-12-27T06:01:25"
   },
   "tb": {
    "path": "tb",
@@ -10481,7 +10503,7 @@
    "path": "spec/spec.yaml",
    "kind": "spec_yaml_sans_formal",
    "sha256": "json_canonical_sans_formal:9e9f14b5081707356099aa8748b81b20b2ff8b7da4f932d97d0083f497e6c127",
-   "hashed": "2026-12-26T23:11:59"
+   "hashed": "2026-12-27T06:01:25"
   },
   "harden_config": {
    "path": "harden/config.json",
@@ -14810,6 +14832,14 @@
    "gate": "release",
    "status": "pass",
    "attempt": 42,
+   "failing_count": 0
+  },
+  {
+   "ts": "2026-12-27T06:01:25",
+   "event": "gate",
+   "gate": "lint",
+   "status": "pass",
+   "attempt": 13,
    "failing_count": 0
   }
  ]
