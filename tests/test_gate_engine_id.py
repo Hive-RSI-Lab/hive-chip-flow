@@ -53,7 +53,8 @@ def engine(tmp_path, monkeypatch) -> Path:
 
 def gated(tmp_path: Path) -> Path:
     ws = make_vde_ws(tmp_path)
-    record(ws, *attest_mod.applicable_gates("vde"))
+    # in run order: a gate recorded before one it rests on would be stale
+    record(ws, *statelib.load_map()["gate_inputs"]["vde"])
     return ws
 
 
@@ -221,10 +222,18 @@ def test_an_edit_made_during_a_run_refuses(
     ws = gated(tmp_path)
     run_lint(monkeypatch, capsys, ws,
              lambda: (engine / LINT).write_text("two\n", encoding="utf-8"))
+    edited = statelib.engine_id()["tree"]
     (engine / LINT).write_text("one\n", encoding="utf-8")
     code, out, _ = release(ws, capsys)
     assert code == 1, out
-    assert "engine_uncommitted" in {v["kind"] for v in out["violations"]}
+    [msg] = [v["msg"] for v in out["violations"]
+             if v["kind"] == "engine_uncommitted"]
+    assert f"{tree_of(ws, 'sim')} then {edited} with uncommitted" in msg
+
+
+def test_a_run_git_could_not_name_at_the_end_names_no_engine(engine):
+    assert statelib.engine_ran(statelib.engine_id(), None) is None
+    assert statelib.engine_ran(None, statelib.engine_id()) is None
 
 
 def test_a_result_recorded_later_keeps_the_engine_it_ran_on(
@@ -269,7 +278,7 @@ def test_each_edit_gives_its_own_tree(engine):
     seen = {statelib.engine_id()["tree"]}
     for rel in (LINT, "engine/lib/new.py"):
         (engine / rel).parent.mkdir(exist_ok=True)
-        for text in ("two\n", "three\n"):
+        for text in ("two\n", "six\n"):    # one length: contents must count
             (engine / rel).write_text(text, encoding="utf-8")
             seen.add(statelib.engine_id()["tree"])
     assert len(seen) == 5

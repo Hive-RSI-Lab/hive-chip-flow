@@ -482,16 +482,17 @@ def engine_problems(ws: Path, skill: str) -> tuple[list[str], list[dict]]:
             if not isinstance(eng, dict) or not eng.get("tree"):
                 unnamed.append(name)
                 continue
-            for code in (eng, eng.get("end")):
-                if code:
-                    ran.setdefault(code["tree"],
-                                   (code.get("commit"), []))[1].append(name)
+            codes = [code for code in (eng, eng.get("end")) if code]
+            for code in codes:
+                ran.setdefault(code["tree"],
+                               (code.get("commit"), []))[1].append(name)
             dirty = eng.get("dirty")
             if dirty:
                 more = f" and {len(dirty) - 3} more" if len(dirty) > 3 else ""
                 problems.append(
                     f"engine_uncommitted: {name} ran on engine code "
-                    f"{eng['tree']} with uncommitted edits "
+                    f"{' then '.join(code['tree'] for code in codes)} "
+                    f"with uncommitted edits "
                     f"({', '.join(dirty[:3])}{more}); this release runs on "
                     f"{here['tree'] if here else 'code git cannot name'}. "
                     f"Commit or drop the edits and re-run {name}")
