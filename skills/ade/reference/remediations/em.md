@@ -1,4 +1,4 @@
-# em_wire_over / em_cut_over / em_net_unsplit / em_res_body_over / em_res_contact_over (em_ir)
+# em_wire_over / em_cut_over / em_cut_unplaced / em_net_unsplit / em_res_body_over / em_res_contact_over (em_ir)
 
 Also their transient forms, `em_<x>_rms_over` and `em_<x>_peak_over`.
 
@@ -32,6 +32,17 @@ The limits are never edited per block. Fix the layout generator.
   current crossing it (0.18 mA a cut for contact and via1-4, 0.14 mA for
   a poly contact). Draw more cuts there, or move part of the current to a
   second array. The count is the GDS's own: one drawn cut is one cut.
+  Only cuts drawn on the net itself are charged with its current, so the
+  finding is about the array it names, on that net. Where several arrays
+  join the same two pieces of metal, each may be held to all of the current.
+  An array is also held to all of the net's current when the drawn net does
+  not settle its share, for example when the net's label sits on a second
+  piece of metal that is not joined to the first: join the pieces.
+- **em_cut_unplaced**: the net's current changes layer at the place
+  named, and no cut of that net is drawn near it, so no cut was checked for
+  that current. Look at the place on the GDS. If a via or contact is missing,
+  draw it. If the net's own cut is there but farther away, move it to where
+  the wires cross. Another net's cut nearby does not count.
 
 - **em_net_unsplit**: magic drew this net in one piece, with no wire
   resistor, so the gate followed its current over the GDS instead. The

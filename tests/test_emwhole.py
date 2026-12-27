@@ -641,6 +641,214 @@ def test_a_split_net_that_cannot_be_measured_is_a_finding(tmp_path):
     assert "nothing is drawn at (50, 50)" in facts[0]["untraced"]
 
 
+# --- which net each cut is drawn on ------------------------------------------
+
+def _named(t, **at):
+    """`t` with more names in magic's .nodes file, at `at[name]` (um)."""
+    for name, (x, y) in at.items():
+        t.nodes[name] = (x, y, t.nodes["mid"][2])
+    return t
+
+
+def _arrays(t, tmp_path, layer):
+    return emirlib.cut_clusters(tmp_path / "top.gds", "top", LIM,
+                                t.drawn_cuts())[GDS[layer]]
+
+
+def _via1(x, y):
+    return ("via1", (x - .13, y - .13, x + .13, y + .13))
+
+
+# mid's metal1 wire with a via1 up to metal2, and clkb's metal1 with its own
+# via1 0.24 um from it, up to a second metal2
+CLKB = (WIDE, _via1(5, 1.2), ("metal2", (4.6, .8, 5.2, 1.45)),
+        ("metal1", (4.7, 1.55, 6, 1.95)), _via1(5, 1.75),
+        ("metal2", (4.6, 1.55, 6, 1.95)))
+
+
+def test_each_cut_array_is_of_one_net_and_names_it(tmp_path):
+    t = _named(_drawn(tmp_path, *CLKB), clkb=(5.5, 1.75))
+    got = {tuple(sorted(c.owners)): c.cuts
+           for c in _arrays(t, tmp_path, "via1")}
+    assert got == {("mid",): 1, ("clkb",): 1}
+    # counted without the drawn nets they are one array of two
+    [both] = emirlib.cut_clusters(tmp_path / "top.gds", "top", LIM)[
+        GDS["via1"]]
+    assert both.cuts == 2 and both.owners is None
+    assert {tuple(c.owners) for c in _arrays(t, tmp_path, "contact")} == {
+        ("mid",)}
+
+
+def test_a_cut_on_metal_nobody_names_has_no_owner(tmp_path):
+    t = _drawn(tmp_path, *CLKB)
+    assert {c.owners for c in _arrays(t, tmp_path, "via1")} == {
+        None, frozenset({"mid"})}
+
+
+def test_a_label_magic_does_not_list_leaves_the_owner_open(tmp_path):
+    """magic joined that metal to another net (through a well, say) and calls
+    it by the other name: its cuts may carry that net's current."""
+    t = _drawn(tmp_path, *CLKB)
+    t.labels["tap"] = [("metal1", t.kdb.Point(5500, 1750))]
+    assert None in {c.owners for c in _arrays(t, tmp_path, "via1")}
+    t = _named(t, clkb=(5.8, 1.75))
+    assert None in {c.owners for c in _arrays(t, tmp_path, "via1")}
+
+
+def _rate(t, c, i):
+    res = [("mid.t0", "mid.n99", 1.0), ("mid.t1", "mid.n99", 1.0)]
+    volts = {"mid.t0": i, "mid.t1": -i, "mid.n99": 0.0}
+    return gate.cut_rater(lambda: t, {**PADS, "mid.n99": (.9, 1.0)}, LIM)(
+        c, "mid", res, volts)
+
+
+def test_a_via_beside_the_current_is_not_judged_by_its_nodes_charge(tmp_path):
+    """The via to a metal2 that goes nowhere carries nothing, whatever the
+    node under it does; one the whole current crosses keeps all of it."""
+    t = _drawn(tmp_path, *CLKB[:3])
+    [stub] = _arrays(t, tmp_path, "via1")
+    assert _rate(t, stub, 0.3e-3) == pytest.approx(0.0, abs=1e-9)
+    (tmp_path / "s").mkdir()
+    t = _drawn(tmp_path / "s", ("metal1", (1, .5, 4, 1.5)),
+               ("metal1", (7, .5, 10.5, 1.5)), ("metal2", (3, .5, 8, 1.5)),
+               _via1(3.53, 1), _via1(7.43, .73), _via1(7.43, 1.25))
+    one, two = sorted(_arrays(t, tmp_path / "s", "via1"),
+                      key=lambda c: c.cuts)
+    assert _rate(t, one, 0.3e-3) == pytest.approx(0.3 / 0.18)
+    assert _rate(t, two, 0.3e-3) == pytest.approx(0.15 / 0.18)
+
+
+def test_a_ring_of_cuts_is_not_judged_by_the_array_inside_it(tmp_path):
+    """mid's metal1 fills a square with a field of vias to a metal2 that goes
+    nowhere, and a U of vias on metal nobody names runs round it."""
+    legs = ((2, 2.3, 2.6, 6.4), (6.2, 2.3, 6.8, 6.4), (2, 5.8, 6.8, 6.4))
+    ring = [(x, 2.6 + .7 * i) for x in (2.3, 6.5) for i in range(6)] + [
+        (3.0 + .7 * i, 6.1) for i in range(5)]
+    field = [(3.4 + .5 * i, 3 + .5 * j) for i in range(5) for j in range(5)]
+    t = _drawn(tmp_path, WIDE, ("metal1", (3, 1, 5.8, 5.4)),
+               ("metal2", (3, 2.6, 5.8, 5.4)),
+               *[(m, b) for m in ("metal1", "metal2") for b in legs],
+               *[_via1(x, y) for x, y in ring + field])
+    u, inner = sorted(_arrays(t, tmp_path, "via1"), key=lambda c: c.cuts)
+    assert (u.cuts, inner.cuts) == (17, 25) and u.owners is None
+    assert _rate(t, inner, 0.3e-3) == pytest.approx(0.0, abs=1e-9)
+    assert _rate(t, u, 0.3e-3) is None
+    u.owners = inner.owners               # even were it known to be mid's
+    assert _rate(t, u, 0.3e-3) is None
+
+
+def test_a_tap_charged_through_the_substrate_is_not_let_off(tmp_path):
+    t = _drawn(tmp_path, *CLKB[:3])
+    [stub] = _arrays(t, tmp_path, "via1")
+    stub.tap = True
+    assert _rate(t, stub, 0.3e-3) is None
+
+
+def test_the_drawing_settles_a_transient_too(tmp_path):
+    """The node under the via to nowhere passes 1 mA in pulses: its charge
+    is over, and the drawn net says the via has none of it."""
+    np = pytest.importorskip("numpy")
+    t = _drawn(tmp_path, *CLKB[:3])
+    [stub] = _arrays(t, tmp_path, "via1")
+    net = emirlib.FhNet("mid", "mid", nodes={
+        "mid": (10.5, 1, 1.23), "k": (5, 1, 1.23), "a": (1, 1, 1.23)},
+        segs=[("a", "k", 5.0, .55), ("k", "mid", 5.0, .55)])
+    rnodes = {**PADS, "mid.n99": (.9, 1.0), "mid": (10.5, 1)}
+    res = [("mid.t0", "mid.n99", 1.0), ("mid.t1", "mid.n99", 1.0)]
+    time = np.linspace(0, 1e-6, 5)
+    i = 1e-3 * np.array([0, 1, 1, 1, 0])
+    volts = {"mid.t0": i, "mid.t1": -i, "mid.n99": 0 * i, "mid": 0 * i}
+
+    def run(rate):
+        return gate.analyse_tran(
+            "tt", time, volts, {"mid": net}, rnodes, res,
+            {GDS["via1"]: [stub]}, LIM, "l/x.gds", "top", rate=rate)
+    v, _f = run(None)
+    assert any(x["kind"].startswith("em_cut") for x in v)
+    v, f = run(gate.cut_rater(lambda: t, rnodes, LIM))
+    assert not any(x["kind"].startswith("em_cut") for x in v)
+    [s] = f["cuts_settled_on_the_drawing"]
+    assert s["node_ratio"] > 1 and s["ratio"] == pytest.approx(0, abs=1e-6)
+
+
+def test_a_cut_the_drawing_cannot_judge_keeps_its_node_charge(tmp_path):
+    t = _drawn(tmp_path, *CLKB[:3])
+    [stub] = _arrays(t, tmp_path, "via1")
+    def refuse():
+        raise emirlib.EmirError("no drawing")
+    rate = gate.cut_rater(refuse, PADS, LIM)
+    assert rate(stub, "mid", [("mid.t0", "mid", 1.0)],
+                {"mid.t0": 1e-3, "mid": 0.0}) is None
+
+
+def _hop(tmp_path, near=1, far=1, *extra):
+    """mid's metal1 stops at x = 4 and goes on at x = 7, with metal2 across
+    the gap on `near` x 1 and `far` x 1 columns of via1. magic writes one
+    wire at one height from pad to pad, with no node within 2 um of a via."""
+    tmp_path.mkdir(exist_ok=True)
+    t = _drawn(tmp_path, ("metal1", (1, 0, 4, 2)), ("metal1", (7, 0, 10.5, 2)),
+               ("metal2", (3, 0, 8, 2)),
+               *[_via1(x, .3 + .52 * k) for x, n in ((3.53, near), (7.43, far))
+                 for k in range(n)], *extra)
+    net = emirlib.FhNet("mid", "mid", nodes={
+        "mid": (10.5, 1, 1.23), "a": (1, 1, 1.23)},
+        segs=[("a", "mid", 2.0, .55)])
+    return t, net
+
+
+def _hop_over(t, net, arrays, tran=False, traced=True):
+    """Left edges of the via arrays the gate reports at 0.3 mA."""
+    rnodes = {**PADS, "mid.n99": (.9, 1.0), "mid": (10.5, 1)}
+    res = [("mid.t0", "mid.n99", 1.0), ("mid.t1", "mid.n99", 1.0)]
+    i = 0.3e-3 * (np.ones(5) if tran else 1.0)
+    volts = {"mid.t0": i, "mid.t1": -i, "mid.n99": 0 * i, "mid": 0 * i}
+    kw = {"rate": gate.cut_rater(lambda: t, rnodes, LIM)} if traced else {}
+    if tran:
+        v, _f = gate.analyse_tran(
+            "tt", np.linspace(0, 1e-6, 5), volts, {"mid": net}, rnodes, res,
+            {GDS["via1"]: arrays}, LIM, "l/x.gds", "top", **kw)
+    else:
+        v, _f = gate.analyse("tt", volts, {"mid": net}, rnodes, res,
+                             {GDS["via1"]: arrays}, LIM, [], 1.0, "l/x.gds",
+                             "top", **kw)
+    assert all(x["kind"].startswith("em_cut") for x in v)
+    return {x["box_um"][0] for x in v}
+
+
+@pytest.mark.parametrize("tran", [False, True])
+@pytest.mark.parametrize("near, far, over", [
+    (1, 1, {3.4, 7.3}), (1, 3, {3.4}), (3, 1, {7.3}), (3, 3, set())])
+def test_a_hop_up_and_back_inside_one_wire_is_judged(tmp_path, tran, near,
+                                                     far, over):
+    """0.3 mA through one via is over (0.18 mA), however many cuts the other
+    end of the hop has; three are enough."""
+    t, net = _hop(tmp_path, near, far)
+    assert _hop_over(t, net, _arrays(t, tmp_path, "via1"), tran) == over
+
+
+def test_what_is_beside_a_hop_does_not_hide_it(tmp_path):
+    """Nine cuts nobody names, and nine on mid's own stub, lie between."""
+    grid = [(x + .52 * i, y + .52 * j) for x, y in ((4.9, 3.3), (1.3, 3.3))
+            for i in range(3) for j in range(3)]
+    t, net = _hop(tmp_path, 1, 3, ("metal1", (4.6, 3, 6.3, 4.7)),
+                  ("metal2", (4.6, 3, 6.3, 4.7)), ("metal1", (1, 2, 2.7, 4.7)),
+                  ("metal2", (1, 3, 2.7, 4.7)), *[_via1(x, y) for x, y in grid])
+    arrays = _arrays(t, tmp_path, "via1")
+    assert sorted(c.cuts for c in arrays) == [1, 3, 9, 9]
+    assert _hop_over(t, net, arrays) == {3.4}
+
+
+def test_an_array_the_drawing_cannot_settle_keeps_the_whole_current(tmp_path):
+    t, net = _hop(tmp_path)
+    arrays = _arrays(t, tmp_path, "via1")
+    assert _hop_over(t, net, arrays, traced=False) == {3.4, 7.3}
+    # two single vias 1.4 um apart are a loop: either may take all of it
+    t, net = _hop(tmp_path / "loop", 0, 3, _via1(3.53, .3), _via1(3.53, 1.7))
+    arrays = _arrays(t, tmp_path / "loop", "via1")
+    assert sorted(c.cuts for c in arrays) == [1, 1, 3]
+    assert _hop_over(t, net, arrays) == {3.4}
+
+
 # --- the gate on a real block ------------------------------------------------
 
 LINK = ("LINK = 0.5\n", "LINK = 0.38\n")

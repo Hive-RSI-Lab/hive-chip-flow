@@ -206,6 +206,56 @@ def test_with_no_array_on_the_net_every_one_in_reach_is_charged():
     assert other.amps == pytest.approx(1e-4)
 
 
+def _via(x, y, net, cuts=1):
+    """A via1 array drawn on `net`, its pad 0.1 um round it."""
+    w = 0.26 * cuts
+    return emirlib.Cluster((35, 0), (x, y, x + w, y + 0.26), cuts,
+                           pad=_region((x - .1, y - .1, x + w + .1, y + .36)),
+                           owners=frozenset({net}))
+
+
+def test_only_a_cut_drawn_on_the_net_is_charged():
+    # both pads overlap the strap in plan, 0.3 um apart: one is clkb's via
+    # on a metal the strap only crosses (issue #621)
+    mine, other = _via(3.6, -.13, "vss"), _via(4.1, -.13, "clkb")
+    _charge([mine, other])
+    assert mine.amps == pytest.approx(1e-4) and other.amps == 0.0
+    # with no cut of its own in reach the net still charges none of clkb's
+    other = _via(4.1, -.13, "clkb")
+    _charge([other])
+    assert other.amps == 0.0 and not other.nets
+
+
+def test_an_overloaded_cut_of_the_net_itself_is_still_flagged():
+    def over(*arrays):
+        for c in arrays:
+            c.amps *= 3                      # 0.3 mA; one via1 takes 0.18
+        return [c for c, _per, _lim in
+                emirlib.cuts_over({(35, 0): list(arrays)}, LIM)]
+    mine, other = _via(3.6, -.13, "vss"), _via(4.1, -.13, "clkb")
+    _charge([mine, other])
+    assert over(mine, other) == [mine]
+    # drawn with two cuts it passes, and the flag goes nowhere else
+    mine, other = _via(3.4, -.13, "vss", 2), _via(4.1, -.13, "clkb")
+    _charge([mine, other])
+    assert mine.amps == pytest.approx(1e-4) and over(mine, other) == []
+
+
+def test_a_cut_added_beside_a_charged_one_moves_no_flag_to_a_gate_contact():
+    # an orphan goes to the smallest array near the nearest. Gate contacts
+    # of other nets, one cut each, sit in that band: once the net's own
+    # array had two cuts they were next in line, one after the other
+    net = emirlib.FhNet("vdd", "vdd", nodes={"a": (0, 0, 0)}, segs=[])
+    gates = [_via(1.0, .5, "vbp"), _via(1.4, .5, "vbh"), _via(.2, .5, "vdump")]
+    for cuts in (1, 2, 3):
+        mine, charge = _via(1.2, 0, "vdd", cuts), {}
+        rec = emirlib._charge_orphan(
+            net, {"a"}, {(0, 0)}, 3e-4, [(35, 0)], {(35, 0): [mine, *gates]},
+            "x", charge, lambda c: "vdd" in c.owners)
+        assert [c for c, _ in charge.values()] == [mine]
+        assert rec["cuts"] == cuts
+
+
 def test_a_nets_charge_on_an_array_is_capped_at_its_total():
     mine = emirlib.Cluster((35, 0), (3.9, -0.1, 4.1, 0.1), 1)  # no pad: kept
     _charge([mine], cap=4e-5)
@@ -252,11 +302,11 @@ def test_an_orphan_goes_to_the_smallest_array_on_the_net():
         assert rec["cuts"] == want.cuts
 
 
-def test_an_orphans_array_is_kept_between_timepoints_and_still_refused():
+def test_an_orphans_array_is_kept_between_timepoints_and_none_is_told():
     # a transient charges the same orphan node at every timepoint: the
     # array it picks is geometry alone, kept in the memo, and the amps of
-    # each call still land on it; a node with no array in reach is refused
-    # every time, memo or not
+    # each call still land on it; a node with no array in reach charges
+    # nothing and says so every time, memo or not
     net = emirlib.FhNet("n", "n", nodes={"a": (0, 0, 0)}, segs=[])
     mine = emirlib.Cluster((33, 0), (2, 0, 3, 1), 3)
     calls, memo, charge = [], {}, {}
@@ -273,9 +323,12 @@ def test_an_orphans_array_is_kept_between_timepoints_and_still_refused():
     far = {(33, 0): [emirlib.Cluster((33, 0), (50, 0, 51, 1), 3)]}
     memo = {}                      # another net: its own memo
     for _ in range(2):
-        with pytest.raises(emirlib.EmirError):
-            emirlib._charge_orphan(net, {"a"}, {(0, 0)}, 1e-4, [(33, 0)],
-                                   far, "x", {}, on_net, memo)
+        charge = {}
+        rec = emirlib._charge_orphan(net, {"a"}, {(0, 0)}, 1e-4, [(33, 0)],
+                                     far, "x", charge, on_net, memo)
+        assert rec == {"net": "n", "at": [0, 0], "amps": 1e-4, "what": "x",
+                       "charged": None, "unplaced": True}
+        assert charge == {}
 
 
 def test_an_orphan_goes_to_the_smallest_array_near_the_nearest():
@@ -722,6 +775,103 @@ def test_a_narrow_pulsed_strap_passes_dc_but_fails_rms():
                              "layout/x.gds", "strap")
     assert _kinds(v) == ["em_wire_rms_over"]
     assert f["worst_wire"]["ratio"] > 1.0
+
+
+@pytest.mark.parametrize("owner, kinds", [
+    ("out", ["em_cut_over"]), ("clkb", ["em_cut_unplaced"]),
+    (None, ["em_cut_over"])])
+def test_a_layer_change_with_no_cut_of_its_net_is_named(owner, kinds):
+    """0.3 mA goes from a poly plate to a metal1 strap at (4, 0), and the one
+    contact there is drawn on `owner`. On another net it answers for none of
+    it, and the gate says so, at the operating point and in a transient."""
+    net = emirlib.FhNet("out", "out", nodes={
+        "out": (0, 0, 0), "j": (4, 0, 0), "w": (8, 0, 0)},
+        segs=[("out", "j", 1.0, 0.55), ("j", "w", 5.0, 0.2)])
+    contact = emirlib.Cluster((33, 0), (3.9, -.1, 4.12, .12), 1,
+                              pad=_region((3.8, -.2, 4.2, .2)),
+                              owners=owner and frozenset({owner}))
+    res, rnodes = [("out.n1", "out", 1.0)], {"out.n1": (8, 0), "out": (0, 0)}
+    v, _f = gate.analyse("tt", {"out": 0.0, "out.n1": -3e-4}, {"out": net},
+                         rnodes, res, {(33, 0): [contact]}, LIM, [], 1.0,
+                         "layout/x.gds", "top")
+    assert _kinds(v) == kinds
+    if owner == "clkb":
+        assert (v[0]["net"], v[0]["x_um"], v[0]["y_um"]) == ("out", 4, 0)
+        assert v[0]["amps"] == pytest.approx(3e-4)
+        assert "0.3 mA changes layer near (4.00, 0.00) um" in str(v[0])
+    np = pytest.importorskip("numpy")
+    t = np.linspace(0, 1e-6, 5)
+    v, _f = gate.analyse_tran(
+        "tt", t, {"out": 0 * t, "out.n1": -3e-4 * np.array([0, 1, 1, 1, 0])},
+        {"out": net}, rnodes, res, {(33, 0): [contact]}, LIM, "layout/x.gds",
+        "top")
+    named = [x for x in v if x["kind"] == "em_cut_unplaced"]
+    assert len(named) == (owner == "clkb")
+    assert bool(named) or v
+    if named:
+        assert len(v) == 1 and "tt (transient)" in str(v[0])
+        assert v[0]["amps"] == pytest.approx(3e-4)
+
+
+def test_an_array_no_node_is_near_starts_at_its_nets_whole_current():
+    """The net's one via1 is 4 um from every extracted node. It is judged for
+    all the net carries until a drawing shows less; another net's via, one
+    of an unknown net and a tap are not."""
+    np = pytest.importorskip("numpy")
+    net = emirlib.FhNet("out", "out", nodes={
+        "out": (0, 0, 1.23), "w": (8, 0, 1.23)},
+        segs=[("out", "w", 2.0, 0.55)])
+    res, rnodes = [("out.n1", "out", 1.0)], {"out.n1": (8, 0), "out": (0, 0)}
+
+    def vias(cuts):
+        return {(35, 0): [emirlib.Cluster(
+            (35, 0), (4, y, 4.26, y + .26), n, tap=tap,
+            owners=owner and frozenset({owner}))
+            for owner, y, n, tap in (("out", 0, cuts, False),
+                                     ("clkb", 1, 1, False),
+                                     (None, 2, 1, False),
+                                     ("out", 3, 1, True))]}
+
+    t = np.linspace(0, 1e-6, 5)
+    pulse = np.array([0, 1, 1, 1, 0])
+    for cuts, over in ((1, 1), (9, 0)):
+        v, _f = gate.analyse("tt", {"out": 0.0, "out.n1": -5e-4},
+                             {"out": net}, rnodes, res, vias(cuts), LIM, [],
+                             1.0, "l/x.gds", "top")
+        assert _kinds(v) == ["em_cut_over"] * over
+        assert [(x["refs"], x["amps"]) for x in v] \
+            == [(["35/0", "out", "tt"], pytest.approx(5e-4))] * over
+        v, _f = gate.analyse_tran(
+            "tt", t, {"out": 0 * t, "out.n1": -5e-4 * pulse}, {"out": net},
+            rnodes, res, vias(cuts), LIM, "l/x.gds", "top")
+        assert len({str(x["box_um"]) for x in v}) == over
+        assert {x["box_um"][1] for x in v} <= {0}
+
+
+def test_substrate_leakage_is_not_an_unplaced_layer_change():
+    """5 uA between the substrate and metal with no drawn tap is junction
+    leakage (SUBSTRATE_MAX_FRAC) on a net whose metal carries 0.2 mA, at the
+    operating point and in a transient."""
+    np = pytest.importorskip("numpy")
+    net = emirlib.FhNet("vss", "vss", nodes={
+        "vss": (0, 0, 0), "m": (10, 0, 0), "j": (20, 0, 0), "w": (80, 0, 0)},
+        segs=[("vss", "m", 2.0, 0.55), ("m", "j", 2.0, 0.55),
+              ("j", "w", 10, 0.01)])
+    res = [("vss.t5", "vss", 1.0), ("vss.t6", "vss", 1.0)]
+    rnodes = {"vss.t5": (80, 0), "vss.t6": (10, 0), "vss": (0, 0)}
+    amps = {"vss.t5": 5e-6, "vss.t6": 2e-4, "vss": 0.0}
+    tap = [emirlib.Cluster((33, 0), (100, 100, 102, 102), 9, tap=True,
+                           owners=frozenset({"vss"}))]
+    v, f = gate.analyse("tt", amps, {"vss": net}, rnodes, res,
+                        {(33, 0): tap}, LIM, [], 1.0, "l/x.gds", "top")
+    assert v == [] and [o["charged"] for o in f["cuts_located_off_magic"]] \
+        == [None]
+    t = np.linspace(0, 1e-6, 5)
+    v, f = gate.analyse_tran(
+        "tt", t, {n: a * np.array([0, 1, 1, 1, 0]) for n, a in amps.items()},
+        {"vss": net}, rnodes, res, {(33, 0): tap}, LIM, "l/x.gds", "top")
+    assert v == [] and [o["charged"] for o in f["cuts_located_off_magic"]] \
+        == [None]
 
 
 def test_a_rare_narrow_pulse_fails_the_duty_scaled_peak_only():
