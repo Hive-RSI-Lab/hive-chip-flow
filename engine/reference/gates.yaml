@@ -136,7 +136,7 @@ gates:
     cover:
       phase: P4
       tool: cover
-      strength: 1
+      strength: 2
       fail_severities: [error]
       max_count: 0
       fault: "an unreachable state"
@@ -146,7 +146,9 @@ gates:
         one `case` on its register with constant next states, and expression
         terms at or above 90% on the DUT; exclusions carry reasons. A state of
         these whose transitions cannot be counted fails until it is excluded
-        with one. Every SV cover point a spec.yaml requirement names (cover:
+        with one, and so does a register that works as a state machine in any
+        other form. A `verilator coverage_off` comment in the design fails.
+        Every SV cover point a spec.yaml requirement names (cover:
         [LABEL]) is hit by the visible tests. When holdout/ has tests, the
         tb+holdout merged percentages are reported too, never judged.
     reset_indep:

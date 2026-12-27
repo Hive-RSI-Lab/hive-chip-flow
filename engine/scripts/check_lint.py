@@ -111,7 +111,6 @@ errors and never allowlist-able: change the .rdl and run regmap.py again.
 from __future__ import annotations
 
 import argparse
-import os
 import re
 import subprocess
 import sys
@@ -122,6 +121,7 @@ ENGINE = SCRIPTS.parent
 REPO = ENGINE.parent
 sys.path.insert(0, str(ENGINE / "lib"))
 import checklib  # noqa: E402
+import commentlib  # noqa: E402
 import regmaplib  # noqa: E402
 import speclib  # noqa: E402
 from checklib import CheckError  # noqa: E402
@@ -307,12 +307,6 @@ def collect_sources(ws: Path) -> list[Path]:
     return checklib.order_sources(files)
 
 
-# A string, a comment or an escaped identifier: whichever starts first owns
-# the text, so a `//` in a string is no comment and a `"` in a comment opens
-# no string.
-TOKEN_RE = re.compile(
-    r'"""(?:\\.|[^\\])*?"""|"(?:\\.|[^"\\\n])*"'
-    r"|//[^\n]*|/\*.*?(?:\*/|\Z)|\\[^\s]+", re.S)
 # What verilator 5.052 and slang 11.0 obey, by experiment. The tool's name opens
 # the comment, and verilator needs no space after it. `full_case` hides
 # CASEINCOMPLETE and `public` hides UNUSEDSIGNAL; yosys obeys `full_case` too.
@@ -320,27 +314,9 @@ OFF_COMMENT_RE = re.compile(
     r"/[/*]\s*(?:verilator\s*(?:lint_off|public)|slang\s+lint_off"
     r"|(?:verilator|synopsys|cadence|pragma|ambit\s+synthesis)\s*full_case\b)",
     re.I)
-CONFIG_RE = re.compile(r"`verilator_config\b")
 PRAGMA_RE = re.compile(r"`pragma\b(?P<rest>[^\n]*)")
 # `error=`/`fatal=` make slang stricter and push/pop change nothing alone.
 PRAGMA_STRICT = {"diagnostic", "error", "fatal", "push", "pop"}
-ANGLE_INCLUDE_RE = re.compile(r"`include\s*<([^>\n]+)>")
-RTL_SUFFIXES = {".v", ".sv", ".vh", ".svh"}
-
-
-def _included(ws: Path, path: Path, names) -> list[Path]:
-    """The files among `names` that exist in the workspace the parsers run in
-    or beside the including file: both, as verilator and slang may differ."""
-    found = []
-    for name in names:
-        for base in (ws, path.parent):
-            try:
-                hit = (base / name).resolve()
-                if hit.is_file():
-                    found.append(hit)
-            except (OSError, ValueError):   # a string that is no path
-                continue
-    return found
 
 
 def _pragma_hides(rest: str) -> bool:
@@ -357,39 +333,14 @@ def _pragma_hides(rest: str) -> bool:
 
 def lint_off_findings(ws: Path, files: list[Path]) -> list[dict]:
     """One `lint_off_comment` per directive that hides a parser's finding, in
-    `files`, in every other source or header under rtl/, and in what they
-    include. Any string that names an existing file counts as an include,
-    because a macro can hold the name."""
-    root = ws.resolve()
-    queue = list(dict.fromkeys(
-        f.resolve() for f in [*files, *sorted(
-            p for p in (root / "rtl").rglob("*")
-            if p.suffix in RTL_SUFFIXES and p.is_file())]))
-    seen, violations = set(queue), []
-    for path in queue:                      # grows while it is walked
-        try:
-            text = path.read_text(encoding="utf-8", errors="replace")
-        except OSError:                     # the parsers can't read it either
-            continue
-        tokens = list(TOKEN_RE.finditer(text))
-        names = [t.group().strip('"`') for t in tokens
-                 if t.group().startswith('"')] + ANGLE_INCLUDE_RE.findall(text)
-        for hit in _included(root, path, names):
-            if hit not in seen:
-                seen.add(hit)
-                queue.append(hit)
-
-        # comments and strings blanked, every offset and line kept
-        code = TOKEN_RE.sub(
-            lambda m: re.sub(r"[^\n]", " ", m.group()), text)
-        hits = [(t.start(), f"the comment '{' '.join(t.group().split())[:80]}'")
-                for t in tokens if OFF_COMMENT_RE.match(t.group())]
+    every file commentlib.walk() reads."""
+    violations = []
+    for name, text, tokens, code in commentlib.walk(ws, files):
+        hits = commentlib.comments(tokens, OFF_COMMENT_RE)
         hits += [(m.start(), "a `pragma that can lower slang's findings")
                  for m in PRAGMA_RE.finditer(code)
                  if _pragma_hides(m["rest"])]
-        hits += [(m.start(), "a `verilator_config block")
-                 for m in CONFIG_RE.finditer(code)]
-        name = Path(os.path.relpath(path, root)).as_posix()
+        hits += commentlib.config_blocks(code)
         violations += [checklib.violation(
             "lint", "error", name, None, "lint_off_comment", [],
             f"{what} hides lint findings, so nobody has to give a reason for "
