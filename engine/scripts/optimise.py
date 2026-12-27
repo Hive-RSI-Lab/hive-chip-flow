@@ -739,10 +739,11 @@ def bench_fault_refusal(violations: list[dict], start_sizing: dict,
         "kept_sizing": start_sizing, "full_corner_pass": False,
         "full_corner_violations": violations,
         "remediation": (
-            f"nothing was simulated: {'; '.join(found)} is in the bench, the "
-            f"netlist or the spec, not in a measure, so sim_pvt reports it "
-            f"for every sizing and no search could write a winner. "
-            f"{target_rel} is left as it was. Fix each one (its msg in "
+            f"nothing was simulated. Found in the bench, the netlist or the "
+            f"spec: {'; '.join(found)}. sim_pvt reports this for every "
+            f"sizing, so no search could write a winner. {target_rel}, "
+            f"trials.tsv and log/ are left as they were, from any earlier "
+            f"run. Fix each one (its msg in "
             f"full_corner_violations says how), run `optimise.py start` "
             f"again (it freezes tb/), then `numeric`")}
 
