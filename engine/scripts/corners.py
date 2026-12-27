@@ -255,7 +255,7 @@ def rc_knobs_without_corners(knob_field, variant_field, knobs: dict[str, dict],
     about resistance and needs no variant. Both fields must already be
     well-formed; spec_lint and the gate both ask here."""
     def names(field, table):
-        return list(table) if field == "all" else list(field or [])
+        return list(table if field == "all" else dict.fromkeys(field or []))
     asked = {variants[v]["pair"] for v in names(variant_field, variants)}
     return [{"knob": k, "r": knobs[k]["r"],
              "needs": [v for v, row in variants.items()
@@ -271,7 +271,7 @@ def rc_knobs_without_corners_msg(gap: dict) -> str:
             f"pex_rc_corners does not ask for {need}, the PDK's real RC corner "
             "at the same process. A via moves several times further there, so "
             f"the knob alone can pass a via-heavy route that fails. Add {need} "
-            f"to pex_rc_corners, or drop {gap['knob']}")
+            "to pex_rc_corners")
 
 
 def passive_of(corner: dict, device: str | None = None) -> str:
