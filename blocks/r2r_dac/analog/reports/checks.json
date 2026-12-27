@@ -1,7 +1,7 @@
 {
  "skill": "ade",
  "block": "r2r_dac_analog",
- "ts": "2026-12-26T08:09:15",
+ "ts": "2026-12-27T17:53:35",
  "pdk": {
   "name": "gf180mcuD",
   "open_pdks": "1689ac3f2dc763876eaf967227c7dfe831b031ae",
@@ -58,8 +58,8 @@
    "tool": "analog_em_ir",
    "version": 1,
    "status": "pass",
-   "attempts": 10,
-   "ts": "2026-12-22T00:35:52",
+   "attempts": 11,
+   "ts": "2026-12-27T17:42:00",
    "inputs": {
     "layout": "dir_text:0e70004ef7ec01fff4a595cd07d638e11de9e4cc13b19173de7d027b54f419c9",
     "tb": "dir_text:b0cefb3731f4b3ce1262e4a17578da18761c0bb9e4647f0ad11db73a345f8b0c",
@@ -259,5 +259,5 @@
    "reason": null
   }
  ],
- "attestation_sha256": "35e49a746318b7df0448badbee22a749c9e76e56945d0a476a0e3405da5ae09b"
+ "attestation_sha256": "5b87f257a09f97dae3181c23c3aa39f4e5188b2f9bf6716e02d90cabce0e7a70"
 }

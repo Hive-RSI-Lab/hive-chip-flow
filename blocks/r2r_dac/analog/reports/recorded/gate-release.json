@@ -21,7 +21,7 @@
  "violations": [],
  "facts": {
   "attestation": "reports/checks.json",
-  "attestation_sha256": "35e49a746318b7df0448badbee22a749c9e76e56945d0a476a0e3405da5ae09b",
+  "attestation_sha256": "5b87f257a09f97dae3181c23c3aa39f4e5188b2f9bf6716e02d90cabce0e7a70",
   "disposition": "gates-green",
   "waived": [],
   "private_scan": {
@@ -30,7 +30,19 @@
   "clean_checkout": {
    "checked": true,
    "files": 38
-  }
+  },
+  "warnings": [
+   {
+    "kind": "engine_mixed",
+    "file": "state.json",
+    "msg": "the gates ran on different engine code: e45e484d6649 (commit 3f312a14ac2d): this release; 63038904f16a (commit 6e2fd682f866): em_ir"
+   },
+   {
+    "kind": "engine_unrecorded",
+    "file": "state.json",
+    "msg": "these records don't name the engine code they ran on: bench_strength, drc, erc, layout_match, lvs, mc, netlist_lint, pex_sim, sim_pvt, sim_tt, spec_lint"
+   }
+  ]
  },
  "inputs_at_start": {
   "netlist": "dir_text:2c6d358ba4c3ec93f5dc910e1777df9a3f5418293791a715229fa1b8d22d1e4e",
@@ -40,6 +52,11 @@
   "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2"
  },
  "strength_at_start": 0,
- "recorded_ts": "2026-12-26T08:09:16",
- "attempts": 26
+ "engine": {
+  "commit": "3f312a14ac2d",
+  "tree": "e45e484d6649",
+  "dirty": []
+ },
+ "recorded_ts": "2026-12-27T17:53:36",
+ "attempts": 27
 }
