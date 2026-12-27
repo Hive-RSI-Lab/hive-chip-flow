@@ -461,7 +461,8 @@ def test_a_jump_only_the_source_text_made_is_not_counted(tmp_path, capsys):
     assert not any("STEP" in x for x in missed), missed
     blind = {v["fsm"]: v["states"] for v in out["violations"]
              if v["kind"] == "fsm_arcs_not_seen"}
-    assert blind == {"top.c": ["RUN"]}
+    # b's write after the case is for DONE alone
+    assert blind == {"top.b": ["DONE"], "top.c": ["RUN"]}
     assert status == "fail"
 
 
@@ -553,6 +554,102 @@ def test_ordinary_forms_count_and_a_reset_does_not_pass_for_a_jump(
     assert kinds == [("fsm_arc_not_covered", "top.a::RUN->IDLE")], out
     # 4 machines of 4 states, a reset and 5 jumps, and c's IDLE->IDLE
     assert (out["fsm_covered"], out["fsm_total"]) == (40, 41)
+    assert status == "fail"
+
+
+# in each, a flush or a reset lands on IDLE from DONE and the stop that would
+# take DONE there is never raised: r's flush reads a bit of a vector, u1's is
+# built into one variant only, f's comes before the case, so nothing tells it
+# from the jump. s leaves RUN from outside the case. e is 400 branches deep.
+_CHAIN = " else ".join(f"if (n == 9'd{i}) e <= DONE;" for i in range(400))
+RTL_FSM_FLUSHED = """\
+module kid #(parameter FL = 0) (input wire clk, input wire rst, input wire x,
+             input wire go, input wire stop, output reg [1:0] s);
+  localparam IDLE = 2'd0, RUN = 2'd1, DONE = 2'd2, HOLD = 2'd3;
+  always @(posedge clk) if (rst || (FL != 0 && x)) s <= IDLE;
+    else case (s)
+      IDLE: if (go) s <= RUN;
+      RUN, DONE: if (stop) s <= IDLE;
+                 else if (go) s <= (s == RUN) ? DONE : HOLD;
+      HOLD: s <= IDLE;
+    endcase
+endmodule
+module top (input wire clk, input wire rst, input wire go, input wire stop,
+            input wire x, output reg [1:0] r, output reg [1:0] f,
+            output reg [1:0] s, output reg [1:0] e, output reg [8:0] n,
+            output wire [3:0] k);
+  localparam IDLE = 2'd0, RUN = 2'd1, DONE = 2'd2, HOLD = 2'd3;
+  wire [1:0] ctl = {1'b0, x};
+  always @(posedge clk) if (rst) r <= IDLE; else if (ctl[0]) r <= IDLE;
+    else case (r)
+      IDLE: if (go) r <= RUN;
+      RUN, DONE: if (stop) r <= IDLE;
+                 else if (go) r <= (r == RUN) ? DONE : HOLD;
+      HOLD: r <= IDLE;
+    endcase
+  always @(posedge clk) if (rst) f <= IDLE;
+    else begin
+      if (x) f <= IDLE;
+      case (f)
+        IDLE: if (go) f <= RUN;
+        RUN, DONE: if (stop) f <= IDLE;
+                   else if (go) f <= (f == RUN) ? DONE : HOLD;
+        HOLD: f <= IDLE;
+      endcase
+    end
+  always @(posedge clk) if (rst) s <= IDLE;
+    else begin
+      case (s)
+        IDLE: if (go) s <= RUN;
+        RUN: if (go) s <= DONE;
+        DONE: s <= HOLD;
+        HOLD: s <= IDLE;
+      endcase
+      if (s == RUN && stop) s <= IDLE;
+    end
+  always @(posedge clk) if (rst) n <= 0; else n <= n + 9'd1;
+  always @(posedge clk) if (rst) e <= IDLE;
+    else case (e)
+      IDLE: e <= RUN;
+      RUN: CHAIN
+      DONE: if (stop) e <= HOLD; else e <= IDLE;
+      HOLD: e <= IDLE;
+    endcase
+  kid #(.FL(0)) u0 (.clk(clk), .rst(rst), .x(x), .go(go), .stop(stop),
+                    .s(k[1:0]));
+  kid #(.FL(1)) u1 (.clk(clk), .rst(rst), .x(x), .go(go), .stop(stop),
+                    .s(k[3:2]));
+endmodule
+""".replace("CHAIN", _CHAIN)
+TB_FSM_FLUSHED = """\
+import cocotb
+from cocotb.clock import Clock
+from cocotb.triggers import FallingEdge
+
+@cocotb.test()
+async def test_runs(dut):
+    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
+    for rst, go, stop, x in [
+            (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 1, 0, 0),
+            (0, 1, 0, 0), (0, 1, 0, 0), (0, 0, 0, 0), (0, 1, 0, 0),
+            (0, 1, 0, 0), (0, 0, 0, 1), (1, 0, 0, 0), (0, 0, 0, 0)]:
+        dut.rst.value, dut.go.value = rst, go
+        dut.stop.value, dut.x.value = stop, x
+        await FallingEdge(dut.clk)
+"""
+
+
+@pytest.mark.slow
+def test_a_flush_does_not_pass_for_a_jump_never_taken(tmp_path, capsys):
+    _, out, status = _cover(tmp_path, capsys, RTL_FSM_FLUSHED,
+                            TB_FSM_FLUSHED)
+    missed = {v["label"] for v in out["violations"]
+              if v["kind"] == "fsm_arc_not_covered"}
+    assert {f"top.{m}::DONE->IDLE" for m in ("r", "u0.s", "u1.s")} \
+        | {"top.e::DONE->HOLD", "top.e::HOLD->IDLE"} == missed, out
+    blind = {v["fsm"]: v["states"] for v in out["violations"]
+             if v["kind"] == "fsm_arcs_not_seen"}
+    assert blind == {"top.f": ["DONE", "RUN"], "top.s": ["RUN"]}
     assert status == "fail"
 
 
@@ -699,10 +796,10 @@ def test_a_jump_is_counted_on_its_own_side_and_no_more_than_was_seen():
          ("m", "t.v", 8, 5): 1}                          # an if alone
     taken, other = ("t.v", 7, 9, 0), ("t.v", 7, 9, 1)
     lone = ("t.v", 8, 5, 0)
-    f = {"after": False, "shared": set()}
+    own = {"after": False, "shared": set(), "loose": set()}
 
-    def count(ways, watched=99):
-        return fsmlib._taken(f, 0, ways, n, "m", watched)
+    def count(ways, watched=99, **f):
+        return fsmlib._taken({**own, **f}, 0, ways, n, "m", watched)
     assert count([({}, taken, False)]) == 6
     assert count([({}, other, False)]) == 2
     assert count([({}, taken, False), ({}, lone, False)]) == 7
@@ -712,6 +809,10 @@ def test_a_jump_is_counted_on_its_own_side_and_no_more_than_was_seen():
     # no counter, or one the run did not write: what the register did
     assert count([({}, None, False)], 3) == 3
     assert count([({}, ("t.v", 99, 1, 0), False)], 3) == 3
+    # unless a write outside the case may go to the same state
+    assert count([({}, None, False)], 3, loose={None}) is None
+    assert count([({}, taken, False)], 4, loose={None}) == 4
+    assert count([({}, taken, False)], 4, loose={None}, shared={0}) is None
 
 
 def test_a_condition_that_cannot_be_written_down_is_none():
@@ -729,7 +830,7 @@ def test_a_condition_that_cannot_be_written_down_is_none():
 def test_an_unwatched_jump_counts_only_from_a_branch_of_its_own():
     import fsmlib
     n, key = {("m", "t.v", 7, 9): 6}, ("t.v", 7, 9, 0)
-    own = {"after": False, "shared": set()}
+    own = {"after": False, "shared": set(), "loose": set()}
 
     def count(f, *way):
         return fsmlib._taken(f, 0, [({}, *way)], n, "m", None)

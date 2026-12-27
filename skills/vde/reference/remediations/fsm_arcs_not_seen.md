@@ -13,7 +13,8 @@ only when the register itself made it, so one that a later assignment or a
 reset replaced, or that another state of the same case item made, does not.
 One reset still passes for the jump: one whose condition is a function call,
 arithmetic, or a value the block itself computes, when it lands on the state
-the jump asked for in that cycle.
+the jump asked for in that cycle. A flush (`if (abort) state <= IDLE;` outside
+the `case`) is not a jump out of one state, so it is not counted.
 
 It cannot count these:
 
@@ -24,10 +25,19 @@ It cannot count these:
 - a machine with no `case` on its register (a bare `if (state == RUN)`
   chain), or with more than one
 - a `casez` with `?` in its labels
+- a state register that is a field of a struct (`case (r.state)`)
+- an assignment outside the `case` that is for some states only
+  (`if (state == RUN && stop) state <= IDLE;` after it). Move it into the
+  case item of each of those states
+- a jump out of a case item that names two states (`RUN, DONE:`), when a flush
+  before the `case`, another item of a `case` around it, or a reset of the
+  kind above goes to the same state. Give each state its own item
+- in a two-block machine, a next state set under an `if` before the `case`.
+  Set it after the `case`, or in the clocked block
 - inside a generate block: a two-block machine, a case item that names two
   states, an assignment that a later one replaces, and a machine with an
-  assignment after its `case`. Move it into a module of its own
-- a branch between `// verilator coverage_off` and `coverage_on`
+  assignment after its `case`, or a branch between `// verilator coverage_off`
+  and `coverage_on`. Move it into a module of its own
 
 The gate says nothing at all, not even this finding, about a machine that
 Verilator does not take for one and that has a form from this list, a bare

@@ -782,9 +782,10 @@ def count_fsm_expr(points: list[dict], rtl_names: set[str],
             "cover", "error", name, None, "fsm_arcs_not_seen", [],
             f"{name}: the transitions out of state(s) {', '.join(blind)} of "
             f"{var} cannot be counted (a next state that is not a constant, "
-            "or one not chosen by a single `case` on the register), so fsm "
-            "coverage says nothing about them; write them as constant "
-            "assignments in that case, or name each state in "
+            "one not chosen by a single `case` on the register, or one that "
+            "a flush or another case item can pass for), so fsm coverage says "
+            "nothing about them; write them as constant assignments in that "
+            "case, one item per state, or name each state in "
             f"{EXCLUDE_REL} with a reason",
             "verilator", line=found[blind[0]], fsm=var, states=blind))
 

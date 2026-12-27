@@ -19,24 +19,29 @@ neither a reset nor a flush passes for the jump. Then:
 What cannot be counted (a target that is not a constant, part of the state
 register assigned, a state written through a task, a state picked by something
 other than one `case` on it, a two-block FSM inside a generate block) is
-reported as unseen, never guessed. A register Verilator does not take for a
-state machine is counted too when one `case` on it gives it constants only.
-One with a computed next state is left alone there, since a plain counter
-looks the same; so is a `casez` with wildcard labels.
+reported as unseen, never guessed. So is a jump another write can pass for (a
+flush before the `case`, say, where one case item serves two states), and a
+state that an assignment outside the `case` singles out. A register Verilator
+does not take for a state machine is counted too when one `case` on it gives
+it constants only. One with a computed next state is left alone there, since a
+plain counter looks the same; so is a `casez` with wildcard labels.
 
 Limits. Verilator adds the counters of a module's copies together, so a jump
 one copy takes counts for every copy, as a line or a condition already does.
-A conditional assignment outside the `case`, a flush say, is not a jump out of
-one state and is not listed. A reset or flush whose condition _render() cannot
-write down (a function call, arithmetic, a value the block itself computes)
-still counts as the jump when it lands on the target of a jump that was asked
-for in the same cycle. A jump Verilator extracts by itself keeps Verilator's
-count, which takes any reset that lands on the target for the jump.
+A flush, an assignment outside the `case` for whatever state the machine is in,
+is not a jump out of one state and is not listed; nor is one that picks its
+state through another signal (`assign in_run = state == RUN;`). A reset or
+flush whose condition _render() cannot write down (a function call, arithmetic,
+a value the block itself computes) still counts as the jump when it lands on
+the target of a jump that was asked for in the same cycle. A jump Verilator
+extracts by itself keeps Verilator's count, which takes any reset that lands on
+the target for the jump.
 """
 
 from __future__ import annotations
 
 import re
+import sys
 from pathlib import Path
 
 ARC_PREFIX = "cover_fsm_arcs"
@@ -48,7 +53,8 @@ IDENT_RE = re.compile(r"^[A-Za-z_]\w*$")
 CODED_RE = re.compile(r"__(DOT|BRA|KET|PVT)__")
 OPS = {"NOT": "~", "LOGNOT": "!", "REDOR": "|", "REDAND": "&",
        "AND": "&", "LOGAND": "&&", "OR": "|", "LOGOR": "||",
-       "EQ": "==", "NEQ": "!=", "EQCASE": "===", "NEQCASE": "!=="}
+       "EQ": "==", "NEQ": "!=", "EQCASE": "===", "NEQCASE": "!==",
+       "LT": "<", "LTE": "<=", "GT": ">", "GTE": ">="}
 
 
 def _kids(node: dict):
@@ -299,6 +305,11 @@ class _Module:
             return x["name"] if v is not None else None
         if kind == "EXPRSTMT":
             return self._render(_one(x, "resultp"), hidden)
+        if kind == "SEL":           # bits of a vector, counted from its lowest
+            a, low = (self._render(_one(x, k), hidden)
+                      for k in ("fromp", "lsbp"))
+            return f"{x['widthConst']}'({a} >> {low})" \
+                if a and low and x.get("widthConst") else None
         a = self._render(_one(x, "lhsp"), hidden) if kind in OPS else None
         if a is None:
             return None
@@ -378,6 +389,72 @@ class _Module:
                     and _var(_one(s, "lhsp")) == var else {}
         return found
 
+    def _given(self, stmts, var: str, hidden: set[str]) -> list[tuple]:
+        """Every assignment to var in a list: (target, the (condition, side)
+        pairs it hangs on, can each of those be written down)."""
+        out = []
+        for s in self._flat(stmts or []):
+            if not self.writes(s, var):
+                continue
+            kind = s.get("type")
+            if kind in ("ASSIGN", "ASSIGNDLY") \
+                    and _var(_one(s, "lhsp")) == var:
+                out += [(t, (), True) for t, _, _ in self._value_leaves(
+                    _one(s, "rhsp"), None, ("", 0))]
+            elif kind == "IF":
+                c = _one(s, "condp")
+                sure = self._render(c, hidden) is not None
+                out += [(t, ((c, side), *on), sure and ok)
+                        for k, side in (("thensp", True), ("elsesp", False))
+                        for t, on, ok in self._given(s.get(k), var, hidden)]
+            elif kind == "CASE":
+                out += [(t, on, False) for x in _lists(s)
+                        for t, on, _ in self._given(x, var, hidden)]
+            else:
+                out.append(({}, (), False))
+        return out
+
+    def _outside(self, stmts, case: dict, var: str,
+                 hidden: set[str]) -> list[tuple]:
+        """_given for what is not in the case, less the default before it. The
+        third value is: does _reach() rule this write out?"""
+        out, past = [], False
+        for s in self._flat(stmts or []):
+            if s is case:
+                past = True
+            elif _holds([s], case):
+                past = True
+                other = {**s, "itemsp": [
+                    i for i in s.get("itemsp") or []
+                    if not _holds(i.get("stmtsp"), case)]}
+                for k in ("thensp", "elsesp"):
+                    if _holds(s.get(k), case):
+                        other[k] = []
+                out += self._given([other], var, hidden)
+                for x in _lists(s):
+                    if _holds(x, case):
+                        out += self._outside(x, case, var, hidden)
+            else:
+                plain = s.get("type") in ("ASSIGN", "ASSIGNDLY")
+                out += [(t, on, past and ok) for t, on, ok in self._given(
+                    [s], var, hidden) if past or not plain]
+        return out
+
+    def _singled(self, writes: list[tuple], var: str,
+                 values: set) -> set[int]:
+        """The states a write outside the case is for, where its conditions
+        read the register. One that only spares the state it goes to is a
+        flush."""
+        out = set()
+        for t, on, _ in writes:
+            if not any(_var(n) == var for c, _ in on for n in _walk(c)):
+                continue
+            off = {v for v in values
+                   if any(_known(c, var, v) is (not side) for c, side in on)}
+            if not off or off - {_value(t)}:
+                out |= values - off - {_value(t)}
+        return out
+
     def _written_after(self, stmts, case: dict, var: str) -> bool:
         """Can a statement after the case replace what the case gave var?"""
         past = False
@@ -447,9 +524,13 @@ class _Module:
         """{"clock": (edge, signal), "ran": when a clock edge acts on the
         case, "live": when no asynchronous reset is on, "next": nxt | None,
         "names", "values": the states, "after": is var written after the case,
-        "at": {state or None for default: (file, line, column)}, "ways":
+        "at": {state or None for default: (file, line, column)}, "case": the
+        case's place, "ways":
         {state: leaves}, "shared": the states whose case item serves others
-        too}, or None when no single `case` on var decides its next value."""
+        too, "loose": the targets (None for any) of writes outside the case
+        that "ran" does not rule out, "singled": the states a write outside
+        the case is for}, or None when no single `case` on var decides its next
+        value."""
         if var not in self.vars:
             return None
         for blk in self.always:
@@ -498,11 +579,18 @@ class _Module:
                         leaves.append((rest, None, False))
                     ways.setdefault(src, leaves)
             clock, live = self._edges(blk, senses)
+            outside = self._outside(home.get("stmtsp"), cases[0], nxt or var,
+                                    self._hidden(home))
+            direct = [w for w in self._given(blk.get("stmtsp"), var, set())
+                      if _var(w[0]) != nxt] if nxt else []
             return {"clock": clock, "live": live, "var": var, "next": nxt,
                     "ran": self._ran(blk, home, cases[0], var, nxt),
                     "names": self._names(cases[0], consts),
-                    "values": values, "at": at,
+                    "values": values, "at": at, "case": self.at(cases[0]),
                     "ways": ways, "shared": shared,
+                    "loose": {_value(t) for t, _, ruled in outside
+                              if not ruled and _var(t) != var},
+                    "singled": self._singled(outside + direct, var, values),
                     "after": self._written_after(
                         home.get("stmtsp"), cases[0], nxt or var)}
         return None
@@ -556,6 +644,8 @@ def _plain(name: str) -> str:
 
 class Design:
     def __init__(self, tree: dict, meta: dict):
+        # each `else if` of a chain is one level deeper in the tree
+        sys.setrecursionlimit(max(sys.getrecursionlimit(), 50000))
         idx = {n["addr"]: n for n in _walk(tree) if "addr" in n}
         for n in idx.values():
             for k in ("name", "origName", "dotted"):
@@ -608,9 +698,9 @@ class Design:
                     "module": self.origin[name], "var": var,
                     "next": f["next"], "clock": f["clock"], "ran": f["ran"],
                     "live": f["live"], "arcs": set()})
-                for k in ("ran", "live"):   # variants that differ
+                for k in ("ran", "live"):   # variants that differ: all hold
                     if row[k] != f[k]:
-                        row[k] = "1"
+                        row[k] = _and(row[k], f[k])
                 row["arcs"] |= set(_arcs(f)[0])
         return [r for r in out.values() if r["arcs"]]
 
@@ -648,9 +738,9 @@ class Design:
             if not found and lost:
                 continue               # a counter, as far as anyone can tell
             seen |= {(full, s) for s in found}
-            where = {s: f["at"].get(s, f["at"].get(None))[:2]
-                     for s in {*lost, *(a for a, _ in arcs)}}
-            for s in lost:
+            where = {s: f["at"].get(s, f["at"].get(None, f["case"]))[:2]
+                     for s in {*lost, *f["singled"], *(a for a, _ in arcs)}}
+            for s in lost | f["singled"]:
                 unclear[full, names.get(s, str(s))] = where[s]
             for (src, dst), ways in sorted(arcs.items()):
                 a, b = names.get(src, str(src)), names.get(dst, str(dst))
@@ -661,6 +751,8 @@ class Design:
                     if mod.whole else None
                 if not f["next"]:
                     count = _taken(f, src, ways, branches, mod.name, count)
+                elif f["loose"] & {dst, None}:
+                    count = None
                 if count is None:
                     unclear[full, a] = where[src]
                     continue
@@ -713,6 +805,9 @@ def _taken(f: dict, src: int, ways: list[tuple], branches: dict,
     if watched is None:
         return None if None in counts or f["after"] or src in f["shared"] \
             or any(replaced for _, _, replaced in ways) else sum(counts)
+    if (None in counts or src in f["shared"]) \
+            and f["loose"] & {None, *(_value(t) for t, _, _ in ways)}:
+        return None                 # another write can pass for this jump
     return watched if None in counts else min(sum(counts), watched)
 
 
