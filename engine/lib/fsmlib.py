@@ -320,8 +320,10 @@ class _Module:
             return labels >= {_value(_one(i, "valuep"))
                               for i in dt.get("itemsp") or []}
         m = re.match(r"^(\d+):(\d+)$", dt.get("range", "0:0"))
-        return dt.get("keyword") in ("logic", "bit", "reg") and bool(m) \
-            and len(labels) == 2 ** (abs(int(m[1]) - int(m[2])) + 1)
+        if dt.get("keyword") not in ("logic", "bit", "reg") or not m:
+            return False
+        every = 2 ** (abs(int(m[1]) - int(m[2])) + 1)
+        return len({v for v in labels if v < every}) == every
 
     def _dtype(self, node: dict) -> dict:
         dt = self.idx.get(node.get("dtypep"), {})
@@ -715,8 +717,11 @@ class _Unfollowed:
         for n in blocks:
             edge = any(s.get("edgeType") in ("POS", "NEG")
                        for s in _walk(_one(n, "sentreep")))
-            passing = {v for v in self._passing(n) if used[v] == 1} \
-                if edge else set()
+            passing = self._passing(n) if edge else set()
+            if any(used[v] > 1 for v in passing):
+                n, own = self._own_copies(n, {v for v in passing
+                                              if used[v] > 1})
+                passing = {v for v in passing if used[v] == 1} | own
             before = {v: len(self.sets.get(v, [])) for v in passing}
             self._gather(n.get("stmtsp"), (), edge, ())
             for v in passing:
@@ -751,6 +756,20 @@ class _Unfollowed:
         self.renamed = {n["addr"]: f"{n['name']}@{n['addr']}" for n in every
                         if often[n["name"]] > 1 and n["addr"] not in inside}
         return _renamed(owner, self.renamed) if self.renamed else owner
+
+    def _own_copies(self, block: dict, names: set[str]) \
+            -> tuple[dict, set[str]]:
+        """(a clocked block with a copy of its own of each named variable,
+        the copies). Such a variable is a wire in the block and a register to
+        whoever else reads it, so it gets one clocked write, from its copy.
+        One that a function called here also names stays as it is."""
+        names = names - {v for c in _walk(block) if c.get("type") in CALLS
+                         for v in self._uses(c) - {_var(n) for n in _walk(c)}}
+        refs = {n["varp"]: n for n in _walk(block) if _var(n) in names}
+        own = {at: f"{n['name']}%{block['addr']}" for at, n in refs.items()}
+        for at, n in refs.items():
+            self._put(n, {**n, "name": own[at], "access": "RD"}, (), True)
+        return (_renamed(block, own) if own else block), set(own.values())
 
     def _flat(self, stmts: list[dict]) -> list[dict]:
         """Statements in the order they run. A block's own variable gets the
@@ -852,7 +871,9 @@ class _Unfollowed:
             if func:
                 if at not in self.refs:
                     self.refs[at] = set()       # a function in itself
-                    self.refs[at] = self._uses(func)
+                    self.refs[at] = self._uses(func) - {
+                        v["name"] for v in _walk(func)
+                        if v.get("type") == "VAR"}
                 out |= self.refs[at]
         return out
 
@@ -865,6 +886,8 @@ class _Unfollowed:
         def run(stmts: list[dict], have: set[str]) -> set[str]:
             """What has a value after stmts, from what has one before."""
             for s in self._flat(stmts):
+                if s.get("type") == "STMTEXPR":     # a call of a task
+                    s = _one(s, "exprp")
                 kind, before = s.get("type"), have
                 if kind == "ASSIGN":
                     lhs = _one(s, "lhsp")
@@ -888,7 +911,16 @@ class _Unfollowed:
                             for i in items]
                     if ends and self.mod._full(s):
                         have = set.intersection(*ends)
-                elif kind in (*CALLS, "ASSIGNDLY", "VARREF"):
+                elif kind in CALLS:         # an output gets its value
+                    args = s.get("argsp") or []
+                    out = {_var(x) for a in args for x in [_one(a, "exprp")]
+                           if x.get("access") == "WR"} - {None}
+                    late.update(self._uses({**s, "argsp": [
+                        a for a in args
+                        if _var(_one(a, "exprp")) not in out]}) - have)
+                    given.update(out)
+                    have = have | out
+                elif kind in ("ASSIGNDLY", "VARREF"):
                     late.update(self._uses(s) - have)
                 else:                       # a loop may not run at all
                     run(list(_kids(s)), before)
@@ -1330,11 +1362,15 @@ class Design:
         jumps neither Verilator nor add_arcs() lists. The place is the
         register's declaration, so the copies of a module give one."""
         states = {p["var"]: {} for p in points if p["kind"] == "fsm_state"}
+        # With the place of the declaration, where it is known: the lanes of
+        # a generate loop need not hold the same `state`.
         known = set()
         for full, path, var, mod in self._machines(states):
             f = mod.fsm(var) if mod else None
             if full in states or f and not _arcs(f)[1]:
-                known.add((re.sub(r"\[\d+\]", "", path), var))
+                at = next((mod.at(n) for n in _variables(mod.node)
+                           if n["name"] == var), None) if mod else None
+                known.add((re.sub(r"\[\d+\]", "", path), var, at))
         out: dict[tuple, str] = {}
         read: dict[int, _Unfollowed] = {}   # by module
         found: dict[int, list] = {}         # by scope, for all its copies
@@ -1344,7 +1380,8 @@ class Design:
             if id(mod.node) not in found:
                 found[id(mod.node)] = read[id(mod.owner)].found(mod.node)
             for var, node in found[id(mod.node)]:
-                if (re.sub(r"\[\d+\]", "", path), var) not in known:
+                bare = re.sub(r"\[\d+\]", "", path)
+                if not known & {(bare, var, None), (bare, var, mod.at(node))}:
                     name, line, _ = mod.at(node)
                     out.setdefault((name, line, var), f"{path}.{var}")
         return out

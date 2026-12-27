@@ -56,6 +56,10 @@ grant or priority level held until it is acknowledged.
 - a register whose next value is worked out in another module, or a state kept
   in an interface
 - states kept in an array or in a field of an unpacked struct
+- a next state read out of a generate block by name (`state <= c[0].next;`)
+- a clocked block with blocking assignments that first copies the next state
+  under a condition and then works out the one after it
+  (`if (rst) s = 0; else s = n;` and then `n = ...` from `s`)
 - a machine that steps with `state + 1` or `state.next()` and compares itself
   with only one or two constants: that is what a counter looks like
 - a state told apart by single bits of a code that is not one-hot

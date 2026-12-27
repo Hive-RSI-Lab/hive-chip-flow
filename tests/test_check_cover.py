@@ -610,6 +610,110 @@ endmodule
   end
 endmodule
 """),
+    "next_state_with_a_starting_value": (["s"], "module top " + _IO + """\
+  logic [1:0] s, n = 0;
+  assign o = {2'b0, s};
+  always_ff @(posedge clk) begin
+    n = s;
+    if (s == 0 && go) n = 1;
+    else if (s == 1) n = 2;
+    else if (s == 2) n = 0;
+    if (rst) n = 0;
+    s <= n;
+  end
+endmodule
+"""),
+    "next_state_somebody_else_reads": (["s"], "module top " + _IO + """\
+  logic [1:0] s, n;
+  assign o = {n, s};
+  always_ff @(posedge clk) begin
+    n = s;
+    if (s == 0 && go) n = 1;
+    else if (s == 1) n = 2;
+    else if (s == 2) n = 0;
+    if (rst) n = 0;
+    s <= n;
+  end
+endmodule
+"""),
+    "one_temporary_in_two_blocks": (["s", "t"], "module top " + _IO + """\
+  reg [1:0] s, t, n;
+  assign o = {t, s};
+  always @(posedge clk) begin
+    n = rst ? 0 : s == 0 ? (go ? 1 : 0) : s == 1 ? 2 : 0;
+    s <= n;
+  end
+  always @(posedge clk) begin
+    n = rst ? 0 : t == 0 ? (stop ? 1 : 0) : t == 1 ? 2 : 0;
+    t <= n;
+  end
+endmodule
+"""),
+    "next_state_a_task_gives_back": (["s"], "module top " + _IO + """\
+  reg [1:0] s, n;
+  assign o = {2'b0, s};
+  task step(input [1:0] a, output [1:0] b);
+    b = a == 0 ? (go ? 1 : 0) : a == 1 ? 2 : 0;
+  endtask
+  always @(posedge clk) begin
+    step(s, n);
+    if (rst) n = 0;
+    s <= n;
+  end
+endmodule
+"""),
+    "package_function_with_the_same_name_inside": (["s"], """\
+package pk;
+  function automatic [1:0] step(input [1:0] n, input go);
+    return n == 0 ? (go ? 1 : 0) : n == 1 ? 2 : 0;
+  endfunction
+endpackage
+module top """ + _IO + """\
+  reg [1:0] s, n;
+  assign o = {2'b0, s};
+  always @(posedge clk) begin
+    n = pk::step(s, go);
+    if (rst) n = 0;
+    s <= n;
+  end
+endmodule
+"""),
+    "lanes_that_differ": (["c[1].g.s"], "module top " + _IO + """\
+  for (genvar i = 0; i < 2; i++) begin : c
+    if (i == 0) begin : g
+      logic [1:0] s;
+      assign o[1:0] = s;
+      always_ff @(posedge clk)
+        if (rst) s <= 0;
+        else case (s)
+          0: if (go) s <= 1;
+          1: s <= 2;
+          default: s <= 0;
+        endcase
+    end else begin : g
+      logic [1:0] s;
+      assign o[3:2] = s;
+      always_ff @(posedge clk)
+        if (rst) s <= 0;
+        else if (s == 0) begin if (stop) s <= 1; end
+        else if (s == 1) s <= 2;
+        else s <= 0;
+    end
+  end
+endmodule
+"""),
+    "state_a_case_does_not_always_set": (["s"], "module top " + _IO + """\
+  reg [1:0] s, q;
+  assign o = {2'b0, q};
+  always @(posedge clk) begin
+    case (d[1:0]) 3'd0, 3'd1: s = 1; 3'd2, 3'd4: s = 2; endcase
+    if (s == 1 && go) s = 2;
+    else if (s == 2 && stop) s = 0;
+    else if (s == 0) s = 1;
+    q <= s;
+  end
+endmodule
+"""),
 }
 NO_MACHINE = {
     "clock_12h_24h": """\
@@ -721,6 +825,30 @@ endmodule
     case (d[1:0]) 0: pick = 1; 1: pick = 2; default: pick = 0; endcase
     if (pick == 2) pick = 1;
     r <= d >> pick;
+  end
+endmodule
+""",
+    "temporary_with_a_starting_value": """\
+  reg [1:0] t = 0;
+  reg [3:0] q;
+  assign o = q;
+  always @(posedge clk) begin
+    t = 0;
+    if (go) t = 1; else if (stop) t = 2;
+    if (t == 0 && d[0]) t = 3;
+    q <= d >> t;
+  end
+endmodule
+""",
+    "temporary_somebody_else_reads": """\
+  reg [1:0] t;
+  reg [1:0] q;
+  assign o = {t, q};
+  always @(posedge clk) begin
+    t = 0;
+    if (go) t = 1; else if (stop) t = 2;
+    if (t == 0 && d[0]) t = 3;
+    q <= d[3:2] >> t;
   end
 endmodule
 """,
