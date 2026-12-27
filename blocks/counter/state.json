@@ -4,7 +4,7 @@
  "block": "counter",
  "workspace": "blocks/counter",
  "created": "2026-10-29T09:54:57",
- "updated": "2026-12-27T03:24:33",
+ "updated": "2026-12-27T04:02:42",
  "phase": "P0",
  "toolchain": null,
  "gates": {
@@ -563,9 +563,9 @@
   "cover": {
    "phase": "P4",
    "status": "pass",
-   "attempts": 7,
+   "attempts": 8,
    "last": {
-    "ts": "2026-12-27T03:15:05",
+    "ts": "2026-12-27T04:02:42",
     "status": "pass",
     "failing_count": 0,
     "total": 4,
@@ -579,8 +579,8 @@
     "strength": 1,
     "job": null,
     "engine": {
-     "commit": "83f59114f55d",
-     "tree": "10419234cdb6",
+     "commit": "58042e6d1128",
+     "tree": "c9f39ca7400c",
      "dirty": []
     },
     "facts": {
@@ -760,6 +760,42 @@
      "engine": {
       "commit": "83f59114f55d",
       "tree": "10419234cdb6",
+      "dirty": []
+     },
+     "facts": {
+      "seed": 889066098,
+      "line_pct": 100.0,
+      "toggle_pct": 97.6923,
+      "line_covered": 31,
+      "line_total": 31,
+      "toggle_covered": 127,
+      "toggle_total": 130,
+      "fsm_covered": 0,
+      "fsm_total": 0,
+      "expr_pct": 93.3333,
+      "expr_covered": 14,
+      "expr_total": 15,
+      "user_covered": 0,
+      "user_total": 0
+     }
+    },
+    {
+     "ts": "2026-12-27T04:02:42",
+     "status": "pass",
+     "failing_count": 0,
+     "total": 4,
+     "inputs": {
+      "rtl": "dir_text:aa4436b381bcec7f90468678cdd7f947f043ff26c9e6434a4f318d1428e1b97f",
+      "tb": "dir_text:1a9e6faab6600130823e4ed8154e094fed3d16ebb98f4d6a474351cd134dddff",
+      "holdout": "dir_text:fb8d89cdea7e2d1106319346a2079912521ca1f89a8834fa0b96f638b704cc21",
+      "cover_points": null,
+      "spec_yaml_sans_doc": "json_canonical_sans_doc:eae9fd7872690eb0e514d474efcdeebb394a182b69d63409517f672e0da2e2d9"
+     },
+     "strength": 1,
+     "job": null,
+     "engine": {
+      "commit": "58042e6d1128",
+      "tree": "c9f39ca7400c",
       "dirty": []
      },
      "facts": {
@@ -7283,7 +7319,7 @@
    "path": "rtl",
    "kind": "rtl",
    "sha256": "dir_text:aa4436b381bcec7f90468678cdd7f947f043ff26c9e6434a4f318d1428e1b97f",
-   "hashed": "2026-12-27T03:24:33"
+   "hashed": "2026-12-27T04:02:42"
   },
   "spec_yaml_sans_formal": {
    "path": "spec/spec.yaml",
@@ -7295,13 +7331,13 @@
    "path": "tb",
    "kind": "tb",
    "sha256": "dir_text:1a9e6faab6600130823e4ed8154e094fed3d16ebb98f4d6a474351cd134dddff",
-   "hashed": "2026-12-27T03:24:33"
+   "hashed": "2026-12-27T04:02:42"
   },
   "holdout": {
    "path": "holdout",
    "kind": "holdout",
    "sha256": "dir_text:fb8d89cdea7e2d1106319346a2079912521ca1f89a8834fa0b96f638b704cc21",
-   "hashed": "2026-12-27T03:15:05"
+   "hashed": "2026-12-27T04:02:42"
   },
   "formal": {
    "path": "formal",
@@ -7397,7 +7433,7 @@
    "path": "cover",
    "kind": "cover_points",
    "sha256": null,
-   "hashed": "2026-12-27T03:15:05"
+   "hashed": "2026-12-27T04:02:42"
   },
   "spec_yaml_fpga": {
    "path": "spec/spec.yaml",
@@ -7421,7 +7457,7 @@
    "path": "spec/spec.yaml",
    "kind": "spec_yaml_sans_doc",
    "sha256": "json_canonical_sans_doc:eae9fd7872690eb0e514d474efcdeebb394a182b69d63409517f672e0da2e2d9",
-   "hashed": "2026-12-27T03:15:05"
+   "hashed": "2026-12-27T04:02:42"
   }
  },
  "open_issues": [],
@@ -9615,6 +9651,14 @@
    "gate": "release",
    "status": "pass",
    "attempt": 41,
+   "failing_count": 0
+  },
+  {
+   "ts": "2026-12-27T04:02:42",
+   "event": "gate",
+   "gate": "cover",
+   "status": "pass",
+   "attempt": 8,
    "failing_count": 0
   }
  ]
