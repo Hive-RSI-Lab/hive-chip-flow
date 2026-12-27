@@ -15,10 +15,12 @@ sys.path.insert(0, str(REPO / "engine" / "lib"))
 
 import pytest  # noqa: E402
 
+import attest as attest_mod  # noqa: E402
 import check_release  # noqa: E402
+import gate as gate_mod  # noqa: E402
 import state as state_mod  # noqa: E402
 import statelib  # noqa: E402
-from test_check_release import make_vde_ws, pass_every_gate  # noqa: E402
+from test_check_release import make_msde_ws, make_vde_ws  # noqa: E402
 
 LINT = "engine/scripts/check_lint.py"
 # taken at import: conftest.py swaps in a stand-in for each test
@@ -51,14 +53,14 @@ def engine(tmp_path, monkeypatch) -> Path:
 
 def gated(tmp_path: Path) -> Path:
     ws = make_vde_ws(tmp_path)
-    pass_every_gate(ws)
+    record(ws, *attest_mod.applicable_gates("vde"))
     return ws
 
 
 def record(ws: Path, *gates: str) -> None:
     st = state_mod.State.load(ws / "state.json")
     for g in gates:
-        st.record_gate(g, {"status": "pass"})
+        st.record_gate(g, {"status": "pass", "engine": statelib.engine_id()})
     st.save()
 
 
@@ -166,13 +168,111 @@ def test_a_record_that_names_no_engine_is_listed(tmp_path, engine, capsys):
     assert warned["engine_unrecorded"].endswith(": lint")
 
 
-def test_the_engine_a_gate_started_on_is_the_one_recorded(tmp_path, engine):
+def test_a_result_that_names_no_engine_records_none(tmp_path, engine):
+    """The engine at recording time need not be the one the gate ran on."""
+    st = state_mod.State.load(gated(tmp_path) / "state.json")
+    st.record_gate("lint", {"status": "pass"})
+    assert "engine" not in st.data["gates"]["lint"]["last"]
+
+
+def run_lint(monkeypatch, capsys, ws: Path, during=lambda: None,
+             *extra: str) -> dict:
+    """gate.py's own run of lint with the check stubbed; `during` happens
+    while the check runs. Returns the result it prints."""
+    def check(*_args, **_kw):
+        during()
+        return {"script": "check_lint", "status": "pass", "violations": [],
+                "total": 0}
+    monkeypatch.setattr(gate_mod, "run_report_for_gate", check)
+    monkeypatch.setattr(gate_mod.check_env, "require_tested_tools",
+                        lambda: None)
+    gate_mod.main(["--gate", "lint", "--workspace", str(ws), *extra])
+    return json.loads(capsys.readouterr().out)
+
+
+def test_gate_records_the_engine_it_ran_on(
+        tmp_path, engine, monkeypatch, capsys):
     ws = gated(tmp_path)
-    start = statelib.engine_id()
     (engine / LINT).write_text("two\n", encoding="utf-8")
+    commit(engine)
+    run_lint(monkeypatch, capsys, ws)
+    last = state_mod.State.load(ws / "state.json").data["gates"]["lint"]["last"]
+    assert last["engine"] == statelib.engine_id()
+    assert last["engine"]["tree"] != tree_of(ws, "sim")
+
+
+def test_a_commit_landing_during_a_run_is_named_and_does_not_refuse(
+        tmp_path, engine, monkeypatch, capsys):
+    ws = gated(tmp_path)
+
+    def land():
+        (engine / LINT).write_text("two\n", encoding="utf-8")
+        commit(engine)
+    run_lint(monkeypatch, capsys, ws, land)
+    code, out, warned = release(ws, capsys)
+    assert code == 0, out
+    old, new = warned["engine_mixed"].split("; ")[::-1]
+    assert tree_of(ws, "sim") in old and ", lint" in old
+    assert new.endswith("this release, lint")
+
+
+def test_an_edit_made_during_a_run_refuses(
+        tmp_path, engine, monkeypatch, capsys):
+    ws = gated(tmp_path)
+    run_lint(monkeypatch, capsys, ws,
+             lambda: (engine / LINT).write_text("two\n", encoding="utf-8"))
+    (engine / LINT).write_text("one\n", encoding="utf-8")
+    code, out, _ = release(ws, capsys)
+    assert code == 1, out
+    assert "engine_uncommitted" in {v["kind"] for v in out["violations"]}
+
+
+def test_a_result_recorded_later_keeps_the_engine_it_ran_on(
+        tmp_path, engine, monkeypatch, capsys):
+    ws = gated(tmp_path)
+    (engine / LINT).write_text("two\n", encoding="utf-8")
+    result = run_lint(monkeypatch, capsys, ws, lambda: None, "--no-record")
+    (engine / LINT).write_text("one\n", encoding="utf-8")
     st = state_mod.State.load(ws / "state.json")
-    st.record_gate("lint", {"status": "pass", "engine_at_start": start})
-    assert st.data["gates"]["lint"]["last"]["engine"] == start
+    st.record_gate("lint", result)
+    st.save()
+    code, out, _ = release(ws, capsys)
+    assert code == 1, out
+    assert "engine_uncommitted" in {v["kind"] for v in out["violations"]}
+
+
+def test_a_gate_the_spec_does_not_ask_for_is_not_read(
+        tmp_path, engine, capsys):
+    ws = gated(tmp_path)
+    assert attest_mod.not_applicable_reason(ws, "vde", "fpga")
+    (engine / LINT).write_text("two\n", encoding="utf-8")
+    record(ws, "fpga")
+    (engine / LINT).write_text("one\n", encoding="utf-8")
+    code, out, warned = release(ws, capsys)
+    assert code == 0, out
+    assert "engine_mixed" not in warned
+
+
+def test_an_msde_blocks_sides_are_read(tmp_path, engine):
+    ws = make_msde_ws(tmp_path)
+    (engine / LINT).write_text("two\n", encoding="utf-8")
+    record(ws / "digital", "lint")
+    record(ws / "analog", "drc")
+    (engine / LINT).write_text("one\n", encoding="utf-8")
+    problems, _ = check_release.engine_problems(ws, "msde")
+    assert [p.split()[1] for p in problems] == ["digital/lint", "analog/drc"]
+
+
+def test_each_edit_gives_its_own_tree(engine):
+    """Two different uncommitted edits, to a tracked file or a new one, are
+    two different engines."""
+    seen = {statelib.engine_id()["tree"]}
+    for rel in (LINT, "engine/lib/new.py"):
+        (engine / rel).parent.mkdir(exist_ok=True)
+        for text in ("two\n", "three\n"):
+            (engine / rel).write_text(text, encoding="utf-8")
+            seen.add(statelib.engine_id()["tree"])
+    assert len(seen) == 5
 
 
 def test_no_repo_reads_as_none(tmp_path):

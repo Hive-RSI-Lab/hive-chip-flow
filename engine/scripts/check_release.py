@@ -452,8 +452,9 @@ def signoff_tools_problems(ws: Path, skill: str
 
 
 def engine_problems(ws: Path, skill: str) -> tuple[list[str], list[dict]]:
-    """#434: which engine code each recorded gate ran on, an msde block's
-    sides included. Returns (problems, warnings): a record made with
+    """#434: which engine code each gate the block owes ran on, an msde
+    block's sides included. A record of a gate the spec no longer asks for is
+    left out: it can't be run again. Returns (problems, warnings): a record made with
     uncommitted engine edits is a problem, records from different code and
     records naming none are warnings."""
     places = [("", ws, skill)]
@@ -466,22 +467,25 @@ def engine_problems(ws: Path, skill: str) -> tuple[list[str], list[dict]]:
     ran: dict[str, tuple[str, list[str]]] = {}
     if here:
         ran[here["tree"]] = (here["commit"], ["this release"])
-    for pre, where, _ in places:
+    for pre, where, sk in places:
         try:
             gates = json.loads((where / "state.json").read_text(
                 encoding="utf-8")).get("gates") or {}
         except (OSError, ValueError):
             continue    # attest has refused a missing or bad state.json
-        for g in sorted(gates):
-            last = (gates[g] or {}).get("last")
-            # the top release row is the run this one replaces
-            if not isinstance(last, dict) or (not pre and g == "release"):
+        for g in attest_mod.applicable_gates(sk):
+            last = (gates.get(g) or {}).get("last")
+            if (not isinstance(last, dict)
+                    or attest_mod.not_applicable_reason(where, sk, g)):
                 continue
             name, eng = pre + g, last.get("engine")
             if not isinstance(eng, dict) or not eng.get("tree"):
                 unnamed.append(name)
                 continue
-            ran.setdefault(eng["tree"], (eng.get("commit"), []))[1].append(name)
+            for code in (eng, eng.get("end")):
+                if code:
+                    ran.setdefault(code["tree"],
+                                   (code.get("commit"), []))[1].append(name)
             dirty = eng.get("dirty")
             if dirty:
                 more = f" and {len(dirty) - 3} more" if len(dirty) > 3 else ""

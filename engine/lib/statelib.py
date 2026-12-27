@@ -1159,6 +1159,16 @@ def engine_id(root: Path | str | None = None) -> dict | None:
             "dirty": sorted({*names, *added})}
 
 
+def engine_ran(start: dict | None, end: dict | None) -> dict | None:
+    """engine_id() at a run's start, with what changed under it: `dirty`
+    lists the files edited at either end, and `end` is the other code's
+    {commit, tree} when the run did not end on the code it started on."""
+    if not start or not end or start["tree"] == end["tree"]:
+        return start
+    return {**start, "dirty": sorted({*start["dirty"], *end["dirty"]}),
+            "end": {"commit": end["commit"], "tree": end["tree"]}}
+
+
 def views_of(facts: dict | None) -> dict[str, dict]:
     """The extracted views a gate result carries beyond its one nominal
     netlist (pex_sim's `rc_variants`, and its `fill` views, named
