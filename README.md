@@ -1,7 +1,8 @@
 # hive-chip-flow
 
 The chip-flow module: ihsan-sa/chip-flow's chip design skills and their
-engine, as a Hive module in the Hive org like hive-hwde.
+engine, as a module for [the Hive](https://github.com/ihsan-sa/hive),
+open-source software that runs a team of AI agents on your own computer.
 
 An agent designs a chip block with open tools: `/vde` a digital block in
 Verilog, `/ade` an analog block, `/msde` a mixed-signal task that drives the
