@@ -50,14 +50,16 @@ every other source or header under rtl/ and in every file they include:
 - verilator's `// verilator lint_off RULE` (either comment form), its
   `public` comments (they hide UNUSEDSIGNAL) and any `` `verilator_config ``
   block, which can do the same from a distance;
-- a `full_case` comment (`synopsys`, `verilator`, `cadence`, `pragma`): it
-  hides CASEINCOMPLETE, and synthesis then builds what simulation does not;
+- a `full_case` comment (`synopsys`, `verilator`, `cadence`, `pragma`,
+  `ambit synthesis`): it hides CASEINCOMPLETE, and synthesis then builds
+  what simulation does not;
 - slang's `// slang lint_off NAME` (`default` hides even its errors) and
   `` `pragma diagnostic `` with anything but `error=`, `fatal=`, push or pop.
 
 The text is read as written, so a comment in a macro or in an `ifdef` branch
 no view builds counts too. A signal with `unused` in its name also escapes
-UNUSEDSIGNAL; that is verilator's own convention and is left alone.
+UNUSEDSIGNAL; that is verilator's own convention and is left alone. Not
+followed: a file outside rtl/ whose include name a macro puts together.
 
 Two more parsers read the same files after verilator (#91), because
 verilator alone lets through SystemVerilog the rest of the flow cannot use:
