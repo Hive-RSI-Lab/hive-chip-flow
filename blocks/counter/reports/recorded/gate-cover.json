@@ -140,7 +140,7 @@
     "test_async_reset": {
      "icarus": {
       "result": "pass",
-      "wall_s": 0.002
+      "wall_s": 0.004
      },
      "verilator": {
       "result": "pass",
@@ -150,7 +150,7 @@
     "test_count_enable_holds": {
      "icarus": {
       "result": "pass",
-      "wall_s": 0.002
+      "wall_s": 0.018
      },
      "verilator": {
       "result": "pass",
@@ -170,7 +170,7 @@
     "test_load_beats_count": {
      "icarus": {
       "result": "pass",
-      "wall_s": 0.0
+      "wall_s": 0.003
      },
      "verilator": {
       "result": "pass",
@@ -180,7 +180,7 @@
     "test_load_ignored_while_driving": {
      "icarus": {
       "result": "pass",
-      "wall_s": 0.0
+      "wall_s": 0.001
      },
      "verilator": {
       "result": "pass",
@@ -190,7 +190,7 @@
     "test_release_lags_two_edges": {
      "icarus": {
       "result": "pass",
-      "wall_s": 0.001
+      "wall_s": 0.002
      },
      "verilator": {
       "result": "pass",
@@ -200,7 +200,7 @@
     "test_sync_load": {
      "icarus": {
       "result": "pass",
-      "wall_s": 0.0
+      "wall_s": 0.001
      },
      "verilator": {
       "result": "pass",
@@ -210,7 +210,7 @@
     "test_tristate_bus": {
      "icarus": {
       "result": "pass",
-      "wall_s": 0.001
+      "wall_s": 0.003
      },
      "verilator": {
       "result": "pass",
@@ -220,7 +220,7 @@
     "test_unused_inputs": {
      "icarus": {
       "result": "pass",
-      "wall_s": 0.0
+      "wall_s": 0.001
      },
      "verilator": {
       "result": "pass",
@@ -230,7 +230,7 @@
     "test_wraparound": {
      "icarus": {
       "result": "pass",
-      "wall_s": 0.0
+      "wall_s": 0.002
      },
      "verilator": {
       "result": "pass",
@@ -240,12 +240,12 @@
    },
    "runs": {
     "icarus": {
-     "wall_s": 1.2516,
-     "cpu_s": 1.0641
+     "wall_s": 3.1896,
+     "cpu_s": 1.5545
     },
     "verilator": {
-     "wall_s": 8.3556,
-     "cpu_s": 3.3109
+     "wall_s": 16.8717,
+     "cpu_s": 3.5617
     }
    }
   }
@@ -259,10 +259,10 @@
  },
  "strength_at_start": 1,
  "engine": {
-  "commit": "58042e6d1128",
-  "tree": "c9f39ca7400c",
+  "commit": "f7200b92a481",
+  "tree": "3a9c1d5feb3d",
   "dirty": []
  },
- "recorded_ts": "2026-12-27T04:02:42",
- "attempts": 8
+ "recorded_ts": "2026-12-27T04:25:37",
+ "attempts": 9
 }
