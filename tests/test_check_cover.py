@@ -678,6 +678,27 @@ module top """ + _IO + """\
   end
 endmodule
 """),
+    "one_register_in_and_out_of_a_task": (["s"], "module top " + _IO + """\
+  reg [1:0] s;
+  assign o = {2'b0, s};
+  task step(input [1:0] a, output [1:0] b);
+    b = a == 0 ? (go ? 1 : 0) : a == 1 ? 2 : 0;
+  endtask
+  always @(posedge clk) if (rst) s = 0; else step(s, s);
+endmodule
+"""),
+    "one_hot_set_with_a_blocking_assignment": (["s"], "module top " + _IO + """\
+  reg [2:0] s, n;
+  assign o = {1'b0, s};
+  always @* begin
+    n = 0;
+    if (s[0]) begin if (go) n[1] = 1; else n[0] = 1; end
+    if (s[1]) n[2] = 1;
+    if (s[2]) n[0] = 1;
+  end
+  always @(posedge clk) if (rst) s = 1; else s = n;
+endmodule
+"""),
     "lanes_that_differ": (["c[1].g.s"], "module top " + _IO + """\
   for (genvar i = 0; i < 2; i++) begin : c
     if (i == 0) begin : g
@@ -837,6 +858,26 @@ endmodule
     if (go) t = 1; else if (stop) t = 2;
     if (t == 0 && d[0]) t = 3;
     q <= d >> t;
+  end
+endmodule
+""",
+    "followed_beside_a_block_with_the_same_name_inside": """\
+  reg [1:0] a, b;
+  assign o = {a, b};
+  always @(posedge clk) begin: tx
+    reg [1:0] state;
+    if (rst) state <= 0;
+    else case (state)
+      0: if (go) state <= 1;
+      1: state <= 2;
+      default: state <= 0;
+    endcase
+    a <= state;
+  end
+  always @(posedge clk) begin: sync
+    reg [1:0] state;
+    state <= d[1:0];
+    b <= state;
   end
 endmodule
 """,

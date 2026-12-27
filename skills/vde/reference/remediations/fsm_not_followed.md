@@ -60,6 +60,8 @@ grant or priority level held until it is acknowledged.
 - a clocked block with blocking assignments that first copies the next state
   under a condition and then works out the one after it
   (`if (rst) s = 0; else s = n;` and then `n = ...` from `s`)
+- a clocked block that copies the state, compares the copy with its values in an
+  `if` chain and writes it back (`n = s; if (n == 0) n = 1; ... s <= n;`)
 - a machine that steps with `state + 1` or `state.next()` and compares itself
   with only one or two constants: that is what a counter looks like
 - a state told apart by single bits of a code that is not one-hot

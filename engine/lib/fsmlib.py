@@ -917,7 +917,7 @@ class _Unfollowed:
                            if x.get("access") == "WR"} - {None}
                     late.update(self._uses({**s, "argsp": [
                         a for a in args
-                        if _var(_one(a, "exprp")) not in out]}) - have)
+                        if _one(a, "exprp").get("access") != "WR"]}) - have)
                     given.update(out)
                     have = have | out
                 elif kind in ("ASSIGNDLY", "VARREF"):
@@ -1013,9 +1013,11 @@ class _Unfollowed:
         bit, by which bit is set now. Flags that are set and stay set are not
         cleared first, so they are not one."""
         names = self._names((name, None, 0))
-        for var in {name} | {_var(rhs) for lhs, rhs, _, edge in
-                             self.sets[name] if edge and _var(lhs)
-                             and _var(rhs) in self.wires}:
+        nexts = [name]
+        for var in nexts:                   # through each wire it comes by
+            nexts += {_var(rhs) for lhs, rhs, *_ in self.sets.get(var, [])
+                      if _var(lhs) and _var(rhs) in self.wires} - {*nexts}
+        for var in nexts:
             sets = self.sets[var]
             clear = [on for lhs, rhs, on, _ in sets
                      if _var(lhs) and _value(_plain_value(rhs)) == 0]
@@ -1368,9 +1370,10 @@ class Design:
         for full, path, var, mod in self._machines(states):
             f = mod.fsm(var) if mod else None
             if full in states or f and not _arcs(f)[1]:
-                at = next((mod.at(n) for n in _variables(mod.node)
-                           if n["name"] == var), None) if mod else None
-                known.add((re.sub(r"\[\d+\]", "", path), var, at))
+                at = [mod.at(n) for n in _variables(mod.node)
+                      if n["name"] == var] if mod else []
+                known |= {(re.sub(r"\[\d+\]", "", path), var, x)
+                          for x in at or [None]}
         out: dict[tuple, str] = {}
         read: dict[int, _Unfollowed] = {}   # by module
         found: dict[int, list] = {}         # by scope, for all its copies
