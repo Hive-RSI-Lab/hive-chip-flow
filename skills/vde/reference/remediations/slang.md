@@ -5,7 +5,8 @@ after verilator. The kind is `slang_<name>` for slang's own `[-W<name>]`
 (`slang_redefinition`, `slang_multiple-always-assigns`,
 `slang_mixed-var-assigns`), or `slang_error` when it names none. slang
 errors are never allowlist-able; slang warnings go through
-`rtl/lint_allow.yaml` keyed by the same `slang_<name>`.
+`rtl/lint_allow.yaml`: `rule: slang_<name>` with the `file` and `signal`
+(or `line`).
 
 **Cheapest fix first:** slang's message is the standard's own rule, and
 its file:line points at the second offender. A name declared twice in one

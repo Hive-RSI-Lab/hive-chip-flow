@@ -154,8 +154,9 @@ def test_design_wide_waiver_fails_and_its_narrow_form_passes(tmp_path, capsys):
                  if v["kind"] == "lint_broad_waiver"]
         return broad, out, gate.evaluate("lint", _lint_gate_row(), out)
 
-    # rule alone, and rule + file in a one-file design: both cover it all
-    for scope in ("", "  file: rtl/top.v\n"):
+    # no signal or line, or no file: each would cover a new warning too
+    for scope in ("", "  file: rtl/top.v\n", "  signal: a\n",
+                  "  line: 2\n"):
         allow.write_text(narrow + width + scope, encoding="utf-8")
         broad, out, result = run()
         assert [v["severity"] for v in broad] == ["error"], out
@@ -163,10 +164,11 @@ def test_design_wide_waiver_fails_and_its_narrow_form_passes(tmp_path, capsys):
         assert broad[0]["file"] == "rtl/lint_allow.yaml"
         assert result["status"] == "fail"
 
-    allow.write_text(narrow + width + "  file: rtl/top.v\n  line: 2\n",
-                     encoding="utf-8")
-    broad, out, result = run()
-    assert broad == [] and result["status"] == "pass", out
+    for scope in ("  line: 2\n", "  signal: a\n"):
+        allow.write_text(narrow + width + "  file: rtl/top.v\n" + scope,
+                         encoding="utf-8")
+        broad, out, result = run()
+        assert broad == [] and result["status"] == "pass", out
 
 
 def test_missing_spec_yaml_is_an_error(tmp_path, capsys):
@@ -231,7 +233,8 @@ def test_sv_iverilog_rejects_fails_at_lint_naming_the_construct(
 def test_slang_error_survives_a_verilator_allowlist(tmp_path, capsys):
     ws = make_ws(tmp_path, TWOFF_SV, name="top.sv")
     (ws / "rtl" / "lint_allow.yaml").write_text(
-        "- rule: MULTIDRIVEN\n  reason: test - verilator's warning only\n"
+        "- rule: MULTIDRIVEN\n  file: top.sv\n  signal: b\n"
+        "  reason: test - verilator's warning only\n"
         "- rule: slang_multiple-always-assigns\n  reason: errors are never "
         "allowlist-able\n", encoding="utf-8")
     code, out = _lint(ws, capsys)
@@ -349,7 +352,8 @@ def test_narrow_waiver_covers_one_signal_and_stale_one_fails(tmp_path, capsys):
 
     # waive both by name: the gate passes
     allow.write_text(allow.read_text(encoding="utf-8") +
-                     "- rule: UNUSEDSIGNAL\n  signal: spare_b\n  reason: "
+                     "- rule: UNUSEDSIGNAL\n  file: rtl/top.v\n"
+                     "  signal: spare_b\n  reason: "
                      "reserved too\n", encoding="utf-8")
     code, out = _lint(ws, capsys)
     assert gate.evaluate("lint", _lint_gate_row(), out)["status"] == "pass", out
@@ -368,9 +372,8 @@ def test_narrow_waiver_covers_one_signal_and_stale_one_fails(tmp_path, capsys):
 
 def test_waiver_matching_broad_and_stale_hermetic(tmp_path):
     """Hermetic: file/signal/line narrow a waiver, a rule-only entry is
-    broad (error), a file-only one is broad when rtl/ holds one file, an
-    unmatched one is stale (error), and an unknown key or a bad line is
-    refused."""
+    broad (error), an unmatched one is stale (error), and an unknown key or
+    a bad line is refused."""
     out = ("%Warning-UNUSEDSIGNAL: rtl/top.v:2:10: Signal is not used: 'a'\n"
            "%Warning-UNUSEDSIGNAL: rtl/top.v:3:10: Signal is not used: 'b'\n"
            "%Warning-WIDTHTRUNC: rtl/sub.v:7:5: Operator ASSIGN expects 4 "
@@ -393,13 +396,6 @@ def test_waiver_matching_broad_and_stale_hermetic(tmp_path):
     check_lint.parse_violations(out, al2)
     assert [(v["kind"], v["severity"]) for v in al2.findings()] == [
         ("lint_broad_waiver", "error")]
-    al3 = check_lint.Allowlist([
-        {"rule": "UNUSEDSIGNAL", "reason": "r", "file": "rtl/top.v"},
-        {"rule": "WIDTHTRUNC", "reason": "r", "line": 7}])
-    check_lint.parse_violations(out, al3)
-    assert al3.findings(n_files=2) == []
-    assert [(v["kind"], v["severity"]) for v in al3.findings(n_files=1)] == [
-        ("lint_broad_waiver", "error")]
 
     ws = make_ws(tmp_path, CLEAN_V)
     p = ws / "rtl" / "lint_allow.yaml"
@@ -409,6 +405,38 @@ def test_waiver_matching_broad_and_stale_hermetic(tmp_path):
         p.write_text(bad, encoding="utf-8")
         with pytest.raises(check_lint.CheckError):
             check_lint.load_allowlist(ws)
+
+
+BLKSEQ = ("%Warning-BLKSEQ: rtl/top.v:4:5: Blocking assignment '=' in "
+          "sequential logic process")
+WIDTH = ("%Warning-WIDTHTRUNC: rtl/top.v:2:14: Operator ASSIGNW expects 4 "
+         "bits on the Assign RHS, but Assign RHS's VARREF 'a' generates 8 "
+         "bits.")
+LATCH = "%Warning-LATCH: rtl/top.v:3:3: Latch inferred for signal 'top.y'"
+SIGNED = ("%Warning-X: rtl/top.v:3:3: conversion from 'logic[7:0]' to "
+          "'logic signed[7:0]'")
+
+
+@pytest.mark.parametrize("warning,scope,kind", [
+    (BLKSEQ, {"file": "top.v", "signal": "="}, "lint_broad_waiver"),
+    (BLKSEQ, {"file": "top.v", "signal": "=", "line": 4}, None),
+    (BLKSEQ, {"file": "top.v", "line": 4}, None),
+    (BLKSEQ, {"file": "top.v"}, "lint_broad_waiver"),
+    (SIGNED, {"file": "top.v", "signal": "logic[7:0]"}, "lint_broad_waiver"),
+    (WIDTH, {"file": "top.v", "signal": "a"}, None),
+    (WIDTH, {"signal": "a"}, "lint_broad_waiver"),
+    (WIDTH, {"line": 2}, "lint_broad_waiver"),
+    (LATCH, {"file": "top.v", "signal": "y"}, None),
+    (LATCH, {"file": "top.v", "signal": "top.y"}, None),
+])
+def test_which_waivers_are_narrow(warning, scope, kind):
+    """Hermetic: a file plus a signal's name or a line is narrow. Quoted
+    text every message of the rule repeats ('=', a type) is no name."""
+    rule = warning.split("-", 1)[1].split(":", 1)[0]
+    al = check_lint.Allowlist([{"rule": rule, "reason": "r", **scope}])
+    vs = check_lint.parse_violations(warning + "\n", al)
+    assert [v["severity"] for v in vs] == ["info"]
+    assert [v["kind"] for v in al.findings()] == ([kind] if kind else [])
 
 
 # #92b: issue 92's probe - four sim/synth mismatches that verilator -Wall,

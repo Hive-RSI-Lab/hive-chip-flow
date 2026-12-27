@@ -16,9 +16,9 @@ error (a bad literal `%Error:` line with no rule, never allowlist-able).
 
 Pass criteria (gates.yaml `lint` row): no errors; warnings only from an
 allowlist with reasons. The allowlist is `rtl/lint_allow.yaml` (optional; a
-list of `{rule, reason, file?, signal?, line?}`) - it lives inside rtl/ on purpose, not as a
-separate artifact kind, so the existing `rtl` dir_text hash already covers
-an allowlist edit (docs/design.md 1.6). A warning whose rule is not on the
+list of `{rule, reason, file, signal or line}`) - it lives inside rtl/ on
+purpose, not as a separate artifact kind, so the existing `rtl` dir_text
+hash already covers an allowlist edit (docs/design.md 1.6). A warning whose rule is not on the
 list is reported at severity "error" (gates.yaml's fail_severities is
 `[error]` for every M1-registered row, so an unlisted warning must be
 elevated to fail, not merely surfaced at "warning"); an allowlisted warning
@@ -26,13 +26,14 @@ is downgraded to "info" (visible in the report, never counted). Fault this
 gate must catch: "an always @* missing an else (latch)" - verilator's own
 LATCH rule, live under plain -Wall, with no reason to allowlist it.
 
-Waivers are narrow and go stale (#92a). An entry's optional `file` (the
-finding's path, e.g. `rtl/top.v`, or just its basename), `signal` (a name
-the warning quotes, e.g. verilator's "Signal is not used: 'x'") and `line`
-narrow it to the findings that match all of them as well as `rule`. An
-entry that waives its rule over the whole design (`rule` alone, or `rule`
-and `file` when rtl/ holds only that file) would also cover the next warning
-of that rule, which nobody has read, so it is a `lint_broad_waiver` error.
+Waivers are narrow and go stale (#92a). An entry's `file` (the finding's
+path, e.g. `rtl/top.v`, or just its basename), `signal` (a name the warning
+quotes, e.g. verilator's "Signal is not used: 'x'") and `line` narrow it to
+the findings that match all of them as well as `rule`. An entry with no
+`file`, or with neither a `signal` nor a `line`, would also cover the next
+warning of that rule, which nobody has read, so it is a `lint_broad_waiver`
+error. So is one whose `signal` is quoted text that names nothing: the '='
+in every BLKSEQ message, or a type.
 An entry that matched no finding at all is a `lint_stale_waiver` error: the
 warning it was written for is gone (or the entry never matched what it was
 meant to), and a stale waiver would silently cover the next, unrelated
@@ -121,15 +122,23 @@ LINE_RE = re.compile(
 
 
 ALLOW_KEYS = {"rule", "reason", "file", "signal", "line"}
-QUOTED_RE = re.compile(r"'([^']+)'")
+# not the apostrophe in "Assign RHS's VARREF 'a'" or in "8'h3"
+QUOTED_RE = re.compile(r"(?<!\w)'([^']+)'")
+# A signal's name, plain or hierarchical, or an escaped identifier. Messages
+# also quote operators ('=', '<=') and types ('logic[7:0]'), the same text
+# for every finding of the rule.
+NAME_RE = re.compile(
+    r"(?!(?:logic|bit|reg|wire|int|integer|byte|shortint|longint|real|"
+    r"signed|unsigned|enum|struct|union|always\w*|initial|assign|default)\b)"
+    r"[A-Za-z_][\w$.\[\]:]*|\\\S+")
 
 
 class Allowlist:
     """rtl/lint_allow.yaml's entries, each counting the findings it waived.
 
     `match` returns the waiving entry's reason (or None); `findings` then
-    reports, as errors, the entries that cover the whole design and the
-    ones that matched nothing. A plain `{rule: reason}` dict is accepted too (every
+    reports, as errors, the entries that are too broad and the ones that
+    matched nothing. A plain `{rule: reason}` dict is accepted too (every
     entry rule-only) for callers and tests that build one by hand.
     """
 
@@ -174,9 +183,13 @@ class Allowlist:
             return e["reason"]
         return None
 
-    def findings(self, n_files=None):
-        """`n_files` is how many source files rtl/ holds: with one, an entry
-        that names only that file covers the whole design too."""
+    @staticmethod
+    def _narrow(e):
+        return e.get("file") is not None and (
+            e.get("line") is not None
+            or bool(NAME_RE.fullmatch(e.get("signal") or "")))
+
+    def findings(self):
         out = []
         for i, e in enumerate(self.entries):
             where = ", ".join(f"{k}={e[k]}" for k in ("file", "signal", "line")
@@ -189,14 +202,13 @@ class Allowlist:
                     f"{label} matches no lint finding: the warning it waived "
                     "is gone (or the entry never matched it); delete or "
                     "narrow it", "check_lint", line=None))
-            elif e.get("signal") is None and e.get("line") is None and (
-                    e.get("file") is None or n_files == 1):
+            elif not self._narrow(e):
                 out.append(checklib.violation(
                     "lint", "error", ALLOW_REL, None, "lint_broad_waiver", [],
-                    f"{label} waives every {e['rule']} warning in the design "
-                    f"({e['hits']} now), so it would hide a new one too; write "
-                    "one entry per warning, with its file and signal (or "
-                    "line)", "check_lint",
+                    f"{label} is too broad: it waives {e['hits']} "
+                    f"{e['rule']} warning(s) now and would hide a new one "
+                    "too; write one entry per warning, with its file and the "
+                    "signal it names (or its line)", "check_lint",
                     line=None))
         return out
 
@@ -840,9 +852,7 @@ def run(argv=None):
     violations += run_synth_rules(ws, top, files, allow)
     violations += run_ifdef_divergence(ws, top, files, allow)
     violations += run_iverilog(ws, top, files)
-    violations += allow.findings(n_files=sum(
-        len(list((ws / "rtl").glob(p))) for p in ("*.v", "*.sv", "*.vh",
-                                                  "*.svh")))
+    violations += allow.findings()
     # a register block regmap.py generated from rtl/<file>.rdl (#95):
     # edited by hand, or older than its .rdl
     violations += regmaplib.check_generated(ws, spec, "rtl", "lint")
