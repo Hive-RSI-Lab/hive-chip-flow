@@ -4,7 +4,7 @@
  "block": "r2r_dac",
  "workspace": "blocks/r2r_dac/digital",
  "created": "2026-09-25T08:51:49",
- "updated": "2026-12-27T04:29:52",
+ "updated": "2026-12-27T04:49:58",
  "phase": "P8",
  "toolchain": null,
  "gates": {
@@ -1299,9 +1299,9 @@
   "cover": {
    "phase": "P4",
    "status": "pass",
-   "attempts": 14,
+   "attempts": 15,
    "last": {
-    "ts": "2026-12-27T04:25:37",
+    "ts": "2026-12-27T04:49:58",
     "status": "pass",
     "failing_count": 0,
     "total": 12,
@@ -1315,8 +1315,8 @@
     "strength": 1,
     "job": null,
     "engine": {
-     "commit": "f7200b92a481",
-     "tree": "3a9c1d5feb3d",
+     "commit": "56cd062f97f6",
+     "tree": "6894769a53d5",
      "dirty": []
     },
     "facts": {
@@ -1673,6 +1673,42 @@
      "engine": {
       "commit": "f7200b92a481",
       "tree": "3a9c1d5feb3d",
+      "dirty": []
+     },
+     "facts": {
+      "seed": 1143272811,
+      "line_pct": 99.6689,
+      "toggle_pct": 93.8889,
+      "line_covered": 301,
+      "line_total": 302,
+      "toggle_covered": 169,
+      "toggle_total": 180,
+      "fsm_covered": 0,
+      "fsm_total": 0,
+      "expr_pct": 100.0,
+      "expr_covered": 5,
+      "expr_total": 5,
+      "user_covered": 0,
+      "user_total": 0
+     }
+    },
+    {
+     "ts": "2026-12-27T04:49:58",
+     "status": "pass",
+     "failing_count": 0,
+     "total": 12,
+     "inputs": {
+      "rtl": "dir_text:860c50b565f75723f1b0e83db10b1d3a1344384904f2517c97529b5b50baee13",
+      "tb": "dir_text:04af66bc6eb7fca3a2248c8ba77586ee3233d41be6fc978dfde7a7fb936be615",
+      "holdout": "dir_text:f65967855cfae892ca16aceed451dd4323f7ed8ab336a3bc796d08c755f77a96",
+      "cover_points": null,
+      "spec_yaml_sans_doc": "json_canonical_sans_doc:735b21a65d8c17b04ed8d5ffdcdff6568e85a93e4897d269f32f745cff7a2090"
+     },
+     "strength": 1,
+     "job": null,
+     "engine": {
+      "commit": "56cd062f97f6",
+      "tree": "6894769a53d5",
       "dirty": []
      },
      "facts": {
@@ -10385,19 +10421,19 @@
    "path": "rtl",
    "kind": "rtl",
    "sha256": "dir_text:860c50b565f75723f1b0e83db10b1d3a1344384904f2517c97529b5b50baee13",
-   "hashed": "2026-12-27T04:29:52"
+   "hashed": "2026-12-27T04:49:58"
   },
   "tb": {
    "path": "tb",
    "kind": "tb",
    "sha256": "dir_text:04af66bc6eb7fca3a2248c8ba77586ee3233d41be6fc978dfde7a7fb936be615",
-   "hashed": "2026-12-27T04:29:52"
+   "hashed": "2026-12-27T04:49:58"
   },
   "holdout": {
    "path": "holdout",
    "kind": "holdout",
    "sha256": "dir_text:f65967855cfae892ca16aceed451dd4323f7ed8ab336a3bc796d08c755f77a96",
-   "hashed": "2026-12-27T04:25:37",
+   "hashed": "2026-12-27T04:49:58",
    "stale": [
     {
      "ts": "2026-10-13T04:16:47",
@@ -10507,7 +10543,7 @@
    "path": "cover",
    "kind": "cover_points",
    "sha256": null,
-   "hashed": "2026-12-27T04:25:37"
+   "hashed": "2026-12-27T04:49:58"
   },
   "docs_info": {
    "path": "docs/info.md",
@@ -10525,7 +10561,7 @@
    "path": "spec/spec.yaml",
    "kind": "spec_yaml_sans_doc",
    "sha256": "json_canonical_sans_doc:735b21a65d8c17b04ed8d5ffdcdff6568e85a93e4897d269f32f745cff7a2090",
-   "hashed": "2026-12-27T04:25:37"
+   "hashed": "2026-12-27T04:49:58"
   }
  },
  "open_issues": [
@@ -14736,6 +14772,14 @@
    "gate": "release",
    "status": "pass",
    "attempt": 41,
+   "failing_count": 0
+  },
+  {
+   "ts": "2026-12-27T04:49:58",
+   "event": "gate",
+   "gate": "cover",
+   "status": "pass",
+   "attempt": 15,
    "failing_count": 0
   }
  ]
