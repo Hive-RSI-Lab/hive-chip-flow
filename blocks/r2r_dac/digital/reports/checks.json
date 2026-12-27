@@ -1,7 +1,7 @@
 {
  "skill": "vde",
  "block": "r2r_dac",
- "ts": "2026-12-26T22:43:32",
+ "ts": "2026-12-26T23:12:33",
  "pdk": {
   "name": "gf180mcuD",
   "open_pdks": "1689ac3f2dc763876eaf967227c7dfe831b031ae",
@@ -103,8 +103,8 @@
    "tool": "glsim",
    "version": 1,
    "status": "pass",
-   "attempts": 31,
-   "ts": "2026-12-26T22:37:56",
+   "attempts": 32,
+   "ts": "2026-12-26T23:11:59",
    "inputs": {
     "harden": "harden_signoff:7998e345be7063299427b93a3fe5ab58d3a4c94bf20d4134eef4b0eb07bf2e86",
     "tb": "dir_text:04af66bc6eb7fca3a2248c8ba77586ee3233d41be6fc978dfde7a7fb936be615",
@@ -416,7 +416,7 @@
    "pin": "a329b99ef7e38e8c7953c06e2a02fb94bf67dbdd",
    "upstream_ref": "main",
    "head": "18d837117bb87eb958fb0bd8702b498aed1652f7",
-   "generated_at": "2026-12-27T03:41:32+00:00",
+   "generated_at": "2026-12-27T04:12:17+00:00",
    "report": "reports/precheck_drift.json"
   },
   "signoff_tools": {
@@ -432,7 +432,7 @@
    }
   },
   "manifest": "release/manifest.json",
-  "manifest_sha256": "62457aa06d3b5a596f87cc6d1731598cda46d50f09042131f239af247249eb43"
+  "manifest_sha256": "3a48414e9cecd53213af4d43e2e07925a73ae1be31ceada87a3850d0fdbf2888"
  },
- "attestation_sha256": "d2578f3edd7fd639aac1052954ccec75411ae09a0decb0b763e233d1b7bf5107"
+ "attestation_sha256": "6aa20c8e32c45d48f74e1d9b54b283ae4b4f6a872a7d419024d414695742243a"
 }

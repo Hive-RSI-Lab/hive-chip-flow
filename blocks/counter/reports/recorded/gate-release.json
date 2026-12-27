@@ -21,7 +21,7 @@
  "violations": [],
  "facts": {
   "attestation": "reports/checks.json",
-  "attestation_sha256": "a6a0c3390e0783cef00218107895de68940c5791921160e539c45c34c69cf866",
+  "attestation_sha256": "bc1bde058334305573e63c6f74904521af7bdc73bd79c9626304e834c2bf05b6",
   "disposition": "gates-green",
   "waived": [],
   "tt_submission": {
@@ -84,7 +84,7 @@
     "pin": "a329b99ef7e38e8c7953c06e2a02fb94bf67dbdd",
     "upstream_ref": "main",
     "head": "18d837117bb87eb958fb0bd8702b498aed1652f7",
-    "generated_at": "2026-12-27T03:41:27+00:00",
+    "generated_at": "2026-12-27T04:12:17+00:00",
     "report": "reports/precheck_drift.json"
    },
    "signoff_tools": {
@@ -107,7 +107,7 @@
   },
   "clean_checkout": {
    "checked": true,
-   "files": 65
+   "files": 67
   },
   "warnings": [
    {
@@ -128,10 +128,10 @@
  },
  "strength_at_start": 0,
  "engine": {
-  "commit": "778307d491d3",
-  "tree": "3d36885b1593",
+  "commit": "28d780f53a7e",
+  "tree": "a9024b35c19a",
   "dirty": []
  },
- "recorded_ts": "2026-12-26T22:41:55",
- "attempts": 39
+ "recorded_ts": "2026-12-26T23:12:31",
+ "attempts": 40
 }
