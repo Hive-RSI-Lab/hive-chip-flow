@@ -283,7 +283,7 @@
     "test_hold_keeps_captured_code": {
      "icarus": {
       "result": "pass",
-      "wall_s": 0.0
+      "wall_s": 0.001
      },
      "verilator": {
       "result": "pass",
@@ -293,21 +293,21 @@
     "test_ramp_all_codes_and_wrap": {
      "icarus": {
       "result": "pass",
-      "wall_s": 0.005
+      "wall_s": 0.009
      },
      "verilator": {
       "result": "pass",
-      "wall_s": 0.005
+      "wall_s": 0.003
      }
     },
     "test_random_mode_switching_against_model": {
      "icarus": {
       "result": "pass",
-      "wall_s": 0.072
+      "wall_s": 0.083
      },
      "verilator": {
       "result": "pass",
-      "wall_s": 0.063
+      "wall_s": 0.067
      }
     },
     "test_register_capture": {
@@ -343,32 +343,32 @@
     "test_sine_table_all_entries": {
      "icarus": {
       "result": "pass",
-      "wall_s": 0.004
+      "wall_s": 0.006
      },
      "verilator": {
       "result": "pass",
-      "wall_s": 0.004
+      "wall_s": 0.002
      }
     },
     "test_slow_prescale": {
      "icarus": {
       "result": "pass",
-      "wall_s": 0.009
+      "wall_s": 0.016
      },
      "verilator": {
       "result": "pass",
-      "wall_s": 0.007
+      "wall_s": 0.006
      }
     }
    },
    "runs": {
     "icarus": {
-     "wall_s": 1.3098,
-     "cpu_s": 1.2684
+     "wall_s": 1.3624,
+     "cpu_s": 1.2976
     },
     "verilator": {
-     "wall_s": 9.2271,
-     "cpu_s": 15.515
+     "wall_s": 4.7059,
+     "cpu_s": 2.5328
     }
    }
   }
@@ -382,10 +382,10 @@
  },
  "strength_at_start": 2,
  "engine": {
-  "commit": "8784699a2ea1",
-  "tree": "1c6f65b1b615",
+  "commit": "a058af678552",
+  "tree": "ec0cc55a4b4c",
   "dirty": []
  },
- "recorded_ts": "2026-12-27T08:52:42",
- "attempts": 16
+ "recorded_ts": "2026-12-27T09:13:17",
+ "attempts": 17
 }
