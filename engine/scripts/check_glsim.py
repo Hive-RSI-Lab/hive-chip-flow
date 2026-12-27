@@ -41,10 +41,12 @@ its SDF with OpenSTA's preset/clear arcs off, OpenSTA's default, so every
 RN -> Q and SETN -> Q in it is 0.000 and a slow or rippling async clear
 looked instant. The gate has OpenSTA time those arcs on the same netlist,
 SPEF and SDC at the pass's corner, and fills only the zero IOPATHs of its
-own copy (fill_zero_arcs). One still zero after that is a CheckError. The
-report's `sdf.corners[*].clear_arcs` holds how many were filled and the
-slowest. The timing gate leaves these arcs off too, so this gate, against
-the tb, is the only one that sees how long a reset takes to clear a flop.
+own copy, each condition with its own value (fill_zero_arcs). One still zero
+after that is a CheckError, unless the netlist ties the cell so that the arc
+can never switch. The report's `sdf.corners[*].clear_arcs` holds how many
+were filled, how many are tied off and the slowest. The timing gate leaves
+these arcs off too, so this gate, against the tb, is the only one that sees
+how long a reset takes to clear a flop.
 
 The harness (`ttlib.generate_glsim_harness`) is the tt_pins map read in
 reverse: a module named exactly spec['top'], the original RTL's own port
@@ -76,6 +78,7 @@ the same way in both, because Icarus cannot find such an instance from an SDF at
 from __future__ import annotations
 
 import argparse
+import collections
 import re
 import shutil
 import subprocess
@@ -136,14 +139,21 @@ ZERO_INTERCONNECT_RE = re.compile(
     r"(?:\s+\(\s*0(?:\.0*)?(?::0(?:\.0*)?){0,2}\s*\))+\s*\)\s*$")
 UNSUPPORTED_PATH_RE = re.compile(
     r"^(\S+?):(\d+): sorry: ifnone with an edge-sensitive path is not supported")
-# An IOPATH line of either writer: LibreLane's OpenSTA fills all three slots
-# of a triple, `()` is an edge the arc does not have. SDF_VALUE_RE is one
-# value; IOPATH_RE's group 1 is all that names the arc (the COND, if any, and
-# its pins).
+# An IOPATH as OpenSTA writes it, on one line, its condition on the line
+# before. `()` is an edge the arc does not have; SDF_VALUE_RE is one value.
 SDF_VALUE_RE = re.compile(r"\(([-\d.]*(?::[-\d.]*){0,2})\)")
+SDF_COND_RE = re.compile(r"^\s*\(COND\s+(.*\S)\s*$")
 IOPATH_RE = re.compile(
-    r"^\s*((?:\(COND\s.*?\s)?\(IOPATH\s+\S+\s+\S+)"
-    r"((?:\s+\([-\d.:]*\))+)\s*\)+\s*$")
+    r"^\s*\(IOPATH\s+(\S+)\s+(\S+)((?:\s+\([-\d.:]*\))+)\s*\)+\s*$")
+# A cell arc in OpenSTA's report_disabled_edges that a constant holds still:
+# `inst FROM TO constant PIN=0 ...`. One with a `when:` is off in that state
+# alone, and the arc still has a delay in the SDF.
+TIED_ARC_RE = re.compile(r"^(\S+) (\S+) (\S+) constant\b")
+TIED_MARK = "== tied arcs"
+# What an SDC may tell the timing run to ignore. The cell still switches, so
+# these arcs are timed as if the SDC had not said it.
+SDC_ARC_CUTS = ("set_case_analysis", "set_logic_zero", "set_logic_one",
+                "set_logic_dc", "set_disable_timing")
 CLEAR_ARCS_TIMEOUT_S = 600.0
 # An SDF error is attributed by the SDF file and line Icarus names, never by
 # the instance at the end of its text: cocotb's stdout shares the sim log
@@ -300,47 +310,59 @@ def _values(text: str) -> list[float]:
 
 
 def sdf_iopaths(lines: list[str]):
-    """(line index, instance, arc, value text) of every IOPATH, the arc and
-    instance without escapes so two OpenSTA versions compare."""
-    inst = ""
+    """(line index, arc, value text) of every IOPATH. An arc is (instance,
+    from, to, condition, n), the instance without escapes; n counts repeats,
+    since an xor has two arcs that differ in nothing the SDF says."""
+    inst = cond = ""
+    seen: collections.Counter = collections.Counter()
     for i, line in enumerate(lines):
         m = INSTANCE_RE.search(line)
         if m:
-            inst = m.group(1).replace("\\", "")
+            inst, cond = m.group(1).replace("\\", ""), ""
         if "IOPATH" not in line:
+            m = SDF_COND_RE.match(line)
+            if m:
+                cond = " ".join(m.group(1).split())
             continue
         m = IOPATH_RE.match(line)
         if not m:
             raise CheckError(f"cannot read the SDF's line {i + 1}: "
                              f"{line.strip()}")
-        yield i, inst, " ".join(m.group(1).split()), m.group(2)
+        arc = (inst, m.group(1), m.group(2), cond)
+        yield i, (*arc, seen[arc]), m.group(3)
+        seen[arc] += 1
+        cond = ""
 
 
 def has_zero_arcs(sdf_text: str) -> bool:
     """Whether any IOPATH has an edge at zero delay."""
     return any(0.0 in _values(v)
-               for _i, _inst, _arc, v in sdf_iopaths(sdf_text.splitlines()))
+               for _i, _arc, v in sdf_iopaths(sdf_text.splitlines()))
 
 
-def fill_zero_arcs(sdf_text: str, timed_text: str) -> tuple[str, dict]:
+def fill_zero_arcs(sdf_text: str, timed_text: str,
+                   tied: set[tuple]) -> tuple[str, dict]:
     """sdf_text with each IOPATH that has a zero edge given timed_text's
-    values for the same arc of the same instance, and the facts for the
-    report. CheckError when one has no counterpart or is zero there too: a
-    cell never switches in no time, so the pass would prove nothing about it."""
+    values for the same arc, and the facts for the report. An (instance,
+    from, to) in tied never switches and may stay at zero. CheckError when
+    any other has no counterpart or is zero there too: the pass would prove
+    nothing about it."""
     lines = sdf_text.splitlines()
-    timed = {(inst, arc): v
-             for _i, inst, arc, v in sdf_iopaths(timed_text.splitlines())}
-    filled, left = [], []
-    for i, inst, arc, values in list(sdf_iopaths(lines)):
+    timed = {arc: v for _i, arc, v in sdf_iopaths(timed_text.splitlines())}
+    filled, left, still = [], [], 0
+    for i, arc, values in list(sdf_iopaths(lines)):
         if 0.0 not in _values(values):
             continue
-        new = timed.get((inst, arc))
-        pins = " -> ".join(arc.split()[-2:])
+        new = timed.get(arc)
+        pins = f"{arc[1]} -> {arc[2]}"
         if new is None or 0.0 in _values(new) or not _values(new):
-            left.append(f"{inst} {pins}")
+            if arc[:3] in tied:
+                still += 1
+            else:
+                left.append(f"{arc[0]} {pins}")
             continue
         lines[i] = lines[i].replace(values, new)
-        filled.append((max(_values(new)), inst, pins))
+        filled.append((max(_values(new)), arc[0], pins))
     if left:
         raise CheckError(
             f"{len(left)} cell arc(s) still have zero delay after OpenSTA "
@@ -348,16 +370,18 @@ def fill_zero_arcs(sdf_text: str, timed_text: str) -> tuple[str, dict]:
             "simulate them as instant")
     worst = max(filled, default=None)
     return "\n".join(lines) + "\n", {
-        "filled": len(filled),
+        "filled": len(filled), "tied": still,
         "slowest": worst and {"instance": worst[1], "arc": worst[2],
                               "delay_ns": worst[0]}}
 
 
 def time_clear_arcs(final_dir: Path, dut_module: str, corner: str,
-                    pdk_root: Path, work_dir: Path) -> str:
+                    pdk_root: Path, work_dir: Path) -> tuple[str, set[tuple]]:
     """The SDF OpenSTA writes for the hardened design at corner with its
-    preset/clear arcs on. Scratch goes under work_dir (log/), never harden/,
-    which is hashed for freshness."""
+    preset/clear arcs on, and the (instance, from, to) of each arc the
+    netlist's own constants hold still, asked before the SDC is read. Scratch
+    goes under work_dir (log/), never harden/, which is hashed for
+    freshness."""
     bucket = corner.split("_", 1)[0]
     lib = ttlib.stdcell_liberty_path(corner, pdk_root)
     nl = final_dir / "nl" / f"{dut_module}.nl.v"
@@ -372,9 +396,12 @@ def time_clear_arcs(final_dir: Path, dut_module: str, corner: str,
     tcl = work_dir / f"clear_arcs_{corner}.tcl"
     tcl.write_text(
         f"read_liberty {{{lib}}}\nread_verilog {{{nl}}}\n"
-        f"link_design {dut_module}\nread_sdc {{{sdc}}}\n"
-        f"read_spef {{{spef}}}\n"
+        f"link_design {dut_module}\n"
         "set sta_preset_clear_arcs_enabled 1\n"
+        f"puts {{{TIED_MARK}}}\nreport_disabled_edges\n"
+        f"puts {{{TIED_MARK}}}\n"
+        + "".join(f"proc {cmd} {{args}} {{}}\n" for cmd in SDC_ARC_CUTS)
+        + f"read_sdc {{{sdc}}}\nread_spef {{{spef}}}\n"
         f"write_sdf -include_typ -divider . {{{out}}}\nexit\n",
         encoding="utf-8")
     try:
@@ -390,7 +417,13 @@ def time_clear_arcs(final_dir: Path, dut_module: str, corner: str,
         raise CheckError(f"corner {corner}: eda sta did not time the "
                          f"preset/clear arcs (exit {proc.returncode}): "
                          f"{log[-1500:]}")
-    return out.read_text(encoding="utf-8", errors="replace")
+    parts = (proc.stdout or "").split(TIED_MARK)
+    if len(parts) != 3:
+        raise CheckError(f"corner {corner}: eda sta did not list the arcs "
+                         f"the netlist ties off: {log[-1500:]}")
+    tied = {(m.group(1).replace("\\", ""), m.group(2), m.group(3))
+            for m in map(TIED_ARC_RE.match, parts[1].splitlines()) if m}
+    return out.read_text(encoding="utf-8", errors="replace"), tied
 
 
 def unsupported_cells(build_log_text: str) -> set[str]:
@@ -534,13 +567,13 @@ def run_pass(name: str, ws: Path, spec: dict, final_dir: Path,
                          "gate run?")
     harness = build_dir / f"{top}_glsim_{name}.v"
     dropped, renames = 0, {}
-    clear_arcs = {"filled": 0, "slowest": None}
+    clear_arcs = {"filled": 0, "tied": 0, "slowest": None}
     if sdf is not None:
         icarus_sdf = build_dir / f"{name}_icarus.sdf"
         icarus_nl = build_dir / f"{name}_icarus.nl.v"
         text = sdf.read_text(encoding="utf-8", errors="replace")
         if has_zero_arcs(text):
-            text, clear_arcs = fill_zero_arcs(text, time_clear_arcs(
+            text, clear_arcs = fill_zero_arcs(text, *time_clear_arcs(
                 final_dir, dut_module, sdf.parent.name, pdk_root, build_dir))
             sdf = build_dir / f"{name}_filled.sdf"
             sdf.write_text(text, encoding="utf-8")
