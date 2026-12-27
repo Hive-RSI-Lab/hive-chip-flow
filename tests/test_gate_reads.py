@@ -210,7 +210,7 @@ def _run_planted(tmp_path, monkeypatch, read: str) -> list[str]:
     (checks / "check_planted.py").write_text(
         PLANTED_CHECK.format(read=read), encoding="utf-8")
 
-    def run_gate(ws, gate_name, gates, skill):
+    def run_gate(ws, gate_name, gates, skill, alone=False):
         (ws / "spec").mkdir(exist_ok=True)
         report = gate_mod.run_report_for_gate({"tool": "planted"}, ws, checks)
         return report, {"status": report["status"], "failing": []}

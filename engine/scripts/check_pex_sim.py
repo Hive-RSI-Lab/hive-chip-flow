@@ -2,10 +2,21 @@
 """check_pex_sim.py - the ade `pex_sim` gate (docs/design.md 1.5, 5,
 "### M9.").
 
-    check_pex_sim.py --workspace DIR [--block NAME] [--timeout SEC] [--out FILE]
+    check_pex_sim.py --workspace DIR [--block NAME] [--timeout SEC]
+                     [--no-signoff] [--out FILE]
 
 Regenerates the GDS fresh (layout_gen.build(), same discipline as
-check_analog_drc.py/check_analog_lvs.py), extracts it with magic including
+check_analog_drc.py/check_analog_lvs.py). A layout with an open gate or a
+short still extracts and still gives numbers, so before magic runs the
+workspace's state.json must hold a drc pass and an lvs pass that are fresh for
+this layout, or a waiver release would take in a pass's place (signoff_state,
+release's own rules); else the one finding is `pex_without_signoff`, naming
+each gate and what is wrong with its record. `--no-signoff` skips that for a
+harness that asks what this gate alone catches (faults.py, bench.py); gate.py
+never passes it and state.py refuses to record such a result, so a recorded
+result always has both. The report's `signoff` says which it was.
+
+Then it extracts the GDS with magic including
 parasitics - every capacitor down to 0 fF, and the wire resistance of
 every net that reaches a transistor (layoutlib.run_magic_extract) - and
 refuses a netlist that came back with no R and no C line at all, since a
@@ -278,6 +289,7 @@ SCRIPTS = Path(__file__).resolve().parent
 ENGINE = SCRIPTS.parent
 sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(ENGINE / "lib"))
+import attest  # noqa: E402
 import checklib  # noqa: E402
 import corners as corners_mod  # noqa: E402
 import fieldref  # noqa: E402
@@ -1162,6 +1174,60 @@ def worst_by_measure(sweep: list[dict], bounds: list[dict],
     return worst
 
 
+SIGNOFF_GATES = ("drc", "lvs")
+
+
+def signoff_state(ws: Path, block: str) -> tuple[dict, dict]:
+    """(gaps, states). gaps: what keeps the drc and lvs records in state.json
+    from vouching for the layout as it is now, by gate; empty when each is a
+    fresh pass or carries a waiver a release would take. states: one line
+    per gate for the report. Read after the rebuild, so the GDS hashed is the
+    one about to be extracted."""
+    path = ws / "state.json"
+    data = checklib.load_json(path, "state.json") if path.is_file() else {}
+    gates = {}
+    # the gates run on state.json's own block, whatever --block says here
+    if data.get("gates") and data.get("block") == block:
+        gates = statelib.freshness_report(data, ws)["gates"]
+    try:
+        waivers = attest.load_waivers(ws)
+    except ValueError as exc:
+        raise CheckError(str(exc)) from exc
+    gaps: dict[str, str] = {}
+    states: dict[str, str] = {}
+    for name in SIGNOFF_GATES:
+        got = gates.get(name)
+        if got is None or not got["status"]:
+            gaps[name] = "has no recorded result"
+        elif got["status"] != "pass":
+            gaps[name] = f"last recorded {got['status']}"
+        elif not got["fresh"]:
+            why = [f"{k} changed" for k in got.get("changed_inputs") or []]
+            if "strength_stale" in got:
+                why.append(str(got["strength_stale"]))
+            why += got.get("upstream_stale") or []
+            if got.get("stale_marks"):
+                why.append("marked stale")
+            gaps[name] = ("passed, but not on this layout and its inputs as "
+                          f"they are now ({'; '.join(why) or 'no inputs'})")
+        if name in gaps and got is not None and got["status"]:
+            # exactly what release takes in place of a pass, and why not
+            refused = []
+            for w in waivers:
+                if w.get("gate") != name:
+                    continue
+                refused = attest.waiver_problems(
+                    w, name, data["gates"][name], got)
+                if not refused:
+                    states[name] = f"waived: {w['reason']}"
+                    del gaps[name]
+                    break
+            if refused:
+                gaps[name] += "; " + "; ".join(refused)
+        states.setdefault(name, gaps.get(name, "fresh pass"))
+    return gaps, states
+
+
 def fresh_sim_pvt_results(ws: Path) -> list[dict] | None:
     """The recorded sim_pvt gate's per-corner results, or None when there is
     no record or its inputs have moved since: a stale record says nothing
@@ -1640,21 +1706,27 @@ def run(argv=None):
     what was already known as `partial`: the cross-check and the parasitic
     counts, measured before any corner ran. The gate is still refused."""
     partial: dict = {}
+    signoff: dict = {}
     try:
-        return _run(argv, partial)
+        payload, out = _run(argv, partial, signoff)
+        payload["signoff"] = signoff
+        return payload, out
     except Exception as exc:
         if partial and getattr(exc, "partial", None) is None:
             exc.partial = partial
         raise
 
 
-def _run(argv, partial: dict):
+def _run(argv, partial: dict, signoff: dict):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--workspace", required=True, help="block workspace")
     ap.add_argument("--block", help="override state.json's 'block'")
     ap.add_argument("--timeout", type=float, default=None,
                     help="ngspice limit, s (default: the spec's "
                     f"sim_timeout_s.pex_sim, else {DEFAULT_TIMEOUT:g} s)")
+    ap.add_argument("--no-signoff", action="store_true",
+                    help="bench a layout with no fresh drc and lvs pass (for "
+                    "a harness scoring this gate alone, never a recorded run)")
     ap.add_argument("--out", help="write result JSON here instead of stdout")
     args = ap.parse_args(argv)
 
@@ -1677,6 +1749,23 @@ def _run(argv, partial: dict):
     ref_cell = check_analog_lvs.reference_cell(ws, block, ref_text)
 
     gds_path, topcell, _abs_path, _abstract = layout_gen.build(ws, block)
+
+    signoff["required"] = not args.no_signoff
+    if not args.no_signoff:
+        gaps, states = signoff_state(ws, block)
+        signoff.update(states)
+        if gaps:
+            rel = str(gds_path.relative_to(ws))
+            return checklib.report(
+                SCRIPT, ws / "layout", [checklib.violation(
+                    "pex_sim", "error", rel, topcell, "pex_without_signoff",
+                    sorted(gaps), "not extracted: " + ", and ".join(
+                        f"{g} {why}" for g, why in sorted(gaps.items()))
+                    + ". A layout with an open or a short still simulates, "
+                    "so its numbers say nothing until drc and lvs pass on "
+                    "it: run those two gates, then this one",
+                    "check_pex_sim")], topcell=topcell, gds=rel,
+                measured={}), args.out
 
     work_dir = ws / "log" / "pex_sim"
     work_dir.mkdir(parents=True, exist_ok=True)

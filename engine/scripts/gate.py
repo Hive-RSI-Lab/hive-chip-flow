@@ -159,10 +159,19 @@ def _reject_unless_completed(payload: dict, bad) -> None:
         bad("no 'violations' list - a missing key is invalid, not empty")
 
 
+# What a harness that scores one gate on a scratch copy adds to its check's
+# arguments (faults.py, bench.py), by the gate's tool. pex_sim refuses a layout
+# with no fresh drc and lvs record, and a scratch copy has no records. main()
+# never adds these: a recorded result is always the check's strict run.
+HARNESS_ARGS = {"pex_sim": ["--no-signoff"]}
+
+
 def run_report_for_gate(gate: dict, workspace: Path,
-                        checks_dir: Path | None = None) -> dict:
+                        checks_dir: Path | None = None,
+                        extra_args: list[str] | None = None) -> dict:
     """Import check_<tool>.py (sibling script, or --checks-dir for tests)
-    and call its run(["--workspace", ...]) -> (payload, out). Every real
+    and call its run(["--workspace", ...]) -> (payload, out), `extra_args`
+    (HARNESS_ARGS, never from main) after the workspace. Every real
     check_<gate>.py follows this one shape; only the stub differs in that
     it always raises. The tools are held to the versions chip-flow was
     tested with first (check_env.require_tested_tools), here rather than in
@@ -189,7 +198,8 @@ def run_report_for_gate(gate: dict, workspace: Path,
         sys.path.remove(str(search_dir))
     sys.path.insert(0, str(search_dir))
     mod = importlib.import_module(mod_name)
-    payload, _out = mod.run(["--workspace", str(workspace)])
+    payload, _out = mod.run(["--workspace", str(workspace),
+                             *(extra_args or [])])
     if payload.get("status") == "error":
         raise RuntimeError(f"{mod_name} report status is error: "
                            f"{payload.get('error')}")

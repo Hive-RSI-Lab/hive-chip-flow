@@ -457,6 +457,15 @@ class State:
         if status not in ("pass", "fail"):
             raise CheckError(f"gate result status must be pass|fail, "
                              f"got {status!r}")
+        # under facts in gate.py's result, at the top of the check's own report
+        signoff = (result.get("facts") or {}).get(
+            "signoff", result.get("signoff"))
+        if (gate == "pex_sim" and isinstance(signoff, dict)
+                and signoff.get("required") is False):
+            raise CheckError(
+                "this pex_sim result was made with --no-signoff, so nothing "
+                "says drc and lvs passed on the layout it simulated - run "
+                "pex_sim through gate.py without it")
         # when the result carries the report's stamped input digest, it must
         # match the CURRENT primary input - otherwise the result describes a
         # different or stale artifact and recording it would mark the gate

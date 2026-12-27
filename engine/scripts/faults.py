@@ -141,14 +141,19 @@ def make_scratch_workspace(tmp_root: Path, rung_dir: Path, skill: str,
     return ws
 
 
-def run_gate(ws: Path, gate_name: str, gates: dict, skill: str) -> tuple[dict, dict]:
+def run_gate(ws: Path, gate_name: str, gates: dict, skill: str,
+             alone: bool = False) -> tuple[dict, dict]:
     """(report, result) - report is the raw check_<tool>.py payload, result
-    is gate.evaluate()'s pass/fail verdict over it."""
+    is gate.evaluate()'s pass/fail verdict over it. `alone` runs the check
+    without the records of other gates it would ask for (gate.HARNESS_ARGS):
+    for a corpus fault, which asks what this gate catches by itself. Any other
+    caller, a sweep that keeps the numbers say, gets the gate's own rule."""
     rows = gates.get(skill) or {}
     row = rows.get(gate_name)
     if row is None:
         raise CheckError(f"unknown gate {gate_name!r} for skill {skill!r}")
-    report = gate.run_report_for_gate(row, ws)
+    extra = gate.HARNESS_ARGS.get(row.get("tool")) if alone else None
+    report = gate.run_report_for_gate(row, ws, extra_args=extra)
     result = gate.evaluate(gate_name, row, report)
     return report, result
 
@@ -318,7 +323,8 @@ def run_rung(tmp_root: Path, rung_dir: Path, skill: str, gates: dict,
         _progress(f"{rung}: untouched reference, gate {gname}")
         t0 = time.monotonic()
         with gatereads.Recorder(clean_ws) as rec:
-            _report, result = run_gate(clean_ws, gname, gates, skill)
+            _report, result = run_gate(clean_ws, gname, gates, skill,
+                                       alone=True)
         gate_timings[gname] = round(time.monotonic() - t0, 2)
         if result["status"] != "pass":
             problems.append(f"{rung}: untouched reference fails gate "
@@ -352,10 +358,11 @@ def _run_faults(tmp_root, rung_dir, skill, gates, manifest, only, problems,
             plant(ws)
             if expect.get("status") == REFUSED:
                 problems.extend(check_refusal(
-                    f"{rung}/{name}", lambda: run_gate(ws, gname, gates, skill),
-                    expect))
+                    f"{rung}/{name}", lambda: run_gate(
+                        ws, gname, gates, skill, alone=True), expect))
                 continue
-            _report, result = run_gate(ws, gname, gates, skill)
+            _report, result = run_gate(ws, gname, gates, skill,
+                                       alone=True)
         finally:
             os.environ.clear()
             os.environ.update(saved_env)

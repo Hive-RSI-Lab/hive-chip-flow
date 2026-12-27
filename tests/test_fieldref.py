@@ -176,7 +176,8 @@ def test_the_whole_gate_reports_the_wrong_crossing_and_still_passes(
         lambda *a, **k: subprocess.CompletedProcess(a, 0, "x = 5.0e-01\n", ""))
     _recorded(monkeypatch, tmp_path)
     out_path = tmp_path / "result.json"
-    code = check_pex_sim.main(["--workspace", str(ws), "--out", str(out_path)])
+    code = check_pex_sim.main(["--workspace", str(ws), "--no-signoff",
+                               "--out", str(out_path)])
     out = json.loads(out_path.read_text(encoding="utf-8"))
     assert [(v["kind"], v["refs"]) for v in out["violations"]] == [
         (KIND, ["a", "b"])], out

@@ -228,7 +228,7 @@ def _fake_bench(tmp_path, monkeypatch, reports):
     fx = tmp_path / "fx"
     meta = bench.freeze(make_ws(tmp_path), fx, None, "P4")
 
-    def fake_run(row, ws):
+    def fake_run(row, ws, extra_args=None):
         r = reports[row["name"]]
         if isinstance(r, Exception):
             raise r

@@ -41,7 +41,8 @@ If it doesn't, spawn the bench-writer in PEX MODE first.
 | pex_sim | magic extraction with R and C, pex bench at each `pex_corners` corner, `pex_rc_knobs` knob and `pex_rc_corners` variant, and with `pex_fill` the shuttle's fill (DRC on the filled tile, bench with fill floating/grounded) | layout-fixer for `measure_out_of_bounds` and `fill_drc`, bench-writer for `measure_missing`, the spec's author for `pex_rc_knobs_without_corners` |
 
 Declare `layout_code_edit` after every generator change, including each
-fix, and re-run the gate that failed. A pex bench change also needs a
+fix, and re-run the gate that failed. Before pex_sim that is drc and lvs
+too: it refuses a layout with no fresh pass of both. A pex bench change also needs a
 declared `layout_code_edit`: `layout_ref/` is not one of `pex_sim`'s
 hashed inputs, so only the mark stales it.
 
