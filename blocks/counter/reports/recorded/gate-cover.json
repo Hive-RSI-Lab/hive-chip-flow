@@ -140,27 +140,27 @@
     "test_async_reset": {
      "icarus": {
       "result": "pass",
-      "wall_s": 0.001
+      "wall_s": 0.01
      },
      "verilator": {
       "result": "pass",
-      "wall_s": 0.0
+      "wall_s": 0.001
      }
     },
     "test_count_enable_holds": {
      "icarus": {
       "result": "pass",
-      "wall_s": 0.0
+      "wall_s": 0.002
      },
      "verilator": {
       "result": "pass",
-      "wall_s": 0.0
+      "wall_s": 0.002
      }
     },
     "test_count_up_from_loaded_value": {
      "icarus": {
       "result": "pass",
-      "wall_s": 0.0
+      "wall_s": 0.001
      },
      "verilator": {
       "result": "pass",
@@ -170,7 +170,7 @@
     "test_load_beats_count": {
      "icarus": {
       "result": "pass",
-      "wall_s": 0.0
+      "wall_s": 0.001
      },
      "verilator": {
       "result": "pass",
@@ -190,7 +190,7 @@
     "test_release_lags_two_edges": {
      "icarus": {
       "result": "pass",
-      "wall_s": 0.0
+      "wall_s": 0.001
      },
      "verilator": {
       "result": "pass",
@@ -210,11 +210,11 @@
     "test_tristate_bus": {
      "icarus": {
       "result": "pass",
-      "wall_s": 0.0
+      "wall_s": 0.001
      },
      "verilator": {
       "result": "pass",
-      "wall_s": 0.0
+      "wall_s": 0.004
      }
     },
     "test_unused_inputs": {
@@ -230,7 +230,7 @@
     "test_wraparound": {
      "icarus": {
       "result": "pass",
-      "wall_s": 0.001
+      "wall_s": 0.0
      },
      "verilator": {
       "result": "pass",
@@ -240,12 +240,12 @@
    },
    "runs": {
     "icarus": {
-     "wall_s": 0.7421,
-     "cpu_s": 0.7076
+     "wall_s": 1.8583,
+     "cpu_s": 0.9522
     },
     "verilator": {
-     "wall_s": 2.7558,
-     "cpu_s": 2.7302
+     "wall_s": 16.7702,
+     "cpu_s": 2.4077
     }
    }
   }
@@ -255,9 +255,14 @@
   "tb": "dir_text:1a9e6faab6600130823e4ed8154e094fed3d16ebb98f4d6a474351cd134dddff",
   "holdout": "dir_text:fb8d89cdea7e2d1106319346a2079912521ca1f89a8834fa0b96f638b704cc21",
   "cover_points": null,
-  "spec_yaml": "json_canonical:eae9fd7872690eb0e514d474efcdeebb394a182b69d63409517f672e0da2e2d9"
+  "spec_yaml_sans_doc": "json_canonical_sans_doc:eae9fd7872690eb0e514d474efcdeebb394a182b69d63409517f672e0da2e2d9"
  },
- "strength_at_start": 0,
- "recorded_ts": "2026-11-19T17:04:04",
- "attempts": 6
+ "strength_at_start": 1,
+ "engine": {
+  "commit": "83f59114f55d",
+  "tree": "10419234cdb6",
+  "dirty": []
+ },
+ "recorded_ts": "2026-12-27T03:15:05",
+ "attempts": 7
 }
