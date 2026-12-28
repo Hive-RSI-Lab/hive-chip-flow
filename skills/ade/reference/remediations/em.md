@@ -38,6 +38,13 @@ The limits are never edited per block. Fix the layout generator.
   An array is also held to all of the net's current when the drawn net does
   not settle its share, for example when the net's label sits on a second
   piece of metal that is not joined to the first: join the pieces.
+  An array that is the only join between two parts of the net is held to
+  all that must pass from one to the other, however little the nodes beside
+  it carry: a single via in series with a large contact row needs enough
+  cuts for all of the row's current. Two arrays further apart that share the
+  current are not that, and neither is one the net's label may be on either
+  side of: those keep what the nodes beside them carry, so look at them
+  yourself.
 - **em_cut_unplaced**: the net's current changes layer at the place
   named, and no cut of that net is drawn near it, so no cut was checked for
   that current. Look at the place on the GDS. If a via or contact is missing,

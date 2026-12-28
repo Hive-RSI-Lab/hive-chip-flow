@@ -561,10 +561,12 @@ gates:
       # #621: a net's current is charged only to cuts drawn on that net. One
       # no extracted node is near is held to all the net carries unless the
       # GDS shows less; current that reaches metal from below, or a cut in
-      # magic's wires, with none of them near fails as em_cut_unplaced.
+      # magic's wires, with none of them near fails as em_cut_unplaced. An
+      # array the nodes near it charge with less than the GDS shows must
+      # cross it is held to that (strength 2).
       phase: P5
       tool: analog_em_ir
-      strength: 1
+      strength: 2
       fail_severities: [error]
       max_count: 0
       fault: "a supply strap narrowed to minimum width (also: a via array cut to one cut)"
