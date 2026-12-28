@@ -695,11 +695,17 @@ def test_a_label_magic_does_not_list_leaves_the_owner_open(tmp_path):
     assert None in {c.owners for c in _arrays(t, tmp_path, "via1")}
 
 
-def _rate(t, c, i):
+def _rate(t, c, i, node=1.0, pin=(10.5, 1)):
+    """What the drawn net has on `c`, over its limit, where the nodes near it
+    charge it with `node` A a cut; None where the node charge stands."""
     res = [("mid.t0", "mid.n99", 1.0), ("mid.t1", "mid.n99", 1.0)]
     volts = {"mid.t0": i, "mid.t1": -i, "mid.n99": 0.0}
-    return gate.cut_rater(lambda: t, {**PADS, "mid.n99": (.9, 1.0)}, LIM)(
-        c, "mid", res, volts)
+    rnodes = {**PADS, "mid.n99": (.9, 1.0)}
+    if pin:
+        rnodes["mid"] = pin
+    got = gate.cut_rater(lambda: t, rnodes, LIM)(
+        c, "mid", (node,) * 3, res, volts)
+    return got and got[0] / LIM["cuts"][c.gds]["limit"]
 
 
 def test_a_via_beside_the_current_is_not_judged_by_its_nodes_charge(tmp_path):
@@ -716,6 +722,49 @@ def test_a_via_beside_the_current_is_not_judged_by_its_nodes_charge(tmp_path):
                       key=lambda c: c.cuts)
     assert _rate(t, one, 0.3e-3) == pytest.approx(0.3 / 0.18)
     assert _rate(t, two, 0.3e-3) == pytest.approx(0.15 / 0.18)
+    # and the same where the nodes near it carry next to nothing
+    assert _rate(t, one, 0.3e-3, 1e-6) == pytest.approx(0.3 / 0.18)
+    assert _rate(t, two, 0.3e-3, 1e-6) == pytest.approx(0.15 / 0.18)
+
+
+@pytest.mark.parametrize("node", [.02, .16])
+@pytest.mark.parametrize("amps", [.16, .2])
+def test_a_contact_on_diffusion_is_held_to_its_own_limit(tmp_path, amps, node):
+    """The layer's limit is a poly contact's 0.14 mA. A contact on diffusion
+    takes 0.18 mA, whether the drawing raises its charge or lowers it."""
+    t = _drawn(tmp_path, WIDE)
+    c, *_ = _arrays(t, tmp_path, "contact")
+    assert LIM["cuts"][c.gds]["limit"] == pytest.approx(.14e-3)
+    assert _rate(t, c, amps * 1e-3 * c.cuts, node * 1e-3) == pytest.approx(
+        amps / .18)
+
+
+def test_a_via_the_pin_may_be_on_either_side_of_keeps_its_charge(tmp_path):
+    t, _net = _hop(tmp_path)
+    one = min(_arrays(t, tmp_path, "via1"), key=lambda c: c.box[0])
+    assert _rate(t, one, 0.3e-3, 1e-6) == pytest.approx(0.3 / 0.18)
+    assert _rate(t, one, 0.3e-3, 1e-6, pin=None) is None
+
+
+def test_a_raised_via_keeps_the_peak_its_nodes_have(tmp_path):
+    """The nodes near it carry a short 2 mA pulse, over the peak limit alone;
+    a steady 0.3 mA must cross it, over the average one. It is held to the
+    larger of each. (The finding is then the average: at that duty the peak
+    rule is the average one again.)"""
+    np = pytest.importorskip("numpy")
+    t, _net = _hop(tmp_path)
+    c = min(_arrays(t, tmp_path, "via1"), key=lambda c: c.box[0])
+    time = np.linspace(0, 1e-6, 1001)
+    w = emirlib.trapezoid_weights(time)
+    i = .3e-3 * np.ones(1001)
+    node = emwhole.three(np.where(np.arange(1001) < 8, 2e-3, 0), w)
+    rate = gate.cut_rater(lambda: t, {
+        **PADS, "mid.n99": (.9, 1.0), "mid": (10.5, 1)}, LIM)
+    mean, _rms, peak = rate(
+        c, "mid", node, [("mid.t0", "mid.n99", 1.0),
+                         ("mid.t1", "mid.n99", 1.0)],
+        {"mid.t0": i, "mid.t1": -i, "mid.n99": 0 * i, "mid": 0 * i}, w)
+    assert (mean, peak) == (pytest.approx(.3e-3), pytest.approx(2e-3))
 
 
 def test_a_ring_of_cuts_is_not_judged_by_the_array_inside_it(tmp_path):
@@ -777,7 +826,7 @@ def test_a_cut_the_drawing_cannot_judge_keeps_its_node_charge(tmp_path):
     def refuse():
         raise emirlib.EmirError("no drawing")
     rate = gate.cut_rater(refuse, PADS, LIM)
-    assert rate(stub, "mid", [("mid.t0", "mid", 1.0)],
+    assert rate(stub, "mid", (1.0,) * 3, [("mid.t0", "mid", 1.0)],
                 {"mid.t0": 1e-3, "mid": 0.0}) is None
 
 
@@ -796,12 +845,21 @@ def _hop(tmp_path, near=1, far=1, *extra):
     return t, net
 
 
-def _hop_over(t, net, arrays, tran=False, traced=True):
-    """Left edges of the via arrays the gate reports at 0.3 mA."""
+def _hop_over(t, net, arrays, tran=False, traced=True, tap=0.0):
+    """Left edges of the via arrays the gate reports at 0.3 mA. `tap` A more
+    comes in at (3.2, 1) and out at (3.9, 1), beside the vias at x = 3.53:
+    all that the nodes near those carry."""
     rnodes = {**PADS, "mid.n99": (.9, 1.0), "mid": (10.5, 1)}
     res = [("mid.t0", "mid.n99", 1.0), ("mid.t1", "mid.n99", 1.0)]
     i = 0.3e-3 * (np.ones(5) if tran else 1.0)
     volts = {"mid.t0": i, "mid.t1": -i, "mid.n99": 0 * i, "mid": 0 * i}
+    if tap:
+        rnodes.update({"mid.n1": (3.2, 1.0), "mid.n2": (3.9, 1.0)})
+        res += [("mid.n1", "mid.n99", 1.0), ("mid.n2", "mid.n99", 1.0)]
+        volts.update({"mid.n1": 0 * i + tap, "mid.n2": 0 * i - tap})
+        net = emirlib.FhNet("mid", "mid", nodes={
+            **net.nodes, "k": (3.2, 1, 1.23), "m": (3.9, 1, 1.23)},
+            segs=[*net.segs, ("k", "m", .7, .55)])
     kw = {"rate": gate.cut_rater(lambda: t, rnodes, LIM)} if traced else {}
     if tran:
         v, _f = gate.analyse_tran(
@@ -847,6 +905,29 @@ def test_an_array_the_drawing_cannot_settle_keeps_the_whole_current(tmp_path):
     arrays = _arrays(t, tmp_path / "loop", "via1")
     assert sorted(c.cuts for c in arrays) == [1, 1, 3]
     assert _hop_over(t, net, arrays) == {3.4}
+
+
+@pytest.mark.parametrize("tran", [False, True])
+@pytest.mark.parametrize("near, over", [(1, {3.4}), (3, set())])
+def test_a_via_is_held_to_what_crosses_it(tmp_path, tran, near, over):
+    """The nodes near the first via carry 0.02 mA, so that is its charge;
+    0.3 mA goes through it, in series with the rest of the wire. Three cuts
+    share it and pass."""
+    t, net = _hop(tmp_path, near, 3)
+    arrays = _arrays(t, tmp_path, "via1")
+    assert _hop_over(t, net, arrays, tran, tap=2e-5) == over
+    # with nothing to say what crosses it, its nodes' charge is all there is
+    assert 3.4 not in _hop_over(t, net, arrays, tran, traced=False, tap=2e-5)
+
+
+@pytest.mark.parametrize("tran", [False, True])
+def test_a_via_on_a_loop_keeps_its_nodes_charge(tmp_path, tran):
+    """Two single vias 1.4 um apart share the 0.3 mA as their wires make
+    them: neither must carry all of it."""
+    t, net = _hop(tmp_path, 0, 3, _via1(3.53, .3), _via1(3.53, 1.7))
+    arrays = _arrays(t, tmp_path, "via1")
+    assert sorted(c.cuts for c in arrays) == [1, 1, 3]
+    assert _hop_over(t, net, arrays, tran, tap=2e-5) == set()
 
 
 # --- the gate on a real block ------------------------------------------------

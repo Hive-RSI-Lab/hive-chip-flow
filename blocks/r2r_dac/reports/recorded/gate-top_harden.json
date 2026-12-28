@@ -45,7 +45,7 @@
   "top": "r2r_dac_digital",
   "run_tag": "run",
   "resumed": false,
-  "wall_s": 84.07,
+  "wall_s": 87.74,
   "signoff_metrics": {
    "antenna__violating__nets": {
     "value": 0,
@@ -310,12 +310,12 @@
     }
    },
    "config_sha256": "bdeb61490c86ee753764c8c89df36ac1ed0fd15e661d1561bcf86382e738ca05",
-   "resolved_sha256": "7f64ba8b2eb0ec916f24ba044176bef5eb9800e212e176ea168f7dd72226c623",
-   "wall_s": 84.07
+   "resolved_sha256": "538f313a57252f99bece6c9752e0e3ba7aebad6ffff4703888b153d72897080c",
+   "wall_s": 87.74
   },
   "qor_diff": {
    "baseline": "recorded",
-   "baseline_ts": "2026-12-26T22:43:26",
+   "baseline_ts": "2026-12-27T17:56:11",
    "summary": "no regressions in 124 compared metric(s)",
    "compared": 124,
    "regressions": [],
@@ -330,7 +330,7 @@
     "count_abs": 0
    },
    "qor_baseline": {
-    "recorded_ts": "2026-12-26T22:43:26",
+    "recorded_ts": "2026-12-27T17:56:11",
     "qor": {
      "metrics": {
       "die_area": 112783,
@@ -490,8 +490,8 @@
       }
      },
      "config_sha256": "bdeb61490c86ee753764c8c89df36ac1ed0fd15e661d1561bcf86382e738ca05",
-     "resolved_sha256": "b652c96b318303432af5cdd56a88014d130b0801d68a77de275844fa8ebda55d",
-     "wall_s": 81.14
+     "resolved_sha256": "7f64ba8b2eb0ec916f24ba044176bef5eb9800e212e176ea168f7dd72226c623",
+     "wall_s": 84.07
     }
    }
   },
@@ -663,7 +663,7 @@
   "power_feed": {
    "u_analog": {
     "corner": "ff_125c",
-    "current_from": "2026-12-27T17:42:00",
+    "current_from": "2026-12-27T21:31:07",
     "VPWR": {
      "current_ma": 1.0133469502,
      "ir_ma": 10.133469502000002,
@@ -756,7 +756,7 @@
   "digital_override": "json_canonical:287e8a2e466f0d26930245056d99dcc9dec4f71d106936c4f0bee579012017eb",
   "analog_tb": "dir_text:b0cefb3731f4b3ce1262e4a17578da18761c0bb9e4647f0ad11db73a345f8b0c",
   "analog_layout_ref": "dir_text:66fc2e14f47f6a8c8cccf61874b2661d3a783d7ef98028090f709998a05683f9",
-  "analog_em_ir": "json_canonical:110e38aca6d0018489b3810ed51086982bb1c951aa41b144a98aee2681da0a37",
+  "analog_em_ir": "json_canonical:eba6bf28c8f90a01daef200f7c187363d6fb305c11ae4321051254468f898345",
   "pdk_version": "text_eol:ee54c0e187106d2fbaa73699eb7e3089aadba8c9b9d587458e8feac0942b2dd2",
   "pdk_models": "dir_text:84e0f27991c27acae27ec5243fd0d1587f7bfb2655e802ed0eb92a811cf5f7f8",
   "pdk_liberty": "dir_bytes:f09377f057ab484ec9e5a45b205c99a5de399e2bdca886531bf9eefa57783f32",
@@ -767,10 +767,10 @@
  },
  "strength_at_start": 3,
  "engine": {
-  "commit": "a31d29d55879",
-  "tree": "e45e484d6649",
+  "commit": "3d032ab2db08",
+  "tree": "91bdeb42f2d6",
   "dirty": []
  },
- "recorded_ts": "2026-12-27T17:56:11",
- "attempts": 49
+ "recorded_ts": "2026-12-27T22:21:21",
+ "attempts": 50
 }

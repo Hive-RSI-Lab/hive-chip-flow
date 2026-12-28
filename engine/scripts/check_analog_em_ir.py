@@ -29,10 +29,11 @@ From each operating point (emirlib.py has the detail):
     on the GDS (each array of the net charged with every current that can
     cross it, shared by its cuts; another net's cuts are never charged);
     either over its limit is a finding. An array of the net that no
-    extracted node is near is charged with the net's whole current. An array
-    over its limit is judged once more by what the drawn net has on each side
-    of it, and the lower current holds. Current that changes layer where no
-    cut of its own net is drawn is a finding too (em_cut_unplaced).
+    extracted node is near is charged with the net's whole current. Each
+    array is judged once more by what the drawn net has on each side of it:
+    one over its limit is held to the most it can carry, and one charged with
+    less than must cross it is held to that. Current that changes layer
+    where no cut of its own net is drawn is a finding too (em_cut_unplaced).
   IR, each supply rail's worst |V(node) - V(pin)| over its extracted nodes,
     against spec.yaml's `ir_drop_mv` (default 2 % of supply.vdd). The rails
     are spec.yaml's `ir_rails`, else the block's pins named like a key of
@@ -247,15 +248,23 @@ def rails_of(spec: dict | None, pins: list[str]) -> list[str]:
 
 
 def cut_rater(tracer_of, rnodes, limits):
-    """A function (cluster, net, resistors, volts, weights) -> the ratio to
-    its limit of the current that cut array can carry on the drawn net, by
-    what lies on each side of it (emwhole.py), or None when the GDS does not
-    settle it. A node charge (emirlib.cut_charges) cannot tell a via that
-    stands in series with a contact from one that carries all its node does,
-    so an array it puts over is held to the lower of the two."""
-    traced, rated = {}, {}
+    """A function (cluster, net, node, resistors, volts, weights) -> what
+    that cut array carries a cut on the drawn net, by what lies on each side
+    of it (emwhole.bounds), as (mean |A|, rms, peak); None to keep `node`,
+    what the nodes near it charge it with (emirlib.cut_charges), in the same
+    form. A node charge cannot tell a via the current passes by from one it
+    all goes through, so an array it puts over its limit is held to the most
+    the drawing lets it carry, and one it charges with less than must cross
+    it to that. Where the drawing does not settle the most or the least, the
+    node charge stands. The caller holds a cut to its layer's tightest limit,
+    so what is read against the array's own (a contact on diffusion takes
+    more than one on poly) is given at the same share of the layer's."""
+    traced, rated, held = {}, {}, {}
 
-    def rate(c, net, resistors, volts, weights=None):
+    def drawn(net, resistors, volts, weights):
+        """[(least, most, Spot)] of the net's cut arrays, as shares of what
+        each may carry, the least three times (mean, rms, peak); [] when it
+        cannot be followed."""
         if net not in traced:
             try:
                 tracer = tracer_of()
@@ -266,23 +275,47 @@ def cut_rater(tracer_of, rnodes, limits):
             except emirlib.EmirError:
                 traced[net] = None
         if traced[net] is None:
-            return None
+            return []
         places, spots = traced[net]
         if net not in rated or rated[net][0] is not volts:
             rows = emwhole.node_rows(net, [r for r in resistors if r[2] > 0],
                                      volts, places)
-            rated[net] = volts, (emwhole.judge(rows, spots, weights, limits)
-                                 if rows else [])
+            rated[net] = volts, [
+                (tuple(v / s.limit for v in low or (0.0,) * 3),
+                 most / s.limit, s)
+                for s, most, low in (emwhole.bounds(
+                    rows, spots, weights, limits) if rows else ())]
+        return rated[net][1]
+
+    def rate(c, net, node, resistors, volts, weights=None):
         # current put on a tap through the substrate is on no drawn wire, and
         # an array that may be another net's too is not this net's to judge
         if c.tap or net.lower() not in (c.owners or ()):
             return None
-        mine = [(ratio, s) for ratio, _i, s in rated[net][1]
-                if emwhole.cut_gds(s.layer) == tuple(c.gds)
-                and c.holds(s.box, s.cuts)]
-        if sum(s.cuts for _r, s in mine) < c.cuts:
+        found = drawn(net, resistors, volts, weights)
+        if not found:
             return None
-        return max(r for r, _s in mine)
+        key = net, tuple(c.gds), c.box, c.cuts
+        if key not in held:
+            held[key] = [k for k, (_l, _m, s) in enumerate(found)
+                         if emwhole.cut_gds(s.layer) == tuple(c.gds)
+                         and c.holds(s.box, s.cuts)]
+        mine = [found[k] for k in held[key]]
+        if not mine:
+            return None
+        lim = limits["cuts"][c.gds]["limit"]
+        ratio = emwhole.one(node, weights, limits) / lim
+        least = max((low for low, _m, _s in mine),
+                    key=lambda low: emwhole.one(low, weights, limits))
+        if emwhole.one(least, weights, limits) > ratio:
+            # the larger of each, so no rule reads less than the node
+            # charge alone gives it
+            return tuple(max(n, v * lim) for n, v in zip(node, least))
+        if ratio <= 1.0 or sum(s.cuts for _l, _m, s in mine) < c.cuts:
+            return None
+        most = max(m for _l, m, _s in mine)
+        return tuple(v * most / ratio for v in node) if most < ratio else None
+
     return rate
 
 
@@ -314,8 +347,8 @@ def unplaced(orphans, corner_name, rel_gds, topcell, when=""):
 def analyse(corner_name, volts, fh, rnodes, resistors, clusters0, limits,
             rails, ir_v, rel_gds, topcell, bulk=frozenset(), rate=None):
     """(violations, facts) of one operating point. `rate` (cut_rater) has
-    the last word on an array that one net's node charge puts over, or that
-    no node charge reached (emirlib.uncharged)."""
+    the last word on an array only one net's nodes charge, or that no node
+    charge reached (emirlib.uncharged)."""
     inj = emirlib.injections(resistors, volts)
     nets = sorted({emirlib.base_net(n) for n in inj})
     bounds, violations, orphans, worst = [], [], [], {"wire": None, "cut": None}
@@ -363,14 +396,17 @@ def analyse(corner_name, volts, fh, rnodes, resistors, clusters0, limits,
                 c.nets.add(name)
     violations += unplaced(orphans, corner_name, rel_gds, topcell)
     settled = []
-    for c, per, lim in emirlib.cuts_over(clusters, limits):
+    for c in [c for cl in clusters.values() for c in cl]:
         if rate is None or len(c.nets) != 1:
             continue
         [name] = c.nets
-        ratio = rate(c, name, resistors, volts)
-        if ratio is not None and ratio < per / lim:
-            settled.append(_settled(c, name, per / lim, ratio))
-            c.amps = ratio * lim * c.cuts
+        per = c.amps / max(c.cuts, 1)
+        drawn = rate(c, name, (per,) * 3, resistors, volts)
+        if drawn is not None:
+            lim = limits["cuts"][c.gds]["limit"]
+            if max(per, drawn[0]) > lim:
+                settled.append(_settled(c, name, per / lim, drawn[0] / lim))
+            c.amps = drawn[0] * c.cuts
     for c, per, lim in emirlib.cuts_over(clusters, limits):
         name = ",".join(sorted(c.nets))
         violations.append(checklib.violation(
@@ -378,7 +414,7 @@ def analyse(corner_name, volts, fh, rnodes, resistors, clusters0, limits,
             [name, corner_name, f"{c.gds[0]}/{c.gds[1]}"],
             f"{name} @ {corner_name}: the {c.cuts}-cut array on GDS layer "
             f"{c.gds[0]}/{c.gds[1]} at ({c.box[0]:.2f}, {c.box[1]:.2f})-"
-            f"({c.box[2]:.2f}, {c.box[3]:.2f}) um carries up to "
+            f"({c.box[2]:.2f}, {c.box[3]:.2f}) um carries "
             f"{c.amps * 1e3:.3g} mA, {per * 1e3:.3g} mA a cut, over the "
             f"{lim * 1e3:.3g} mA DC limit: draw more cuts there",
             "emirlib", box_um=[round(v, 3) for v in c.box], cuts=c.cuts,
@@ -419,16 +455,6 @@ def analyse(corner_name, volts, fh, rnodes, resistors, clusters0, limits,
 RULE_WORDS = {"": "DC/average", "_rms": "RMS", "_peak": "duty-scaled peak"}
 
 
-def _stats(series, weights):
-    """(mean |I|, rms, peak |I|) of a scalar (an op: all three |I|) or of a
-    series over a transient's timepoints."""
-    if weights is None:
-        a = abs(float(series))
-        return a, a, a
-    m, r, p = emirlib.wave_stats(series, weights)
-    return float(m), float(r), float(p)
-
-
 def _hits(stats, limit, limits, tran):
     """[(kind suffix, ratio)] of the rules `stats` breaks against `limit`;
     an op has one rule, the DC one."""
@@ -463,7 +489,7 @@ def check_resistors(corner_name, cur, insts, heads, limits, rel_gds,
         if r.rule["body"] is None:
             unrated.append(r.name)
             continue
-        st = _stats(cur[r.name], weights)
+        st = emwhole.three(cur[r.name], weights)
         limit = r.rule["body"] * r.width_um * 1e-6
         bodies.append({"inst": r.name, "model": r.model,
                        "width_um": round(r.width_um, 4),
@@ -492,7 +518,7 @@ def check_resistors(corner_name, cur, insts, heads, limits, rel_gds,
     worst_head = None
     for h in heads:
         total = emirlib.head_current(h, by_key)
-        st = _stats(total, weights)
+        st = emwhole.three(total, weights)
         if st[2] < emirlib.I_FLOOR_A:
             continue
         if not h["cuts"]:
@@ -695,7 +721,7 @@ def analyse_tran(corner_name, t, volts, fh, rnodes, resistors, clusters0,
         mine = {n: np.broadcast_to(np.asarray(a, dtype=float), (T,))
                 for n, a in inj.items() if emirlib.base_net(n) == name}
         i_t = sum(np.maximum(a, 0.0) for a in mine.values())
-        st = _stats(i_t, w)
+        st = emwhole.three(i_t, w)
         if st[2] < emirlib.I_FLOOR_A:
             continue
         b = emirlib.net_bound(name, inj, fh.get(name), limits,
@@ -786,15 +812,16 @@ def analyse_tran(corner_name, t, volts, fh, rnodes, resistors, clusters0,
     worst_cut, settled = None, []
     for c, series, cnets in charge.values():
         lim = limits["cuts"][c.gds]["limit"]
-        per = _stats(series / max(c.cuts, 1), w)
+        per = emwhole.three(series / max(c.cuts, 1), w)
         ratio = emirlib.pulsed_stat(*per, limits) / lim
-        if ratio > 1.0 and rate is not None and len(cnets) == 1:
+        if rate is not None and len(cnets) == 1:
             [nm] = cnets
-            drawn = rate(c, nm, resistors, volts, w)
-            if drawn is not None and drawn < ratio:
-                settled.append(_settled(c, nm, ratio, drawn))
-                per = [v * drawn / ratio for v in per]
-                ratio = drawn
+            drawn = rate(c, nm, per, resistors, volts, w)
+            if drawn is not None:
+                node, per = ratio, drawn
+                ratio = emirlib.pulsed_stat(*per, limits) / lim
+                if max(node, ratio) > 1.0:
+                    settled.append(_settled(c, nm, node, ratio))
         if worst_cut is None or ratio > worst_cut["ratio"]:
             worst_cut = {"gds": list(c.gds), "cuts": c.cuts,
                          "mA_per_cut_mean": per[0] * 1e3,
@@ -896,7 +923,7 @@ def supply_tran(text: str, outer: list, ref_pins: list, series: dict,
                       lambda v: series.get(f"i({v})"))
 
     def stats(x):
-        m, r, pk = _stats(np.asarray(x, dtype=float) * 1e3, weights)
+        m, r, pk = emwhole.three(np.asarray(x, dtype=float) * 1e3, weights)
         return {"mean": round(m, 9), "rms": round(r, 9), "peak": round(pk, 9)}
 
     into = sum((np.maximum(np.asarray(a, dtype=float), 0.0)

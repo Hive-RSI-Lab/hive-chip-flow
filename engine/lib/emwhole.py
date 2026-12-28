@@ -47,9 +47,13 @@ pin's current is what all the others leave over. A device terminal off the
 drawing is a bulk, which magic places at the device: it is left out with its
 resistors (wells, not wire), so its current goes in where they meet the drawn
 net. The cut arrays of such a net are left to emirlib.assign_cuts, which
-charges the cuts this module finds drawn on the net (Tracer.drawn_cuts); one
-it puts over its limit is judged here too, and the lower current holds. One
-with no extracted node near it is judged here alone.
+charges the cuts this module finds drawn on the net (Tracer.drawn_cuts) with
+what the nodes near them carry. That can be too much or too little, so each
+is judged here too (`bounds`): one the node charge puts over its limit is
+held to the most it can carry, and one it charges with less than must cross
+it is held to that. Must cross is only what the drawing settles: the array is
+the one join of its two sides, the pin is on one of them, and what is not
+placed is taken off. One with no extracted node near it is judged here alone.
 
 Not judged: current crowding inside poly, diffusion and the MIM plate (they
 have no wire limit), the uneven share between the cuts of one array and in
@@ -213,10 +217,21 @@ def tap(pex_text: str, cell: str, resistors: list, limits: dict) -> tuple:
 def stat(x, weights, limits) -> float:
     """The one current held to a DC limit: |x| of an operating point, or a
     transient's emirlib.pulsed_stat."""
+    return one(three(x, weights), weights, limits)
+
+
+def three(x, weights) -> tuple:
+    """(mean |x|, rms, peak |x|) of a transient, |x| three times of an
+    operating point."""
     if weights is None:
-        return abs(float(x))
-    return float(emirlib.pulsed_stat(
-        *(float(v) for v in emirlib.wave_stats(x, weights)), limits))
+        return (abs(float(x)),) * 3
+    return tuple(float(v) for v in emirlib.wave_stats(x, weights))
+
+
+def one(stats, weights, limits) -> float:
+    """The one current `stats` (three) is held to a DC limit by."""
+    return (stats[0] if weights is None
+            else float(emirlib.pulsed_stat(*stats, limits)))
 
 
 def whole_current(rows: list):
@@ -762,6 +777,16 @@ def _is_one(key) -> bool:
 def judge(rows: list, spots: list, weights, limits: dict) -> list:
     """[(ratio, A, Spot)] of a net's spots, worst first, from the currents
     `rows` ([(Tap, A)]) of its terminals."""
+    return sorted(((high / s.limit, high, s) for s, high, _low in bounds(
+        rows, spots, weights, limits)), key=lambda r: -r[0])
+
+
+def bounds(rows: list, spots: list, weights, limits: dict) -> list:
+    """[(Spot, A, low)] of a net's spots, from the currents `rows` of its
+    terminals: the most each can carry, one number (stat), and the least
+    (three) that must cross it. `low` is None where that is not known: on a
+    loop, where the pin is on neither side or both, and on a line, which
+    nothing asks it of."""
     import numpy as np
 
     whole = stat(whole_current(rows), weights, limits)
@@ -790,7 +815,7 @@ def judge(rows: list, spots: list, weights, limits: dict) -> list:
         np.asarray(i, dtype=float) for _t, i in rows)[None, ...]])
     out = []
     for s in spots:
-        i = whole
+        i, low = whole, None
         if s.sides is not None:
             # the last rows of `share` are what may be on any side
             share = np.zeros((len(s.sides) + len(s.either), len(row)))
@@ -822,8 +847,15 @@ def judge(rows: list, spots: list, weights, limits: dict) -> list:
             half = flow[len(s.sides):] / 2
             if len(half):
                 slack = slack + np.abs(half).sum(axis=0)
-            i = min(whole, stat(slack, weights, limits) + pick(
-                stat(flow[j] + half.sum(axis=0), weights, limits)
-                for j in range(len(s.sides))))
-        out.append((i / s.limit, i, s))
-    return sorted(out, key=lambda r: -r[0])
+            crossing = [three(flow[j] + half.sum(axis=0), weights)
+                        for j in range(len(s.sides))]
+            slack = three(slack, weights)
+            i = min(whole, one(slack, weights, limits) + pick(
+                one(c, weights, limits) for c in crossing))
+            if pick is min and s.cuts is not None:
+                # mean |I|, rms and peak each obey |a| - |b| <= |a + b|
+                low = min((tuple(max(a - b, 0.0) for a, b in zip(c, slack))
+                           for c in crossing),
+                          key=lambda c: one(c, weights, limits))
+        out.append((s, i, low))
+    return out

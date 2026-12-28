@@ -25518,12 +25518,12 @@
   "pdk_magic": "dir_text:bb3dc892a68f0253f6cd043a405d7983abc93e0f57633146709166d8ea0c3604",
   "pdk_klayout": "dir_text:876da90e8aab65b830b36eca12bd720adfe8240a0952872419d9f2b4abda605d"
  },
- "strength_at_start": 1,
+ "strength_at_start": 2,
  "engine": {
-  "commit": "6e2fd682f866",
-  "tree": "63038904f16a",
+  "commit": "3d032ab2db08",
+  "tree": "91bdeb42f2d6",
   "dirty": []
  },
- "recorded_ts": "2026-12-27T17:42:00",
- "attempts": 11
+ "recorded_ts": "2026-12-27T21:31:07",
+ "attempts": 12
 }
